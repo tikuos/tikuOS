@@ -78,10 +78,39 @@ static void test_wait_energy(void)
     printf("wait_energy: OK\n");
 }
 
+static void test_watcher(void)
+{
+    sends = 0;
+    tiku_energy_watcher_reset();
+    tiku_energy_set_source(fake_source);
+    tiku_process_init();
+    tiku_process_start(&radio, NULL);
+    while (tiku_process_run()) {
+    }
+
+    // Enough energy - no pause
+    poke_radio_at(2100);
+    assert(sends == 0);
+
+    fake_mv = 2500;
+    tiku_energy_watcher_poll();
+    while (tiku_process_run()) {
+    }
+    assert(sends == 0);
+
+    fake_mv = 2900;
+    tiku_energy_watcher_poll();
+    while (tiku_process_run()) {
+    }
+    assert(sends == 1);
+    printf("watcher: OK\n");
+}
+
 int main(void)
 {
     test_source();
     test_wait_energy();
+    test_watcher();
     printf("all energy tests passed\n");
     return 0;
 }
