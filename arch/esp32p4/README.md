@@ -51,10 +51,12 @@ python3 tools/esp32p4x_ram.py --elf "$image.elf" --image "$image.bin" \
 
 `--observe-seconds` holds the host's color bars for visual inspection.
 `--frame-test` scans a 1024 by 600 RGB565 framebuffer from PSRAM over
-60 refresh intervals. The 40 MHz pixel clock gives about 45 Hz.
+60 refresh intervals. A 1,392-pixel line at 40 MHz occupies 3,915 DSI
+lane-byte clocks. The panel refreshes at about 45 Hz.
 `--observe-frame` repeats the same image for 2700 intervals. An eight-pixel
 white border marks the four edges. Both checks report DMA completions,
-VSYNCs and the number of intervals with a FIFO underrun. `--flip-test`
+VSYNCs and the number of intervals with a bridge FIFO or DSI host payload
+underrun. `--flip-test`
 alternates two buffers after frame DMA completes. `--display-test` exercises
 30 submissions through the kernel display API, checks stale tokens and draws
 through the last pixel of the back buffer.

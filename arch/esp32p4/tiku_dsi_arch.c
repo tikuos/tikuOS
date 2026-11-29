@@ -33,6 +33,8 @@
 #define PHY_STATUS        HOST(0xb0)
 #define PHY_TEST_CLOCK    HOST(0xb4)
 #define PHY_TEST_DATA     HOST(0xb8)
+#define HOST_ERRORS       HOST(0xc0)
+#define DPI_PAYLOAD_UNDER (1u << 19)
 #define BRIDGE_ENABLE     HOST(0x804)
 #define SYS_CLOCK         0x500e6018u
 #define PHY_CLOCK_MUX     0x500e6038u
@@ -162,6 +164,12 @@ int tiku_p4_dsi_pattern(void)
 
 #define FRAME_BYTES (1024u * 600u * 2u)
 #define DISPLAY_DMA_CHANNEL 2u
+/* At 40 MHz one pixel occupies 45/16 lane-byte clocks. The complete
+ * line must end on the same clock edge in the host and the DPI bridge. */
+enum { SCAN_HSYNC = 10, SCAN_HBACK = 160, SCAN_HLINE = 1392 };
+#define LANE_CYCLES(pixels) (((pixels) * 45u + 8u) / 16u)
+_Static_assert(SCAN_HLINE * 45u % 16u == 0, "DSI line duration");
+
 static struct tiku_p4_dwgdma_block scan_block = {
     .dst = (void *)(uintptr_t)TIKU_P4_DWGDMA_DSI_FIFO,
     .beats = FRAME_BYTES / 8u, .dst_fixed = 1, .src_msize = 8, .dst_msize = 7,
@@ -200,11 +208,15 @@ static void scan_done(unsigned channel, uint32_t status, void *ctx)
 int tiku_p4_dsi_start(const uint16_t *pixels)
 {
     if (front || !tiku_p4_dsi_valid_frame(pixels)) return -1;
-    video_timing(4, 29, 462, 3906);
+    /* Quiesce video before changing the active line timing after a pattern. */
+    WRITE(MODE, 1);
+    WRITE(VIDEO_MODE, 2u);
+    video_timing(4, LANE_CYCLES(SCAN_HSYNC), LANE_CYCLES(SCAN_HBACK),
+                 LANE_CYCLES(SCAN_HLINE));
     WRITE(HOST(0x830), (600u << 16) | 636u);
     WRITE(HOST(0x834), (1u << 16) | 23u);
-    WRITE(HOST(0x838), (1024u << 16) | 1389u);
-    WRITE(HOST(0x83c), (10u << 16) | 160u);
+    WRITE(HOST(0x838), (1024u << 16) | SCAN_HLINE);
+    WRITE(HOST(0x83c), (SCAN_HSYNC << 16) | SCAN_HBACK);
     WRITE(HOST(0x80c), (1u << 31) | (FRAME_BYTES / 8u));
     WRITE(HOST(0x818), 2u); /* RGB565 input, RGB888 on the lanes. */
     WRITE(HOST(0x888), 1u << 4);
@@ -223,10 +235,10 @@ int tiku_p4_dsi_start(const uint16_t *pixels)
         front = 0;
         return -2;
     }
-    WRITE(VIDEO_MODE, 2u);
-    WRITE(MODE, 0);
+    /* Enable the pixel source before the host requests its first line. */
     WRITE(HOST(0x840), (636u << 4) | 1u);
     WRITE(HOST(0x844), 1);
+    WRITE(MODE, 0);
     return 0;
 }
 
@@ -272,6 +284,7 @@ uint32_t tiku_p4_dsi_events(uint32_t *transfers, int *error)
 {
     uint32_t events = READ(HOST(0x858)) & 3u;
     if (events) WRITE(HOST(0x854), events);
+    if (READ(HOST_ERRORS) & DPI_PAYLOAD_UNDER) events |= 1u;
     *transfers = completions;
     *error = scan_error;
     return events;

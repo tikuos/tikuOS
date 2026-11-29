@@ -38,7 +38,7 @@ int tiku_p4_dsi_showing(const uint16_t *pixels);
 /** @brief Disable DPI and abort the display channel. */
 void tiku_p4_dsi_stop(void);
 
-/** @brief Consume latched underrun (bit 0) and VSYNC (bit 1) events.
+/** @brief Report bridge or host payload underrun (bit 0) and bridge VSYNC (bit 1).
  * @note Foreground observer with exclusive access. Returns cumulative DMA
  * completions and the latched channel error in the supplied outputs.
  */
