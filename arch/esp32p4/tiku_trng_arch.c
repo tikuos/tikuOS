@@ -73,6 +73,23 @@ static int delay_us(unsigned us)
     return -1;
 }
 
+/** @brief Read words from the configured noise source at its sampling interval. */
+static int collect(uint8_t *out, size_t length)
+{
+    size_t at;
+    unsigned i;
+    uint32_t value, previous = 0;
+    for (at = 0; at < length;) {
+        /* At least 32 conversions between words at XTAL/(15*2*100). */
+        if (delay_us(3000)) return TIKU_TRNG_ERR_TIMEOUT;
+        value = TIKU_P4_REG_READ(RNG_DATA);
+        if (!value || value == UINT32_MAX || (at && value == previous)) return TIKU_TRNG_ERR_TIMEOUT;
+        previous = value;
+        for (i = 0; i < 4 && at < length; i++, at++) out[at] = value >> (8u * i);
+    }
+    return TIKU_TRNG_OK;
+}
+
 void tiku_trng_arch_init(void)
 {
     uint32_t state = TIKU_P4_IRQ_SAVE();
@@ -88,13 +105,16 @@ void tiku_trng_arch_init(void)
 }
 int tiku_trng_arch_read_bytes(uint8_t *out, size_t length)
 {
-    static const uintptr_t registers[] = {
-        TIKU_P4_SOC_CLK2, ADC_CLK_SRC, ADC_CLK_DIV, ADC_RESET,
-        TIKU_P4_LP_CLK, SAR_POWER, TIKU_P4_ANALOG_CONF1, TIKU_P4_ANALOG_CONF2,
-        LP_ADC_CTRL, LP_ADC_MUX
+    static const struct { uintptr_t address; uint32_t mask; } registers[] = {
+        {TIKU_P4_SOC_CLK2, 32u}, {ADC_CLK_SRC, 3u << 30},
+        {ADC_CLK_DIV, UINT32_MAX}, {ADC_RESET, 1u << 10},
+        {TIKU_P4_LP_CLK, 1u << 27}, {SAR_POWER, 3u << 26},
+        {TIKU_P4_ANALOG_CONF1, 0xffffffu}, {TIKU_P4_ANALOG_CONF2, 0xffffffu},
+        {LP_ADC_CTRL, (1u << 18) | (1u << 31)}, {LP_ADC_MUX, 1u << 31}
     };
+    enum { REG_COUNT = sizeof registers / sizeof registers[0] };
     static const unsigned analog_regs[] = {0, 1, 9};
-    uint32_t saved[10], bytes[3], value, previous = 0, state;
+    uint32_t saved[REG_COUNT], bytes[3], value, state;
     unsigned i, captured = 0;
     size_t at;
     int rc = TIKU_TRNG_ERR_TIMEOUT;
@@ -108,7 +128,7 @@ int tiku_trng_arch_read_bytes(uint8_t *out, size_t length)
         return TIKU_TRNG_ERR_NOT_READY;
     }
     SAR_TAKE();                            /* the LP agent's ADC jobs pause */
-    for (i = 0; i < 10; i++) saved[i] = TIKU_P4_REG_READ(registers[i]);
+    for (i = 0; i < REG_COUNT; i++) saved[i] = TIKU_P4_REG_READ(registers[i].address);
     TIKU_P4_REG_WRITE(TIKU_P4_LP_CLK, saved[4] | (1u << 27));
     TIKU_P4_REG_WRITE(SAR_POWER, saved[5] & ~(1u << 26));
     if (delay_us(1)) goto done;
@@ -137,20 +157,20 @@ int tiku_trng_arch_read_bytes(uint8_t *out, size_t length)
     TIKU_P4_REG_WRITE(LP_ADC_CTRL, saved[8] | (1u << 18) | (1u << 31));
     TIKU_P4_REG_WRITE(LP_ADC_MUX, saved[9] | (1u << 31));
     TIKU_P4_REG_WRITE(ADC_CTRL2, (100u << 12) | (1u << 11) | (1u << 24));
-    for (at = 0; at < length;) {
-        /* At least 32 conversions between words at XTAL/(15*2*100). */
-        if (delay_us(3000)) goto done;
-        value = TIKU_P4_REG_READ(RNG_DATA);
-        if (!value || value == UINT32_MAX || (at && value == previous)) goto done;
-        previous = value;
-        for (i = 0; i < 4 && at < length; i++, at++) out[at] = value >> (8u * i);
-    }
-    rc = TIKU_TRNG_OK;
+    /* The SAR clock gates exclude other ADC readers during conversion. */
+    TIKU_P4_IRQ_RESTORE(state);
+    rc = collect(out, length);
+    state = TIKU_P4_IRQ_SAVE();
 done:
     if (TIKU_P4_REG_READ(ADC_CLK_DIV) & 1u) TIKU_P4_REG_WRITE(ADC_CTRL2, 0);
     for (i = 0; i < captured; i++)
         if (analog(analog_regs[i], &bytes[i], 1)) rc = TIKU_TRNG_ERR_TIMEOUT;
-    for (i = 10; i > 0; i--) TIKU_P4_REG_WRITE(registers[i - 1], saved[i - 1]);
+    for (i = REG_COUNT; i > 0;) {
+        --i;
+        uint32_t mask = registers[i].mask;
+        uint32_t current = TIKU_P4_REG_READ(registers[i].address);
+        TIKU_P4_REG_WRITE(registers[i].address, (current & ~mask) | (saved[i] & mask));
+    }
     SAR_GIVE();
     if (rc != TIKU_TRNG_OK)
         for (at = 0; at < length; at++) out[at] = 0;

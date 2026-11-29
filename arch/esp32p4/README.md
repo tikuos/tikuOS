@@ -65,7 +65,8 @@ including the 512-byte trap frame. The test checks the return values, stack cana
 `--read-panel` requests the gamma register that startup programmed over DSI.
 The TikuSurface RAM desktop uses the same board startup, kernel clock tree
 and display driver. Its VFS also exposes the P4 SAR entropy source as
-`/dev/random` and `/dev/urandom`. The product's `tests/p4x/ram.mk` links
+`/dev/random` and `/dev/urandom`. The SAR keeps its clock while collecting
+entropy, and display DMA interrupts can run during the 3 ms sample waits. The product's `tests/p4x/ram.mk` links
 the desktop and its volatile file store.
 
 The desktop selects the onboard analog microphone with `P4X_MIC=1`.

@@ -24,7 +24,7 @@
 void tiku_trng_arch_init(void);
 /** @brief Fill 1..256 bytes with internal SAR entropy; zero output on failure.
  * @note Foreground only; refuses an enabled ADC or concurrent analog command.
- * Interrupts stay masked during collection; each word waits at least 3 ms.
+ * Each word waits at least 3 ms with the caller's interrupt state.
  * This entropy source does not route or sample an external board pin.
  */
 int tiku_trng_arch_read_bytes(uint8_t *out, size_t length);
