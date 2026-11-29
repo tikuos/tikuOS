@@ -22,8 +22,8 @@
 #error "Select an ESP32-P4 board profile"
 #endif
 #if defined(TIKU_BOARD_ESP32_P4X_FUNCTION_EV_BOARD)
-#if !defined(TIKU_MINIMAL) || (MAIN_CPU_FREQ != 40 && MAIN_CPU_FREQ != 400)
-#error "The P4X RAM diagnostic requires 40 or 400 MHz"
+#if (!defined(TIKU_MINIMAL) && !defined(TIKU_P4X_PSRAM_BOOT)) || (MAIN_CPU_FREQ != 40 && MAIN_CPU_FREQ != 400)
+#error "The P4X image requires a supported boot profile and CPU clock"
 #endif
 #define TIKU_DEVICE_NAME "ESP32-P4 rev 3.2"
 #define TIKU_DEVICE_RAM_USABLE (64UL * 1024UL)

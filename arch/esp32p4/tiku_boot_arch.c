@@ -59,6 +59,19 @@ void tiku_esp32p4_boot_watchdogs_disable(void)
 }
 
 #if defined(TIKU_BOARD_ESP32_P4X_FUNCTION_EV_BOARD)
+int tiku_p4x_boot_flash_init(void)
+{
+    /* USB download leaves the ROM's default flash geometry in place. */
+    void (*const attach)(uint32_t, int) = (void (*)(uint32_t, int))0x4fc001e8u;
+    int (*const config)(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) =
+        (int (*)(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t))0x4fc00168u;
+    uint32_t irq = TIKU_P4_IRQ_SAVE();
+    attach(0, 0);
+    int rc = config(0, 0x1000000u, 65536, 4096, 256, 0xffff);
+    TIKU_P4_IRQ_RESTORE(irq);
+    return rc;
+}
+
 int tiku_p4x_boot_read(uint32_t offset, void *dest, uint32_t size)
 {
     /* The ECO7 ROM SPI reader takes an internal SRAM destination. */

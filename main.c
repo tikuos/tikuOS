@@ -18,6 +18,9 @@
 
 #include "tiku.h"
 #include "boot/tiku_boot.h"
+#if TIKU_P4X_PSRAM_BOOT
+#include "boot/tiku_p4x_psram.h"
+#endif
 #include "kernel/scheduler/tiku_sched.h"
 
 #if TEST_ENABLE
@@ -66,6 +69,9 @@ extern const char tiku_basic_embedded_src[];
  * @return 0, reached only after tiku_sched_stop() ends the scheduler loop
  */
 int main(void) {
+#if TIKU_P4X_PSRAM_BOOT
+  tiku_p4x_psram_boot();
+#else
   int ret;
 
   /* The watchdog goes off before any other init: on MSP430 it runs from
@@ -164,6 +170,8 @@ int main(void) {
 
 #if TIKU_APPS_ENABLE
   MAIN_PRINTF("App mode active\n");
+#endif
+
 #endif
 
   /* The scheduler loop dispatches events and runs the processes. */

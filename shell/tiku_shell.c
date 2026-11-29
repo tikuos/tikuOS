@@ -1235,6 +1235,12 @@ shell_tab_complete(void)
     }
 #endif
     SHELL_PRINTF("\n");
+    tiku_shell_redisplay();
+}
+
+void tiku_shell_redisplay(void)
+{
+    uint8_t i;
     shell_print_prompt();
     if (tiku_shell_io_has_echo()) {
         for (i = 0; i < cli.pos; i++) {
@@ -1302,6 +1308,154 @@ static void shell_run_pumps(void)
     }
 }
 
+/** @brief Drain available console bytes through the active mode or line editor. */
+static void
+shell_drain_input(void)
+{
+    int ch;
+
+    while ((ch = shell_getc()) >= 0) {
+#if TIKU_SHELL_CMD_WATCH
+        /* A live watch is streaming: keystrokes are routed to
+         * the mode — Ctrl+C cancels it, everything else is
+         * discarded. */
+        if (tiku_shell_cmd_watch_active()) {
+            if (ch == 0x03) {
+                tiku_shell_cmd_watch_cancel();
+                SHELL_PRINTF("^C\n");
+                shell_print_prompt();
+            }
+            continue;
+        }
+#endif
+
+#if TIKU_SHELL_CMD_BASIC
+        /* An interactive BASIC mode takes every byte for its own line
+         * editor (echo, backspace, CR dispatch, Ctrl-C) until it exits.
+         * A mode driven from a stream leaves the keys to the shell. */
+        if (tiku_basic_mode_active() && !tiku_basic_mode_streamed()) {
+            tiku_basic_mode_feed_char(ch);
+            continue;
+        }
+#endif
+
+        /* ANSI CSI arrow-key sequence: ESC [ A/B/C/D.
+         * State 1 = saw ESC, state 2 = saw ESC[. */
+        if (cli.esc_state == 1) {
+            cli.esc_state = (ch == '[') ? 2 : 0;
+            continue;
+        }
+        if (cli.esc_state == 2) {
+#if TIKU_SHELL_CMD_HISTORY
+            if (ch == 'A') {
+                shell_history_arrow(1);     /* up */
+            } else if (ch == 'B') {
+                shell_history_arrow(0);     /* down */
+            }
+            /* Right (C) and left (D) ignored — no in-line cursor. */
+#endif
+            cli.esc_state = 0;
+            continue;
+        }
+        if (ch == 0x1B) {
+            cli.esc_state = 1;
+            continue;
+        }
+
+        if (ch == '\r' || ch == '\n') {
+            /* End of line — parse and dispatch */
+            SHELL_PRINTF("\n");
+            cli.buf[cli.pos] = '\0';
+            if (cli.pos > 0) {
+#if TIKU_SHELL_CMD_HISTORY
+                tiku_shell_history_record(cli.buf);
+#endif
+                tiku_shell_parser_execute(cli.buf);
+            }
+            cli.pos      = 0;
+            cli.hist_age = -1;
+            /* A command still running (ping, ntp, dns, mqtt, BASIC mode)
+             * prints the prompt when it finishes, so none is printed
+             * here. */
+            {
+                uint8_t streaming = 0;
+#if TIKU_SHELL_CMD_PING
+                if (tiku_shell_cmd_ping_active()) {
+                    streaming = 1;
+                }
+#endif
+#if TIKU_SHELL_CMD_NTP
+                if (tiku_shell_cmd_ntp_active()) {
+                    streaming = 1;
+                }
+#endif
+#if TIKU_SHELL_CMD_DNS
+                if (tiku_shell_cmd_dns_active()) {
+                    streaming = 1;
+                }
+#endif
+#if TIKU_SHELL_CMD_MQTT
+                if (tiku_shell_cmd_mqtt_active()) {
+                    streaming = 1;
+                }
+#endif
+#if TIKU_SHELL_CMD_BASIC
+                /* `basic` has entered its mode and printed the BASIC
+                 * prompt.  A mode driven from a stream prints its prompt
+                 * down the stream and leaves this line to the shell,
+                 * whose prompt follows. */
+                if (tiku_basic_mode_active() &&
+                    !tiku_basic_mode_streamed()) {
+                    streaming = 1;
+                }
+#endif
+                if (!streaming) {
+                    shell_print_prompt();
+                }
+            }
+
+        } else if (ch == '\b' || ch == 127) {
+            /* Backspace */
+            if (cli.pos > 0) {
+                cli.pos--;
+                if (tiku_shell_io_has_echo()) {
+                    SHELL_PRINTF("\b \b");
+                }
+            }
+
+        } else if (ch == 0x03) {
+            /* Ctrl+C: delete every scheduled job and rule, drop the
+             * line and reprint the prompt.  This also stops an `every`
+             * job whose output floods the shell. */
+#if TIKU_SHELL_CMD_JOBS
+            tiku_shell_jobs_clear();
+#endif
+#if TIKU_SHELL_CMD_RULES
+            tiku_shell_rules_clear();
+#endif
+            cli.pos      = 0;
+            cli.hist_age = -1;
+            SHELL_PRINTF("^C\n");
+            shell_print_prompt();
+
+        } else if (ch == '\t') {
+            /* Tab: complete the command name (first token) or a VFS
+             * path (later tokens) against the table / namespace. */
+            shell_tab_complete();
+
+        } else if (cli.pos < TIKU_SHELL_LINE_SIZE - 1) {
+            /* Any other byte is stored while the line has room, and
+             * echoed when the backend echoes.  Typing after a recalled
+             * line ends the recall. */
+            cli.hist_age = -1;
+            cli.buf[cli.pos++] = (char)ch;
+            if (tiku_shell_io_has_echo()) {
+                tiku_shell_io_putc((char)ch);
+            }
+        }
+    }
+}
+
 /**
  * @brief The shell process: line editor and command dispatcher.
  *
@@ -1311,10 +1465,6 @@ static void shell_run_pumps(void)
  */
 TIKU_PROCESS_THREAD(tiku_shell_process, ev, data)
 {
-    /* The wait is a yield, so no local survives it: editor state lives in
-     * `cli`, and ch is set and used within one pass of the drain loop. */
-    int ch;
-
     (void)data;
 
     TIKU_PROCESS_BEGIN();
@@ -1408,7 +1558,12 @@ TIKU_PROCESS_THREAD(tiku_shell_process, ev, data)
     /* ---- Main loop ---- */
     while (1) {
         TIKU_PROCESS_WAIT_EVENT_UNTIL(ev == TIKU_EVENT_TIMER
-                                      || ev == TIKU_EVENT_VFS);
+                                      || ev == TIKU_EVENT_VFS
+                                      || ev == TIKU_EVENT_POLL);
+        if (ev == TIKU_EVENT_POLL) {
+            shell_drain_input();
+            continue;
+        }
 
 #if defined(TIKU_CONSOLE_USB)
         /* Native-USB builds: service the USB CDC stack every pass, whatever
@@ -1512,149 +1667,7 @@ TIKU_PROCESS_THREAD(tiku_shell_process, ev, data)
         }
 #endif
 
-        /* Drain every keystroke.  The console cuts the wire's frames out
-         * before a byte reaches here: IP packets go to the stack and a
-         * desktop's window session to its channel. */
-        while ((ch = shell_getc()) >= 0) {
-#if TIKU_SHELL_CMD_WATCH
-            /* A live watch is streaming: keystrokes are routed to
-             * the mode — Ctrl+C cancels it, everything else is
-             * discarded. */
-            if (tiku_shell_cmd_watch_active()) {
-                if (ch == 0x03) {
-                    tiku_shell_cmd_watch_cancel();
-                    SHELL_PRINTF("^C\n");
-                    shell_print_prompt();
-                }
-                continue;
-            }
-#endif
-
-#if TIKU_SHELL_CMD_BASIC
-            /* An interactive BASIC mode takes every byte for its own line
-             * editor (echo, backspace, CR dispatch, Ctrl-C) until it exits.
-             * A mode driven from a stream leaves the keys to the shell. */
-            if (tiku_basic_mode_active() && !tiku_basic_mode_streamed()) {
-                tiku_basic_mode_feed_char(ch);
-                continue;
-            }
-#endif
-
-            /* ANSI CSI arrow-key sequence: ESC [ A/B/C/D.
-             * State 1 = saw ESC, state 2 = saw ESC[. */
-            if (cli.esc_state == 1) {
-                cli.esc_state = (ch == '[') ? 2 : 0;
-                continue;
-            }
-            if (cli.esc_state == 2) {
-#if TIKU_SHELL_CMD_HISTORY
-                if (ch == 'A') {
-                    shell_history_arrow(1);     /* up */
-                } else if (ch == 'B') {
-                    shell_history_arrow(0);     /* down */
-                }
-                /* Right (C) and left (D) ignored — no in-line cursor. */
-#endif
-                cli.esc_state = 0;
-                continue;
-            }
-            if (ch == 0x1B) {
-                cli.esc_state = 1;
-                continue;
-            }
-
-            if (ch == '\r' || ch == '\n') {
-                /* End of line — parse and dispatch */
-                SHELL_PRINTF("\n");
-                cli.buf[cli.pos] = '\0';
-                if (cli.pos > 0) {
-#if TIKU_SHELL_CMD_HISTORY
-                    tiku_shell_history_record(cli.buf);
-#endif
-                    tiku_shell_parser_execute(cli.buf);
-                }
-                cli.pos      = 0;
-                cli.hist_age = -1;
-                /* A command still running (ping, ntp, dns, mqtt, BASIC mode)
-                 * prints the prompt when it finishes, so none is printed
-                 * here. */
-                {
-                    uint8_t streaming = 0;
-#if TIKU_SHELL_CMD_PING
-                    if (tiku_shell_cmd_ping_active()) {
-                        streaming = 1;
-                    }
-#endif
-#if TIKU_SHELL_CMD_NTP
-                    if (tiku_shell_cmd_ntp_active()) {
-                        streaming = 1;
-                    }
-#endif
-#if TIKU_SHELL_CMD_DNS
-                    if (tiku_shell_cmd_dns_active()) {
-                        streaming = 1;
-                    }
-#endif
-#if TIKU_SHELL_CMD_MQTT
-                    if (tiku_shell_cmd_mqtt_active()) {
-                        streaming = 1;
-                    }
-#endif
-#if TIKU_SHELL_CMD_BASIC
-                    /* `basic` has entered its mode and printed the BASIC
-                     * prompt.  A mode driven from a stream prints its prompt
-                     * down the stream and leaves this line to the shell,
-                     * whose prompt follows. */
-                    if (tiku_basic_mode_active() &&
-                        !tiku_basic_mode_streamed()) {
-                        streaming = 1;
-                    }
-#endif
-                    if (!streaming) {
-                        shell_print_prompt();
-                    }
-                }
-
-            } else if (ch == '\b' || ch == 127) {
-                /* Backspace */
-                if (cli.pos > 0) {
-                    cli.pos--;
-                    if (tiku_shell_io_has_echo()) {
-                        SHELL_PRINTF("\b \b");
-                    }
-                }
-
-            } else if (ch == 0x03) {
-                /* Ctrl+C: delete every scheduled job and rule, drop the
-                 * line and reprint the prompt.  This also stops an `every`
-                 * job whose output floods the shell. */
-#if TIKU_SHELL_CMD_JOBS
-                tiku_shell_jobs_clear();
-#endif
-#if TIKU_SHELL_CMD_RULES
-                tiku_shell_rules_clear();
-#endif
-                cli.pos      = 0;
-                cli.hist_age = -1;
-                SHELL_PRINTF("^C\n");
-                shell_print_prompt();
-
-            } else if (ch == '\t') {
-                /* Tab: complete the command name (first token) or a VFS
-                 * path (later tokens) against the table / namespace. */
-                shell_tab_complete();
-
-            } else if (cli.pos < TIKU_SHELL_LINE_SIZE - 1) {
-                /* Any other byte is stored while the line has room, and
-                 * echoed when the backend echoes.  Typing after a recalled
-                 * line ends the recall. */
-                cli.hist_age = -1;
-                cli.buf[cli.pos++] = (char)ch;
-                if (tiku_shell_io_has_echo()) {
-                    tiku_shell_io_putc((char)ch);
-                }
-            }
-        }
+        shell_drain_input();
 
 #if TIKU_SHELL_CMD_JOBS
         /* Fire any due scheduled jobs.  This runs after the input

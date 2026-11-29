@@ -17,8 +17,8 @@ endif
 P4_PROFILE ?= diagnostic
 P4_IMAGE_REV := 103
 ifeq ($(BOARD),esp32_p4x_function_ev_board)
-ifneq ($(P4_PROFILE),diagnostic)
-$(error The P4X revision 3.2 RAM target supports P4_PROFILE=diagnostic)
+ifeq ($(filter diagnostic p4x-psram,$(P4_PROFILE)),)
+$(error Unsupported P4X image profile $(P4_PROFILE))
 endif
 P4_IMAGE_REV := 302
 P4_LDFLAGS += -Wl,--defsym=__p4_diagnostic_base=0x4ff50000,--defsym=__p4_diagnostic_size=0x40000
@@ -26,6 +26,10 @@ endif
 ifeq ($(P4_PROFILE),diagnostic)
 ifneq ($(MINIMAL),1)
 $(error Select MINIMAL=1, P4_PROFILE=kernel-test, or P4_PROFILE=firmware)
+endif
+else ifeq ($(P4_PROFILE),p4x-psram)
+ifneq ($(BOARD),esp32_p4x_function_ev_board)
+$(error The PSRAM application image requires the P4X function EV board)
 endif
 else ifeq ($(P4_PROFILE),kernel-test)
 ifneq ($(filter-out 0,$(MINIMAL)),)
@@ -114,12 +118,26 @@ P4_SRCS := arch/esp32p4/tiku_boot_diagnostic.c \
     TikuBench/tests/esp32p4/test_flash.c \
     services/console/tiku_usb_serial_jtag.c
 P4_ASM := arch/esp32p4/tiku_crt_early.S arch/esp32p4/tiku_irq_probe.S
+ifneq ($(filter diagnostic p4x-psram,$(P4_PROFILE)),)
 ifeq ($(P4_PROFILE),diagnostic)
 P4_FLAGS += -DTIKU_MINIMAL=1
+else
+ifeq ($(strip $(P4_PSRAM_APPLICATION_HEADER)),)
+$(error The P4X PSRAM profile requires an application image makefile with P4_PSRAM_APPLICATION_HEADER)
+endif
+P4_FLAGS += -DTIKU_P4X_PSRAM_BOOT=1 -DTIKU_APPLICATION_HEADER='"$(P4_PSRAM_APPLICATION_HEADER)"'
+endif
 P4_LIBS := -lgcc
 ifeq ($(BOARD),esp32_p4x_function_ev_board)
 P4_SRCS := $(filter-out arch/esp32p4/tiku_boot_diagnostic.c TikuBench/tests/esp32p4/test_flash.c,$(P4_SRCS))
-P4_SRCS += TikuBench/tests/esp32p4/test_p4x_panel.c arch/esp32p4/tiku_i2c_arch.c arch/esp32p4/tiku_gpio_arch.c interfaces/gpio/tiku_gpio_owner.c
+ifeq ($(P4_PROFILE),p4x-psram)
+P4_SRCS += main.c boot/tiku_p4x_psram.c kernel/process/tiku_proc_vfs.c kernel/process/tiku_process_resources.c
+P4_SRCS += kernel/memory/tiku_mpu.c arch/esp32p4/tiku_mpu_arch.c kernel/memory/tiku_nvm_sync.c
+P4_FLAGS += -DTIKU_PROCESS_RESOURCES_ENABLE=1
+else
+P4_SRCS += TikuBench/tests/esp32p4/test_p4x_panel.c
+endif
+P4_SRCS += arch/esp32p4/tiku_i2c_arch.c arch/esp32p4/tiku_gpio_arch.c interfaces/gpio/tiku_gpio_owner.c
 P4_SRCS += interfaces/bus/tiku_i2c_bus.c interfaces/input/tiku_touch_gt911.c drivers/input/gt911/tiku_drv_input_gt911.c
 P4_SRCS += arch/esp32p4/tiku_cpu_firmware.c arch/esp32p4/tiku_dwgdma_arch.c
 P4_SRCS += arch/esp32p4/tiku_cache_arch.c arch/esp32p4/tiku_psram_arch.c
