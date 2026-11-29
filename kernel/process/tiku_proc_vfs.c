@@ -57,7 +57,16 @@
  * Number of file nodes inside each per-pid directory.  Must match the count
  * written by build_pid_files() and the width of the pid_files[][] array below.
  */
-#define PROC_FILES_PER_PID  9
+#if TIKU_PROCESS_RESOURCES_ENABLE
+#include "tiku_process_resources.h"
+#define PROC_FILES_PER_PID 10
+#define PROC_RESOURCE(idx) \
+    static int proc_read_resources_##idx(char *buf, size_t cap) \
+    { return tiku_process_resources_read(tiku_process_get(idx), buf, cap); }
+#else
+#define PROC_FILES_PER_PID 9
+#define PROC_RESOURCE(idx)
+#endif
 
 /*
  * Maximum catalog entries that get their own VFS directory.  Bounds the catalog
@@ -125,6 +134,10 @@ static const char * const pid_names[] = {
  */
 static TIKU_RETAINED tiku_vfs_node_t
     proc_root;
+
+#if TIKU_PROCESS_RESOURCES_ENABLE
+static uint8_t proc_built;
+#endif
 
 /*---------------------------------------------------------------------------*/
 /* READER HELPERS                                                            */
@@ -281,7 +294,8 @@ static TIKU_RETAINED tiku_vfs_node_t
     PROC_READ_UPTIME(idx)                                                   \
     PROC_READ_WAKE(idx)                                                     \
     PROC_READ_EVENTS(idx)                                                   \
-    PROC_READ_RESTART(idx)
+    PROC_READ_RESTART(idx) \
+    PROC_RESOURCE(idx)
 
 /* Generate reader functions for all 8 pid slots (TIKU_PROCESS_MAX) */
 PROC_READERS(0)
@@ -724,11 +738,25 @@ static void build_pid_files(uint8_t idx)
         "events",     TIKU_VFS_FILE, readers[idx].events, NULL, NULL, 0};
     f[8] = (tiku_vfs_node_t){
         "restarts",   TIKU_VFS_FILE, readers[idx].restart, NULL, NULL, 0};
+#if TIKU_PROCESS_RESOURCES_ENABLE
+    static const tiku_vfs_read_fn resources[] = {
+        proc_read_resources_0, proc_read_resources_1, proc_read_resources_2, proc_read_resources_3,
+        proc_read_resources_4, proc_read_resources_5, proc_read_resources_6, proc_read_resources_7
+    };
+    f[9] = (tiku_vfs_node_t){"resources", TIKU_VFS_FILE, resources[idx], NULL, NULL, 0};
+#endif
 }
 
 /*---------------------------------------------------------------------------*/
 /* PUBLIC FUNCTIONS                                                          */
 /*---------------------------------------------------------------------------*/
+
+#if TIKU_PROCESS_RESOURCES_ENABLE
+void tiku_proc_vfs_registry_changed(void)
+{
+    if (proc_built) (void)tiku_proc_vfs_get();
+}
+#endif
 
 const tiku_vfs_node_t *tiku_proc_vfs_get(void)
 {
@@ -807,6 +835,9 @@ const tiku_vfs_node_t *tiku_proc_vfs_get(void)
 
     tiku_mpu_lock_nvm(mpu_state);
 
+#if TIKU_PROCESS_RESOURCES_ENABLE
+    proc_built = 1;
+#endif
     return &proc_root;
 }
 

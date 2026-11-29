@@ -19,6 +19,9 @@
 /*---------------------------------------------------------------------------*/
 
 #include "tiku_process.h"
+#if TIKU_PROCESS_RESOURCES_ENABLE
+#include "tiku_proc_vfs.h"
+#endif
 #include "kernel/memory/tiku_reclaim_internal.h"
 #include <kernel/memory/tiku_mem.h> /* measured accounting (attached arena) */
 #include <hal/tiku_compiler.h>
@@ -323,6 +326,9 @@ void tiku_process_init(void)
         registry[i] = NULL;
     }
 
+#if TIKU_PROCESS_RESOURCES_ENABLE
+    tiku_proc_vfs_registry_changed();
+#endif
     PROCESS_PRINTF("Init complete\n");
 }
 
@@ -1096,6 +1102,9 @@ int8_t tiku_process_register(const char *name, struct tiku_process *p)
             if (name != NULL) {
                 p->name = name;
             }
+#if TIKU_PROCESS_RESOURCES_ENABLE
+            tiku_proc_vfs_registry_changed();
+#endif
             if (!p->is_running) {
                 tiku_process_start(p, NULL);
             }

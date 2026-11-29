@@ -32,6 +32,11 @@
  */
 const tiku_vfs_node_t *tiku_proc_vfs_get(void);
 
+#if TIKU_PROCESS_RESOURCES_ENABLE
+/** @brief Refresh a previously built /proc node after registry changes. */
+void tiku_proc_vfs_registry_changed(void);
+#endif
+
 /**
  * @brief Number of children a rebuild of /proc would give it now.
  *

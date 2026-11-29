@@ -290,6 +290,9 @@ typedef struct tiku_process {
     uint16_t restart_total;         /**< lifetime restarts */
     tiku_clock_time_t restart_at;   /**< tick of the last restart */
     tiku_event_data_t init_data;    /**< INIT payload, replayed on restart */
+#if TIKU_PROCESS_RESOURCES_ENABLE
+    const struct tiku_process_resources *resources; /**< Owner's static resource bindings. */
+#endif
 } tiku_process_t;
 
 #if TIKU_PROCESS_OBSERVERS_ENABLE
