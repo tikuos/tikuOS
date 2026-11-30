@@ -108,6 +108,9 @@ P4_FLAGS := $(P4_ARCH) -Os -g -Wall -Wextra -Werror -ffreestanding \
     -fno-builtin -ffunction-sections -fdata-sections -I. \
     -DPLATFORM_ESP32P4=1 \
     -D$(P4_BOARD_DEFINE)=1
+ifeq ($(TIKU_THREAD_RECLAIM_ON_EXIT),1)
+P4_FLAGS += -DTIKU_THREAD_RECLAIM_ON_EXIT=1
+endif
 P4_SRCS := arch/esp32p4/tiku_boot_diagnostic.c \
     arch/esp32p4/tiku_boot_arch.c arch/esp32p4/tiku_irq_arch.c \
     arch/esp32p4/tiku_trap_arch.c arch/esp32p4/tiku_systimer_arch.c \

@@ -124,7 +124,11 @@ int tiku_thread_start(tiku_thread_t *t, void (*entry)(void *), void *arg);
 /** @brief Voluntarily give up the CPU (worker context). */
 void tiku_thread_yield(void);
 
-/** @brief Terminate the calling worker.  Never returns. */
+/**
+ * @brief Terminate the calling worker. Never returns.
+ * @note On P4 and S31 with TIKU_THREAD_RECLAIM_ON_EXIT, the kernel releases
+ *       worker-owned newlib state before joiners can observe DONE.
+ */
 void tiku_thread_exit(void);
 
 /**

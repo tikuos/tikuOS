@@ -265,11 +265,31 @@ void tiku_thread_yield(void)
     tiku_thread_arch_pend();
 }
 
+#if TIKU_THREAD_RECLAIM_ON_EXIT
+/** @brief Release the exiting worker's newlib state on the kernel stack. */
+static int reclaim_worker_libc(void *arg)
+{
+    tiku_thread_t *worker = arg;
+#if defined(PLATFORM_ESP32P4)
+    tiku_p4_reent_init(worker->slot);
+#elif defined(PLATFORM_ESP32S31)
+    tiku_s31_reent_init(worker->slot);
+#else
+#error "Worker libc retirement requires a port with per-slot newlib state"
+#endif
+    return 0;
+}
+#endif
+
 void tiku_thread_exit(void)
 {
     tiku_thread_t *self = s_current;
 
     if (self != (tiku_thread_t *)0) {
+#if TIKU_THREAD_RECLAIM_ON_EXIT
+        /* The worker retains its slot and heap while the kernel runs cleanup. */
+        (void)tiku_thread_call(reclaim_worker_libc, self);
+#endif
         /* DONE and the waiter's poll share one section: a switch between
          * them would take this worker off the CPU for good, unpolled. */
         tiku_atomic_enter();
