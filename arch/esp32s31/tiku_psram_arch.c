@@ -417,6 +417,17 @@ int tiku_s31_psram_sync(void *address, uint32_t length, uint8_t invalidate)
     return invalidate > 1 ? -1 : cache_command(address, length, invalidate ? 8u : 4u);
 }
 
+int tiku_s31_psram_publish_code(void *address, uint32_t length)
+{
+    /* The S31 has separate L1 data and instruction caches. The UART ROM
+     * loader can leave CPU0's instruction bus shut until the caller opens it. */
+    if (tiku_s31_psram_sync(address, length, 1)) return -1;
+    int (*invalidate_range)(uint32_t, uint32_t, uint32_t) = (void *)0x2f8005e8u;
+    int status = invalidate_range(1u, (uintptr_t)address, length);
+    __asm__ volatile ("fence iorw,iorw\nfence.i" ::: "memory");
+    return status ? -1 : 0;
+}
+
 int tiku_s31_psram_invalidate(void *address, uint32_t length)
 {
     return cache_command(address, length, 1);
