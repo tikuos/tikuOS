@@ -138,6 +138,9 @@ static TIKU_RETAINED tiku_vfs_node_t
 #if TIKU_PROCESS_RESOURCES_ENABLE
 static uint8_t proc_built;
 #endif
+#if TIKU_PROCESS_RESOURCES_ENABLE && TIKU_PROCESS_MODULE_STATS
+static tiku_vfs_node_t *assembled_proc;
+#endif
 
 /*---------------------------------------------------------------------------*/
 /* READER HELPERS                                                            */
@@ -167,8 +170,7 @@ static uint8_t proc_built;
 
 /*
  * Generate proc_read_state_<idx>(): backs /proc/<idx>/state.  Renders the
- * scheduler state name from tiku_process_state_str(), or "(none)" for an
- * empty slot.
+ * reported process state, or "(none)" for an empty slot.
  */
 #define PROC_READ_STATE(idx)                                                \
     static int proc_read_state_##idx(char *buf, size_t max)                 \
@@ -176,7 +178,7 @@ static uint8_t proc_built;
         struct tiku_process *p = tiku_process_get(idx);                     \
         if (p == NULL) { return snprintf(buf, max, "(none)\n"); }           \
         return snprintf(buf, max, "%s\n",                                   \
-                        tiku_process_state_str(p->state));                  \
+                        tiku_process_reported_state(p));                    \
     }
 
 /*
@@ -751,6 +753,14 @@ static void build_pid_files(uint8_t idx)
 /* PUBLIC FUNCTIONS                                                          */
 /*---------------------------------------------------------------------------*/
 
+#if TIKU_PROCESS_RESOURCES_ENABLE && TIKU_PROCESS_MODULE_STATS
+void tiku_proc_vfs_bind_root(tiku_vfs_node_t *node)
+{
+    assembled_proc = node;
+    (void)tiku_proc_vfs_get();
+}
+#endif
+
 #if TIKU_PROCESS_RESOURCES_ENABLE
 void tiku_proc_vfs_registry_changed(void)
 {
@@ -833,6 +843,9 @@ const tiku_vfs_node_t *tiku_proc_vfs_get(void)
         "proc", TIKU_VFS_DIR, NULL, NULL, proc_children, child_idx
     };
 
+#if TIKU_PROCESS_RESOURCES_ENABLE && TIKU_PROCESS_MODULE_STATS
+    if (assembled_proc != NULL) *assembled_proc = proc_root;
+#endif
     tiku_mpu_lock_nvm(mpu_state);
 
 #if TIKU_PROCESS_RESOURCES_ENABLE

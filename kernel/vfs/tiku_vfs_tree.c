@@ -113,7 +113,11 @@ int tiku_vfs_tree_init(const tiku_vfs_tree_config_t *config)
     saved = tiku_mpu_unlock_nvm();
     root_children[0] = *tiku_vfs_tree_sys_get();
     root_children[1] = *tiku_vfs_tree_dev_get();
+#if TIKU_PROCESS_RESOURCES_ENABLE && TIKU_PROCESS_MODULE_STATS
+    tiku_proc_vfs_bind_root(&root_children[2]);
+#else
     root_children[2] = *tiku_proc_vfs_get();
+#endif
     root_children[3] = *tiku_vfs_tree_data_get();
     if (config != NULL) {
         root_children[3].children = config->data_children;

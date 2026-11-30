@@ -21,12 +21,24 @@ typedef struct {
     const tiku_arena_t *arena;
 } tiku_process_reservation_t;
 
+#if TIKU_PROCESS_MODULE_STATS
+/** @brief Loaded segment sizes, package size on its medium and an owner's heap observations. */
+typedef struct {
+    uint32_t code, data, package, heap_capacity, heap_used, heap_peak;
+    uint8_t stopping; /**< The supervisor requested shutdown and retains the worker. */
+} tiku_process_module_stats_t;
+#endif
+
 /** @brief Static resources attached by the owner. Worker stacks can lie
  *  within a reservation and do not contribute again to its total. */
 typedef struct tiku_process_resources {
     const tiku_process_reservation_t *reservations;
     size_t count;
     const tiku_thread_t *worker;
+#if TIKU_PROCESS_MODULE_STATS
+    /** Copy byte counts and shutdown status for the active instance on the kernel thread. */
+    void (*module_stats)(const tiku_process_t *, tiku_process_module_stats_t *);
+#endif
 } tiku_process_resources_t;
 
 #if TIKU_PROCESS_IMAGE_ENABLE

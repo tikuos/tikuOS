@@ -34,6 +34,19 @@ const tiku_process_image_bytes_t *tiku_process_image_bytes(const tiku_process_t 
 }
 #endif
 
+#if TIKU_PROCESS_MODULE_STATS
+const char *tiku_process_reported_state(const tiku_process_t *process)
+{
+    const tiku_process_resources_t *resources = process->resources;
+    if (resources && resources->module_stats) {
+        tiku_process_module_stats_t stats = {0};
+        resources->module_stats(process, &stats);
+        if (stats.stopping) return "stopping";
+    }
+    return tiku_process_state_str(process->state);
+}
+#endif
+
 uint32_t tiku_process_psram_reserved(const tiku_process_t *process)
 {
     const tiku_process_resources_t *r = process ? process->resources : NULL;
@@ -70,6 +83,19 @@ int tiku_process_resources_read(const tiku_process_t *process, char *buf, size_t
         if (n < 0 || (size_t)n >= cap - used) return -1;
         used += (size_t)n;
     }
+#if TIKU_PROCESS_MODULE_STATS
+    if (r && r->module_stats) {
+        tiku_process_module_stats_t m;
+        r->module_stats(process, &m);
+        int n = snprintf(buf + used, cap - used,
+                         "module code=%lu data=%lu package=%lu bytes\n"
+                         "heap used=%lu peak=%lu bytes\n",
+                         (unsigned long)m.code, (unsigned long)m.data, (unsigned long)m.package,
+                         (unsigned long)m.heap_used, (unsigned long)m.heap_peak);
+        if (n < 0 || (size_t)n >= cap - used) return -1;
+        used += (size_t)n;
+    }
+#endif
     for (unsigned i = 0; r && r->worker && i < tiku_thread_count(); ++i) {
         const tiku_thread_t *worker = tiku_thread_get(i);
         if (worker != r->worker) continue;

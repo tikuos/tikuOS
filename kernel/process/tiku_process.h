@@ -751,6 +751,13 @@ uint8_t tiku_process_count(void);
  */
 const char *tiku_process_state_str(tiku_process_state_t state);
 
+/** @brief State shown by process observers, including a requested worker shutdown. */
+#if TIKU_PROCESS_MODULE_STATS
+const char *tiku_process_reported_state(const tiku_process_t *process);
+#else
+#define tiku_process_reported_state(process) tiku_process_state_str((process)->state)
+#endif
+
 /*---------------------------------------------------------------------------*/
 /* PROCESS CATALOG                                                           */
 /*---------------------------------------------------------------------------*/

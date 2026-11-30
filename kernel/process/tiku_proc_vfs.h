@@ -32,6 +32,10 @@
  */
 const tiku_vfs_node_t *tiku_proc_vfs_get(void);
 
+#if TIKU_PROCESS_RESOURCES_ENABLE && TIKU_PROCESS_MODULE_STATS
+/** @brief Populate a permanent root child and refresh it when process slots change. */
+void tiku_proc_vfs_bind_root(tiku_vfs_node_t *node);
+#endif
 #if TIKU_PROCESS_RESOURCES_ENABLE
 /** @brief Refresh a previously built /proc node after registry changes. */
 void tiku_proc_vfs_registry_changed(void);
@@ -40,8 +44,7 @@ void tiku_proc_vfs_registry_changed(void);
 /**
  * @brief Number of children a rebuild of /proc would give it now.
  *
- * Computed from the registry without a rebuild; the mounted /proc keeps the
- * count of tree assembly.
+ * Computed from the current process registry and the enabled fixed entries.
  *
  * @return The fixed entries (count, queue, catalog, and wifi and threads when
  *         built) plus one per registered process
