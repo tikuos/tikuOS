@@ -42,7 +42,7 @@ void tiku_mem_arch_secure_wipe(uint8_t *buf, tiku_mem_arch_size_t len)
     while (len--) *p++ = 0;
 }
 
-#if !TIKU_P4_STORAGE_TEST && !TIKU_P4_FIRMWARE
+#if !TIKU_P4_STORAGE_TEST && !TIKU_P4_FIRMWARE && !TIKU_P4X_DURABLE
 void tiku_mem_arch_nvm_read(uint8_t *dst, const uint8_t *src,
                             tiku_mem_arch_size_t len)
 {

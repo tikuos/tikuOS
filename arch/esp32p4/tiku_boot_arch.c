@@ -72,6 +72,38 @@ int tiku_p4x_boot_flash_init(void)
     return rc;
 }
 
+int tiku_p4x_boot_erase(uint32_t offset)
+{
+    int (*const erase_sector)(uint32_t) = (int (*)(uint32_t))0x4fc0014cu;
+    if ((offset & 4095u) || offset > 0xfff000u) return -1;
+    uint32_t irq = TIKU_P4_IRQ_SAVE();
+    int rc = erase_sector(offset / 4096u);
+    TIKU_P4_IRQ_RESTORE(irq);
+    return rc;
+}
+
+int tiku_p4x_boot_program(uint32_t offset, const void *src, uint32_t length)
+{
+    int (*const write_flash)(uint32_t, const uint32_t *, int32_t) =
+        (int (*)(uint32_t, const uint32_t *, int32_t))0x4fc00154u;
+    uint32_t block[64];
+    const uint8_t *bytes = src;
+    if (!src || ((offset | length) & 3u) || offset > 0x1000000u || length > 0x1000000u - offset)
+        return -1;
+    while (length) {
+        unsigned n = length > sizeof block ? sizeof block : length;
+        memcpy(block, bytes, n);
+        uint32_t irq = TIKU_P4_IRQ_SAVE();
+        int rc = write_flash(offset, block, n);
+        TIKU_P4_IRQ_RESTORE(irq);
+        if (rc)
+            return -1;
+        offset += n;
+        bytes += n;
+        length -= n;
+    }
+    return 0;
+}
 int tiku_p4x_boot_read(uint32_t offset, void *dest, uint32_t size)
 {
     /* The ECO7 ROM SPI reader takes an internal SRAM destination. */
