@@ -17,18 +17,27 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#if TIKU_IPC_ENABLE
-/** @brief Handle types use separate generation namespaces and tables. */
-typedef struct { uint32_t generation; uint16_t slot_plus_one; } tiku_ipc_endpoint_t;
-typedef struct { uint32_t generation; uint16_t slot_plus_one; } tiku_ipc_buffer_t;
-typedef struct { uint32_t generation; uint16_t slot_plus_one; } tiku_ipc_submission_t;
-
 /** @brief Zero is success; AGAIN leaves the caller's work unaccepted. */
 typedef enum {
     TIKU_IPC_OK = 0, TIKU_IPC_AGAIN = -1, TIKU_IPC_INVALID = -2,
     TIKU_IPC_BUSY = -3, TIKU_IPC_DOWN = -4, TIKU_IPC_UNSUPPORTED = -5,
     TIKU_IPC_CANCELLED = -6, TIKU_IPC_TIMEOUT = -7, TIKU_IPC_IO = -8
 } tiku_ipc_err_t;
+
+#if TIKU_IPC_ENABLE
+/** @brief Handle types use separate generation namespaces and tables. */
+typedef struct {
+    uint32_t generation;
+    uint16_t slot_plus_one;
+} tiku_ipc_endpoint_t;
+typedef struct {
+    uint32_t generation;
+    uint16_t slot_plus_one;
+} tiku_ipc_buffer_t;
+typedef struct {
+    uint32_t generation;
+    uint16_t slot_plus_one;
+} tiku_ipc_submission_t;
 
 /** @brief INPUT loans are read-only; OUTPUT is valid only after success. */
 typedef enum { TIKU_IPC_INPUT, TIKU_IPC_OUTPUT } tiku_ipc_direction_t;

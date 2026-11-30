@@ -344,6 +344,7 @@ typedef struct {
     uint8_t  addr_type;
     uint8_t  evt_type;
     int8_t   rssi_dbm;
+    uint8_t hid; /**< HID service UUID or appearance advertised */
     uint8_t  name_len;
     char     name[TIKU_BT_SCAN_NAME_MAX];
 #if (TIKU_BT_EXTENDED + 0)
@@ -817,6 +818,21 @@ int tiku_bt_register_service(const tiku_bt_service_t *svc);
  */
 int tiku_bt_connect_to(const uint8_t peer_addr[6],
                              uint8_t peer_addr_type);
+
+/** @brief Receive a client response or notification during the Bluetooth poll. */
+typedef void (*tiku_bt_client_receiver_t)(uint16_t connection, const uint8_t *pdu, uint16_t length);
+void tiku_bt_client_receiver(tiku_bt_client_receiver_t receiver);
+/** @brief Send an ATT client PDU within the negotiated MTU. */
+int tiku_bt_client_request(uint16_t connection, const uint8_t *pdu, uint16_t length);
+/** @brief Return one for an encrypted connection. */
+int tiku_bt_link_encrypted(uint16_t connection);
+/** @brief Encrypt a central link using its bond, or initiate pairing. */
+int tiku_bt_secure_link(uint16_t connection);
+/** @brief Cancel an outstanding LE Create Connection command. */
+int tiku_bt_cancel_connect(void);
+/** @brief Return the bond slot matching an on-air address, including a resolvable private address.
+ */
+int tiku_bt_peer_bond(uint8_t type, const uint8_t address[6]);
 
 /**
  * @brief Send ATT Read Request on a connection.

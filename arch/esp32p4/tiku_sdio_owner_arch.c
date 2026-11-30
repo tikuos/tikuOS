@@ -9,6 +9,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  */
+#include "tiku_sdio_select_arch.h"
 #include <services/ipc/tiku_ipc_bus.h>
 #include "tiku_sdio_owner_arch.h"
 #include "tiku_sdmmc_arch.h"
@@ -61,37 +62,9 @@ static tiku_ipc_err_t pending(tiku_p4_sdio_owner_t *c,uint32_t *count)
 /** @brief Advance cold enumeration or attach to an already selected function. */
 static tiku_ipc_err_t enumerate(tiku_p4_sdio_owner_t *c)
 {
-    uint32_t reply=0;uint8_t v=0;tiku_ipc_err_t r;
-    switch(c->enumeration){
-    case 0:
-        r=tiku_p4_sdmmc_byte(0,0,0,&v);
-        if(!r&&v==0x32){c->enumeration=5;return TIKU_IPC_AGAIN;}
-        c->enumeration=1;return TIKU_IPC_AGAIN;
-    case 1:r=tiku_p4_sdmmc_command(0,0,&reply);break;
-    case 2:
-        r=tiku_p4_sdmmc_command(5,0x00ff8000u,&reply);
-        if(r)return TIKU_IPC_AGAIN;
-        if(!(reply&(1u<<31)))return TIKU_IPC_AGAIN;
-        break;
-    case 3:
-        r=tiku_p4_sdmmc_command(3,0,&reply);c->rca=reply&0xffff0000u;
-        if(!r&&(!c->rca||(reply&0xe000u)))r=TIKU_IPC_IO;
-        break;
-    case 4:r=tiku_p4_sdmmc_command(7,c->rca,&reply);break;
-    case 5:v=2;r=tiku_p4_sdmmc_byte(1,0,2,&v);break;
-    case 6:
-        r=tiku_p4_sdmmc_byte(0,0,3,&v);
-        if(!r&&!(v&2))return TIKU_IPC_AGAIN;
-        break;
-    case 7:v=2;r=tiku_p4_sdmmc_byte(1,0,7,&v);break;
-    case 8:
-        r=tiku_p4_sdmmc_width(4);if(!r)r=tiku_p4_sdmmc_clock(10000000);
-        if(!r)c->selected=1;
-        return r;
-    default:return TIKU_IPC_INVALID;
-    }
-    if(r){return r;}
-    c->enumeration++;return TIKU_IPC_AGAIN;
+    tiku_ipc_err_t r=tiku_p4_sdmmc_select(&c->enumeration,&c->rca);
+    if(!r)c->selected=1;
+    return r;
 }
 /** @brief Claim the hardware and keep any failed-open state owned until close. */
 static tiku_ipc_err_t claim(void *context)
