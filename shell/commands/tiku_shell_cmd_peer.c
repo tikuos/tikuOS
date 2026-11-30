@@ -8,7 +8,7 @@
  * tiku_shell_cmd_peer.c - "peer" command implementation.
  *
  * send, listen and ping open the named endpoint for the call, run the
- * scheduler while they wait, and close it again.
+ * scheduler while they wait, and close it again; run waits the same way.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -18,6 +18,7 @@
 #include <interfaces/peer/tiku_peer.h>
 #include <services/peer/tiku_peer_ctl.h>
 #include <services/peer/tiku_peer_mount.h>
+#include <services/peer/tiku_peer_job.h>
 #include <kernel/ipc/tiku_ipc.h>
 #include <kernel/scheduler/tiku_sched.h>
 #include <kernel/timers/tiku_clock.h>
@@ -322,6 +323,106 @@ peer_speed(const char *name, const char *bits_text)
     peer_show((uint8_t)index);
 }
 
+#if (TIKU_PEER_JOB_ENABLE + 0) && TIKU_PEER_JOB_SUPERVISOR
+/** @brief Why a job did not run, or NULL for a status shown as a number. */
+static const char *
+run_why(int rc)
+{
+    switch (rc) {
+    case TIKU_VFS_EINVAL:
+        return "is not a job (1 to 19 of A-Z a-z 0-9 _ -, and a line)";
+    case TIKU_VFS_ENOENT:
+        return "has no job file or no result";
+    case TIKU_VFS_ESTALE:
+        return "was not done in time";
+    default:
+        return (const char *)0;
+    }
+}
+
+/**
+ * @brief Append @p c to a job's lines: no space at a line's start or after
+ *        another, a line break in place of a trailing space, no empty line.
+ * @return 0 when the lines are full, else 1
+ */
+static int
+run_put(char *t, uint32_t *len, uint32_t cap, char c)
+{
+    char last = (*len != 0UL) ? t[*len - 1u] : '\n';
+
+    if ((c == ' ' || c == '\n') && (last == ' ' || last == '\n')) {
+        if (c == '\n' && last == ' ') {
+            t[*len - 1u] = '\n';
+        }
+        return 1;
+    }
+    if (*len + 1u >= cap) {
+        return 0;
+    }
+    t[(*len)++] = c;
+    return 1;
+}
+
+/** @brief "peer run <name> <job> [word]...": the words, joined by spaces,
+ *         a ';' ending each line, become the job, or the job file in the
+ *         mailbox runs; prints the job's result. */
+static void
+peer_run(uint8_t argc, const char *argv[])
+{
+    char text[TIKU_SHELL_LINE_SIZE];
+    char buf[32];
+    const char *why, *w;
+    uint32_t len = 0UL, off = 0UL;
+    uint8_t i;
+    int index = tiku_peer_find(argv[2]), rc, n, k, room = 1;
+
+    if (index < 0) {
+        SHELL_PRINTF("peer: no peer '%s'\n", argv[2]);
+        return;
+    }
+    for (i = 4u; i < argc && room; i++) {
+        for (w = argv[i]; *w != '\0' && room; w++) {
+            room = run_put(text, &len, sizeof(text), (*w == ';') ? '\n' : *w);
+        }
+        if (room) {
+            room = run_put(text, &len, sizeof(text), ' ');
+        }
+    }
+    if (room) {
+        room = run_put(text, &len, sizeof(text), '\n');
+    }
+    if (!room) {
+        SHELL_PRINTF("peer: the job is too long\n");
+        return;
+    }
+    rc = tiku_peer_job_run((uint8_t)index, argv[3],
+                           (len != 0UL) ? text : (const char *)0, len,
+                           TIKU_PEER_JOB_WAIT_S, (uint8_t *)0);
+    if (rc < 0) {
+        why = run_why(rc);
+        if (why != (const char *)0) {
+            SHELL_PRINTF("peer run: %s %s\n", argv[3], why);
+        } else {
+            SHELL_PRINTF("peer run: %s failed (%d)\n", argv[3], rc);
+        }
+        return;
+    }
+    while (off < (uint32_t)rc) {
+        n = tiku_peer_job_result(argv[3], off, buf, (uint32_t)sizeof(buf));
+        if (n <= 0) {
+            break;
+        }
+        for (k = 0; k < n; k++) {
+            tiku_shell_io_putc(buf[k]);
+        }
+        off += (uint32_t)n;
+    }
+}
+#define PEER_RUN_USAGE " | run <name> <job> [command [; command]...]"
+#else
+#define PEER_RUN_USAGE ""
+#endif
+
 /*---------------------------------------------------------------------------*/
 /* PUBLIC HANDLER                                                            */
 /*---------------------------------------------------------------------------*/
@@ -358,9 +459,15 @@ tiku_shell_cmd_peer(uint8_t argc, const char *argv[])
         peer_speed(argv[2], argv[3]);
         return;
     }
+#if (TIKU_PEER_JOB_ENABLE + 0) && TIKU_PEER_JOB_SUPERVISOR
+    if (argc >= 4 && strcmp(argv[1], "run") == 0) {
+        peer_run(argc, argv);
+        return;
+    }
+#endif
     SHELL_PRINTF("Usage: peer [speed <name> <bits> | "
                  "send <endpoint> <word>... | listen <endpoint> <seconds> "
-                 "| ping <endpoint> <count>]\n");
+                 "| ping <endpoint> <count>" PEER_RUN_USAGE "]\n");
 }
 
 /*---------------------------------------------------------------------------*/

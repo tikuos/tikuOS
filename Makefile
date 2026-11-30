@@ -3170,6 +3170,16 @@ CFLAGS += -DTIKU_MAILBOX_ENABLE=1
 SRCS += services/mailbox/tiku_mailbox.c services/mailbox/tiku_mailbox_vfs.c
 SRCS += shell/commands/tiku_shell_cmd_mailbox.c
 endif
+# Peer jobs: shell lines a supervisor leaves for its peer in the mailbox
+# (services/peer/tiku_peer_job.h).  The side without board controls runs
+# them from its shell.
+ifeq ($(TIKU_PEER_ENABLE)$(TIKU_MAILBOX_ENABLE),11)
+CFLAGS += -DTIKU_PEER_JOB_ENABLE=1
+SRCS += services/peer/tiku_peer_job.c
+ifeq ($(TIKU_SHELL_ENABLE)$(call board_has,BOARD_CTL),1)
+SRCS += shell/tiku_shell_peer_job.c
+endif
+endif
 ifneq (,$(call board_has,BOARD_CTL))
 SRCS += shell/commands/tiku_shell_cmd_board.c
 endif

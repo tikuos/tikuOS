@@ -28,6 +28,13 @@ extern const tiku_mailbox_medium_t tiku_mailbox_board;
 const tiku_vfs_node_t *tiku_mailbox_vfs_get(void);
 
 /**
+ * @brief Mailbox notices heard from the peer, modulo 65536.  A different
+ *        value from an earlier call means the peer has written or deleted
+ *        a file since.
+ */
+uint16_t tiku_mailbox_notices(void);
+
+/**
  * @brief Ready this side of the bus and take the peer's notices.  The side
  *        that switches the bus powers the part and gives the bus to the
  *        other processor whenever that one is on.

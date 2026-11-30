@@ -56,7 +56,11 @@ tiku_peer_ctl.c          the process that owns <peer>/ctl: the link's speed
 tiku_peer_mount.c        /mnt/<name>: a VFS call turned into requests
 tiku_peer_mount_proc.c   the process that owns <peer>/vfs
 tiku_peer_mount_serve.c  one request answered from this side's tree
+tiku_peer_job.c          jobs: shell lines left for the peer in the mailbox
 ```
+
+The worker's side of a job runs in `shell/tiku_shell_peer_job.c`, from the
+shell's main loop.
 
 `boot/tiku_boot_peer.c` is the table of a board with one peer on a UART; it
 serves both sides of the TikuComputer-nRF.  The `peer` shell command lists
@@ -249,6 +253,60 @@ tick.
 The nRF54L's `uart relay` reads the link itself and does not run the
 scheduler: while it runs, that side serves no request.
 
+## Jobs
+
+A supervisor hands its peer work as a job: shell lines the peer runs, their
+output left for the supervisor (`tiku_peer_job.h`).  Both travel through the
+shared mailbox (`services/mailbox/AGENTS.md`), so a job can be left while
+the peer is off:
+
+```text
+peer run nrf up read /sys/uptime
+peer run nrf scan "bt scan;read /sys/bt/scan"
+peer run nrf scan
+```
+
+| File | Written by | Holds |
+|------|------------|-------|
+| `/mailbox/<job>.job` | the supervisor | the lines, one per `\n` |
+| `/mailbox/<job>.out` | the worker | the lines' output |
+
+`peer run <name> <job> [command [; command]...]` joins its words by spaces,
+a `;` ending each line, and leaves them as the job; with no words the job
+file already in the mailbox runs.  It deletes the job's old result, writes
+the job, switches the peer on if it is off, waits, switches the peer off
+again if it switched it on, and prints the result.  `tiku_peer_job_run()` is
+the call under it.  A job name is 1 to 19 of `A-Z a-z 0-9 _ -`.
+
+What holds:
+
+- The worker writes the result before it deletes the job, and the
+  supervisor counts the job done only when the job file is gone and the
+  result is there.  A peer switched off after a job has no job left; a cut
+  between the worker's two writes leaves the job to run again at the next
+  start, so a job runs at least once.
+- The worker looks for jobs once after boot, at each mailbox notice from the
+  supervisor and every 10 s.  It runs one job per pass of its shell's main
+  loop, as `once` and `every` run, so a job never runs inside another
+  command.  Empty lines and lines that start with `#` are not run.
+- A job's lines write files under the mount's capability
+  (`TIKU_PEER_MOUNT_CAP`).  The worker takes `TIKU_PEER_JOB_TEXT_MAX` (512)
+  bytes of lines and keeps `TIKU_PEER_JOB_OUT_MAX` (1024) bytes of output,
+  ending a longer result with `[cut]`.  A result the mailbox has no room for
+  is replaced by a line that says so.
+- The supervisor waits `TIKU_PEER_JOB_WAIT_S` (60) seconds of its own clock,
+  looking at the mailbox at each notice and every 2 s and running the
+  scheduler meanwhile; a job not done by then returns `ESTALE`.
+- The side with board controls submits jobs, and the other side runs them.
+  On the MSP430 `once` keeps 64 characters and the shell takes 8 words, so a
+  job of several lines is one quoted word there:
+  `once 30 peer run nrf j2 "read /sys/boot_count;read /sys/uptime"`.
+
+Measured on the TikuComputer-nRF (2026-11-30): with the nRF off, the MSP430
+switched it on for a two-line job and off again 3 s later; the result held
+the boot the job ran in and an uptime of 0 s.  With the nRF on, the job ran
+and the nRF did not restart.
+
 ## The TikuComputer-nRF
 
 | Side | Peer | Role | Carrier |
@@ -289,11 +347,13 @@ builds it from the die's ID and a durable count.
 
 ## Proof
 
-Host tests `test_peer`, `test_peer_ctl` and `test_peer_mount` with the
-`peer`, `peer-ctl` and `peer-mount` mutations
+Host tests `test_peer`, `test_peer_ctl`, `test_peer_mount` and
+`test_peer_job` with the `peer`, `peer-ctl`, `peer-mount` and `peer-job`
+mutations
 (`TikuBench/tests/host/kernel/mutations/interfaces.py`); the second answers
-the control process as a scripted peer, and the third mounts this side's
-tree on itself through the VFS core and the mount's three files.  On the board, the
+the control process as a scripted peer, the third mounts this side's
+tree on itself through the VFS core and the mount's three files, and the
+fourth runs both sides of a job on one modelled mailbox.  On the board, the
 firmware test `TEST_UART_PEER` starts the peer and waits for ready, and
 `peer ping <endpoint> <count>` against the other side's `ipc echo` checks
 messages both ways.  For the mount, the paths above from the nRF54L's shell,
@@ -302,4 +362,6 @@ after the relay has ended.  For the speed, `peer speed msp` through every
 row from the nRF54L's shell with the MSP430's peer on its link UART; a
 reset of the nRF54L at 460800, after which the link came back at 460800;
 and the nRF54L's UART set to another speed behind its driver with the
-J-Link, after which both sides fell back and the link came back.
+J-Link, after which both sides fell back and the link came back.  For jobs,
+the TikuBench suite `tikucomputer-job`: a job on the running nRF54L, and a
+job for which the MSP430 switches it on and off again.

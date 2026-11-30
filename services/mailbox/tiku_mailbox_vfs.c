@@ -305,6 +305,15 @@ tiku_mailbox_vfs_get(void)
 /* START                                                                     */
 /*---------------------------------------------------------------------------*/
 
+/** @brief Mailbox notices heard from the peer, modulo 65536. */
+static volatile uint16_t mb_notices;
+
+uint16_t
+tiku_mailbox_notices(void)
+{
+    return mb_notices;
+}
+
 #if (TIKU_PEER_ENABLE + 0)
 /** @brief A notice from the peer: a watch on /mailbox hears of the change. */
 static void
@@ -316,6 +325,7 @@ mb_on_notice(uint8_t index, uint8_t topic)
     if (topic != TIKU_PEER_CTL_TOPIC_MAILBOX) {
         return;
     }
+    mb_notices++;
     if (node == (const tiku_vfs_node_t *)0) {
         node = tiku_vfs_resolve("/mailbox");
     }

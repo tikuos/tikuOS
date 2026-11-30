@@ -41,6 +41,7 @@
 #if TIKU_SHELL_CMD_RULES
 #include "tiku_shell_rules.h"
 #endif
+#include "tiku_shell_peer_job.h"
 
 #if TIKU_SHELL_TCP_ENABLE
 #include "tiku_shell_io_tcp.h"
@@ -1674,6 +1675,11 @@ TIKU_PROCESS_THREAD(tiku_shell_process, ev, data)
          * drain so that user keystrokes get processed first; jobs
          * dispatch through the same parser as interactive commands. */
         tiku_shell_jobs_tick();
+#endif
+#if TIKU_SHELL_PEER_JOB_RUNNER
+        /* Run a job the supervising peer left in the mailbox, through the
+         * same parser, its output kept as the job's result. */
+        tiku_shell_peer_job_tick();
 #endif
 #if TIKU_SHELL_CMD_RULES
         /* Re-evaluate the poll-path rules (sensor nodes, unresolved

@@ -22,6 +22,8 @@
  * `speed <name> <bits>` asks for its link's speed.
  * @note `send <endpoint> <word>...`, `listen <endpoint> <seconds>` and
  *       `ping <endpoint> <count>` move messages on one of its endpoints.
+ *       On the supervisor `run <name> <job> [command [; command]...]` runs
+ *       a job there (services/peer/tiku_peer_job.h) and prints its result.
  */
 void tiku_shell_cmd_peer(uint8_t argc, const char *argv[]);
 
