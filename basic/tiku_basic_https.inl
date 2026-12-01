@@ -446,7 +446,7 @@ static void *
 basic_https_reconnect(void *c, void *old)
 {
     struct basic_https_rc_ctx *x = c;
-    tiku_kits_net_tcp_close((tiku_kits_net_tcp_conn_t *)old);
+    tiku_kits_net_tcp_abort((tiku_kits_net_tcp_conn_t *)old);
     return basic_https_open(x->ip, (uint16_t)(x->src + 1));
 }
 
@@ -652,7 +652,7 @@ basic_https_get(const char *method, const char *host, const char *path,
                      "silent"));
                 basic_report(TIKU_BASIC_ERR_NET, req);
             }
-            if (tcp) tiku_kits_net_tcp_close(tcp);
+            if (tcp) tiku_kits_net_tcp_abort(tcp);
             return -1;
         }
     }
@@ -666,7 +666,7 @@ basic_https_get(const char *method, const char *host, const char *path,
             basic_http_status = (sp[1]-'0')*100 + (sp[2]-'0')*10 + (sp[3]-'0');
     }
 
-    tiku_kits_net_tcp_close(tcp);
+    tiku_kits_net_tcp_abort(tcp);
     return (int)total;
 }
 
