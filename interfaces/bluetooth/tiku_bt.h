@@ -953,12 +953,15 @@ int tiku_bt_security(void);
  *         @p peer_addr its identity address. */
 #define TIKU_BT_BOND_F_IRK       (1UL << 9)
 
+/** @brief A subscribed HID input report accepts keyboard keys. */
+#define TIKU_BT_BOND_F_KEYBOARD  (1UL << 10)
+
 /**
  * @brief One stored LE bond: its LTK, and the identity address (MSB-first)
  *        and IRK the peer distributed, else the address it paired from.
  *
  * `flags` holds the AuthReq in bits 7:0 (MITM after a passkey or numeric
- * comparison), Service Changed on in bit 8, TIKU_BT_BOND_F_IRK, and a digest
+ * comparison), Service Changed on in bit 8, IRK and keyboard flags, and a digest
  * of the attribute layout the peer last saw in bits 31:16.
  */
 typedef struct {

@@ -29,7 +29,7 @@ enum phase {
 };
 typedef struct {
     uint16_t value, end, cccd, reference;
-    uint8_t id, input, subscribed, buttons, mouse;
+    uint8_t id, input, subscribed, buttons, mouse, keyboard;
     uint8_t keys[TIKU_HID_KEYS];
 } report_t;
 typedef struct {
@@ -120,17 +120,33 @@ static void next_report(link_t *l)
         l->next = l->reports[l->current].value + 1u;
         return;
     }
-    for (unsigned j = 0; j < l->count; j++)
+    int subscribed = 0, keyboard = 0;
+    for (unsigned j = 0; j < l->count; j++) {
         if (l->reports[j].subscribed) {
-            int slot = tiku_bt_peer_bond(l->type, l->address);
-            if (slot >= 0)
-                tiku_hog_save_name(slot, l->name);
-            l->phase = READY;
-            status = "Input connected";
-            emit(0, 0, 0);
-            return;
+            subscribed = 1;
+            keyboard |= l->reports[j].keyboard;
         }
-    fail(l, "No supported input reports");
+    }
+    if (!subscribed) {
+        fail(l, "No supported input reports");
+        return;
+    }
+    int slot = tiku_bt_peer_bond(l->type, l->address);
+    if (slot >= 0) {
+        tiku_bt_bond_record_t bond;
+        if (!tiku_bt_bond_load(slot, &bond) && bond.magic == TIKU_BT_BOND_MAGIC) {
+            uint32_t flags = bond.flags & ~TIKU_BT_BOND_F_KEYBOARD;
+            if (keyboard) flags |= TIKU_BT_BOND_F_KEYBOARD;
+            if (flags != bond.flags) {
+                bond.flags = flags;
+                (void)tiku_bt_bond_save(slot, &bond);
+            }
+        }
+        tiku_hog_save_name(slot, l->name);
+    }
+    l->phase = READY;
+    status = "Input connected";
+    emit(0, 0, 0);
 }
 
 static void complete_chars(link_t *l)
@@ -287,6 +303,7 @@ static void received(uint16_t connection, const uint8_t *p, uint16_t n)
             tiku_hid_format_t *f = &l->map.formats[i];
             if (f->id == r->id && p[2] == 1 && (f->mouse || f->keyboard)) {
                 r->mouse = f->mouse;
+                r->keyboard = f->keyboard;
                 l->phase = SUBSCRIBE;
                 return;
             }
@@ -397,6 +414,16 @@ unsigned tiku_hog_mouse_reports(void)
 {
     return mouse_reports;
 }
+int tiku_hog_keyboard_paired(void)
+{
+    for (unsigned slot = 0; slot < TIKU_BT_BOND_MAX; slot++) {
+        tiku_bt_bond_record_t bond;
+        if (!tiku_bt_bond_load(slot, &bond) && bond.magic == TIKU_BT_BOND_MAGIC &&
+            (bond.flags & TIKU_BT_BOND_F_KEYBOARD)) return 1;
+    }
+    return 0;
+}
+
 unsigned tiku_hog_keyboard_reports(void)
 {
     return keyboard_reports;

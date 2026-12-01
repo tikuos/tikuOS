@@ -65,6 +65,12 @@ static int freq_read(char *buf, size_t cap)
 {
     return snprintf(buf, cap, "%lu\n", tiku_cpu_mclk_hz());
 }
+#if TIKU_P4X_BLUETOOTH_HID
+static int keyboard_paired_read(char *buf, size_t cap)
+{
+    return snprintf(buf, cap, "%d\n", tiku_hog_keyboard_paired());
+}
+#endif
 static int version_read(char *buf, size_t cap)
 {
     return snprintf(buf, cap, "%s\n", TIKU_VERSION);
@@ -76,6 +82,9 @@ static const tiku_vfs_node_t freq = {
     .name = "freq", .type = TIKU_VFS_FILE, .read = freq_read
 };
 static const tiku_vfs_node_t sys_nodes[] = {
+#if TIKU_P4X_BLUETOOTH_HID
+    {.name = "keyboard-paired", .type = TIKU_VFS_FILE, .read = keyboard_paired_read},
+#endif
     {.name = "clock", .type = TIKU_VFS_DIR, .children = tiku_vfs_tree_clock_children,
      .child_count = TIKU_VFS_TREE_CLOCK_NCHILD},
     {.name = "vfs", .type = TIKU_VFS_DIR, .children = tiku_vfs_tree_vfs_children,

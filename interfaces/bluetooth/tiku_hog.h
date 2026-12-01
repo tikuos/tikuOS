@@ -34,6 +34,8 @@ int tiku_hog_forget(unsigned slot);
 const char *tiku_hog_bond_name(unsigned slot);
 int tiku_hog_clear_name(unsigned slot);
 void tiku_hog_save_name(unsigned slot, const char *name);
+/** @brief Return whether a saved bond has a discovered keyboard input report. */
+int tiku_hog_keyboard_paired(void);
 unsigned tiku_hog_mouse_reports(void);
 unsigned tiku_hog_keyboard_reports(void);
 const char *tiku_hog_status(void);
