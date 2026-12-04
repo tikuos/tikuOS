@@ -17,6 +17,7 @@ Paused processes only re check when it gets an event */
         if (tiku_energy_mv() < (mv)) {                                  \
             tiku_energy_wait_register(TIKU_PROCESS_CURRENT(), (mv));    \
             TIKU_PROCESS_WAIT_EVENT_UNTIL(tiku_energy_mv() >= (mv));    \
+            tiku_energy_wait_unregister(TIKU_PROCESS_CURRENT());        \
         }                                                               \
     } while (0)                                                         
 
