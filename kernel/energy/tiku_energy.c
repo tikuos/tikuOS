@@ -48,10 +48,7 @@ void tiku_energy_watcher_poll(void)
 
     for (int i = 0; i < TIKU_ENERGY_MAX_WAITERS; i++) {
         if (waiters[i].proc != NULL && current_mv >= waiters[i].min_mv) { 
-            struct tiku_process *p = waiters[i].proc;
-            waiters[i].proc = NULL;
-            waiters[i].min_mv = 0;
-            tiku_process_poll(p);
+            tiku_process_poll(waiters[i].proc);
         }
     }
 }
