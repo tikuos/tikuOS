@@ -42,6 +42,17 @@ void tiku_energy_wait_register(struct tiku_process *proc, uint16_t min_mv)
     }
 }
 
+void tiku_energy_wait_unregister(struct tiku_process *proc)
+{
+    for (int i = 0; i < TIKU_ENERGY_MAX_WAITERS; i++) {
+        if (waiters[i].proc == proc) {
+            waiters[i].proc = NULL;
+            waiters[i].min_mv = 0;
+            return;
+        }
+    }
+}
+
 void tiku_energy_watcher_poll(void)
 {
     uint16_t current_mv = tiku_energy_mv();

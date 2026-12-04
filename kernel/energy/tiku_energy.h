@@ -33,6 +33,8 @@ uint16_t tiku_energy_mv(void);
 // Register a paused process waiting for at least min_mv 
 void tiku_energy_wait_register(struct tiku_process *proc, uint16_t min_mv);
 
+void tiku_energy_wait_unregister(struct tiku_process *proc);
+
 // Check current voltage and wake any paused processes whose threshold is met. 
 void tiku_energy_watcher_poll(void);
 
