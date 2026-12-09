@@ -27,6 +27,9 @@ uint16_t tiku_energy_mv(void)
 
 void tiku_energy_wait_register(struct tiku_process *proc, uint16_t min_mv)
 {
+    if (proc == NULL || tiku_energy_is_critical(proc)) {
+        return;
+    }
     for (int i = 0; i < TIKU_ENERGY_MAX_WAITERS; i++) {
         if (waiters[i].proc == proc) {
             waiters[i].min_mv = min_mv;
@@ -74,16 +77,16 @@ void tiku_energy_watcher_reset(void)
 }
 
 
-void tiku_energy_critical_register(struct tiku_process *proc)
+uint8_t tiku_energy_critical_register(struct tiku_process *proc)
 {
     if (proc == NULL) {
-        return;
+        return 0;
     }
 
     // check if process already in critical list
     for (int i = 0; i < TIKU_ENERGY_MAX_CRITICAL; i++){
         if (critical_procs[i] == proc) {
-            return;
+            return 1;
         }
     }
     
@@ -102,11 +105,12 @@ void tiku_energy_critical_register(struct tiku_process *proc)
                 waiters[i].proc = NULL;
                 waiters[i].min_mv = 0;
                 tiku_process_poll(proc);    // if process is in waiting list, wake it up
-                return;
+                return 1;
             }
         }
+        return 1;
     }
-    return;
+    return 0;
 }
 
 void tiku_energy_critical_unregister(struct tiku_process *proc)

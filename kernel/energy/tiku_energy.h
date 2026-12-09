@@ -47,10 +47,11 @@ void tiku_energy_watcher_poll(void);
 // Clear all registered waiters (useful for host tests)
 void tiku_energy_watcher_reset(void);
 
-// Register a process as critical: it will never be paused for low energy.
-void tiku_energy_critical_register(struct tiku_process *proc);
+// Register a process as critical: it will never be paused for low energy. Returns 1 if successful, 0 if not.
+uint8_t tiku_energy_critical_register(struct tiku_process *proc);
 
 // Unregister a process as critical
+// ** Callers should unregister before exiting **
 void tiku_energy_critical_unregister(struct tiku_process *proc);
 
 // Check if a process is critical. returns 1 if critical, returns 0 if not

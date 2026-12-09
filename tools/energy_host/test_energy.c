@@ -133,29 +133,37 @@ static void test_critical(void)
     tiku_process_init();
     tiku_process_start(&radio, NULL);
     tiku_process_start(&sensor, NULL);
-    while (tiku_process_run()){
+    while (tiku_process_run()) {
     }
 
     // 1. NULL safety and baseline state
     assert(tiku_energy_is_critical(NULL) == 0);
-    tiku_energy_critical_register(NULL);
+    assert(tiku_energy_critical_register(NULL) == 0);
     tiku_energy_critical_unregister(NULL);
     assert(tiku_energy_is_critical(&radio) == 0);
 
-    // 2. registering an idle process must not trigger a false wakeup
-    tiku_energy_critical_register(&radio);
+    // 2. Registering an idle process must not trigger a false wakeup
+    assert(tiku_energy_critical_register(&radio) == 1);
     assert(tiku_energy_is_critical(&radio) == 1);
-    while (tiku_process_run()){
+    while (tiku_process_run()) {
     }
     assert(sends == 0);
 
-    // 3. Low voltage, critical task should run, non-critical task pauses
+    // Direct wait_register on a critical process must be ignored
+    tiku_energy_wait_register(&radio, 2800);
+    fake_mv = 2900;
+    tiku_energy_watcher_poll();
+    while (tiku_process_run()) {
+    }
+    assert(sends == 0);
+
+    // 3. Low voltage: critical task runs, non-critical task pauses
     fake_mv = 2100;
     tiku_process_poll(&radio);
     tiku_process_poll(&sensor);
-    while (tiku_process_run()){
+    while (tiku_process_run()) {
     }
-    assert(sends = 1);
+    assert(sends == 1);
     assert(sensor_reads == 0);
 
     // 4. Unregistering restores normal low-voltage pausing
@@ -165,7 +173,7 @@ static void test_critical(void)
     assert(sends == 1);
 
     // 5. Mid-wait promotion wakes the paused task immediately at low voltage
-    tiku_energy_critical_register(&radio);
+    assert(tiku_energy_critical_register(&radio) == 1);
     while (tiku_process_run()) {
     }
     assert(sends == 2);
@@ -183,24 +191,24 @@ static void test_critical(void)
     tiku_energy_critical_reset();
     struct tiku_process dummy[TIKU_ENERGY_MAX_CRITICAL + 1];
 
-    // Duplicate registration should not consume an extra slot
-    tiku_energy_critical_register(&dummy[0]);
-    tiku_energy_critical_register(&dummy[0]);
+    // Duplicate registration returns 1 and should not consume an extra slot
+    assert(tiku_energy_critical_register(&dummy[0]) == 1);
+    assert(tiku_energy_critical_register(&dummy[0]) == 1);
     for (int i = 1; i < TIKU_ENERGY_MAX_CRITICAL; i++) {
-        tiku_energy_critical_register(&dummy[i]);
+        assert(tiku_energy_critical_register(&dummy[i]) == 1);
     }
     for (int i = 0; i < TIKU_ENERGY_MAX_CRITICAL; i++) {
         assert(tiku_energy_is_critical(&dummy[i]) == 1);
     }
 
-    // Table is full: the 9th process should not be registered
-    tiku_energy_critical_register(&dummy[TIKU_ENERGY_MAX_CRITICAL]);
+    // Table is full: the 9th process returns 0 and is not registered
+    assert(tiku_energy_critical_register(&dummy[TIKU_ENERGY_MAX_CRITICAL]) == 0);
     assert(tiku_energy_is_critical(&dummy[TIKU_ENERGY_MAX_CRITICAL]) == 0);
 
     // Unregistering one frees a slot for the 9th process
     tiku_energy_critical_unregister(&dummy[0]);
     assert(tiku_energy_is_critical(&dummy[0]) == 0);
-    tiku_energy_critical_register(&dummy[TIKU_ENERGY_MAX_CRITICAL]);
+    assert(tiku_energy_critical_register(&dummy[TIKU_ENERGY_MAX_CRITICAL]) == 1);
     assert(tiku_energy_is_critical(&dummy[TIKU_ENERGY_MAX_CRITICAL]) == 1);
 
     // Reset clears all entries
