@@ -20,6 +20,10 @@
 #include "tiku_cpu_common.h"
 #include "tiku_gpio_arch.h"
 
+#if TIKU_RA8P1_I2C_COMBINED_GPIO
+#include <kernel/timers/tiku_htimer.h>
+#endif
+
 /** @brief The channel wired to the expansion connectors. */
 #define I2C_CH          1U
 
@@ -32,12 +36,13 @@
 /*
  * Bit rate.  IICphi = PCLKB / 2^CKS feeds the counters and BRH/BRL set the
  * high and low periods.  PCLKB is 60 MHz at the 240 and 480 MHz rungs (62.5
- * at 1000), so CKS = 2 gives a 15 MHz reference and these counts give about
- * 370 kHz, under the OV5640's 400 kHz SCCB limit; the rate scales with PCLKB.
+ * at 1000). CKS = 2 gives about 370 kHz and CKS = 4 gives about 93 kHz
+ * with these counts. Both rates scale with PCLKB.
  * BRH and BRL read back with bits 7:5 set, so the values carry 0xE0 and are
  * written whole.
  */
-#define I2C_CKS         2U
+#define I2C_CKS_FAST    2U
+#define I2C_CKS_STD     4U
 #define I2C_BRH_FAST    0xEDU   /* 0xE0 | 13 high counts */
 #define I2C_BRL_FAST    0xF4U   /* 0xE0 | 20 low counts  */
 
@@ -45,6 +50,7 @@
 #define I2C_SPINS       200000UL
 
 static uint8_t i2c_up;
+static uint8_t i2c_cks;
 
 /**
  * @brief Whether the last byte went unacknowledged.
@@ -214,7 +220,7 @@ i2c_bus_recover(void)
 static void
 i2c_configure(void)
 {
-    TIKU_REG8(RA8P1_IIC_MR1(I2C_CH)) = (uint8_t)(0x08U | (I2C_CKS << 4));
+    TIKU_REG8(RA8P1_IIC_MR1(I2C_CH)) = (uint8_t)(0x08U | (i2c_cks << 4));
     TIKU_REG8(RA8P1_IIC_BRH(I2C_CH)) = I2C_BRH_FAST;
     TIKU_REG8(RA8P1_IIC_BRL(I2C_CH)) = I2C_BRL_FAST;
     TIKU_REG8(RA8P1_IIC_SER(I2C_CH)) = 0U;       /* no slave addresses      */
@@ -242,14 +248,137 @@ i2c_reset(void)
     TIKU_REG8(RA8P1_IIC_CCR1(I2C_CH)) = (uint8_t)RA8P1_IIC_CCR1_ICE;
 }
 
+#if TIKU_RA8P1_I2C_COMBINED_GPIO
+/** @brief Preload released open-drain levels before giving the pins to GPIO. */
+static void
+i2c_pins_open_drain(void)
+{
+    const uint32_t released = RA8P1_PFS_PDR | RA8P1_PFS_NCODR | RA8P1_PFS_PODR;
+
+    TIKU_REG8(RA8P1_PWPR_S) = 0U;
+    TIKU_REG8(RA8P1_PWPR_S) = RA8P1_PWPR_PFSWE;
+    TIKU_REG32(RA8P1_PFS(I2C_SCL_PORT, I2C_SCL_PIN)) = released;
+    TIKU_REG32(RA8P1_PFS(I2C_SDA_PORT, I2C_SDA_PIN)) = released;
+    TIKU_REG8(RA8P1_PWPR_S) = RA8P1_PWPR_B0WI;
+}
+
+/** @brief Hold a bus level for at least five microseconds. */
+static void
+i2c_gpio_delay(void)
+{
+    tiku_htimer_clock_t start = tiku_htimer_arch_now();
+
+    while ((tiku_htimer_clock_t)(tiku_htimer_arch_now() - start) < 6U) {
+    }
+}
+
+/** @brief Release SCL and wait up to 50 samples for the line to rise. */
+static int
+i2c_gpio_clock_high(void)
+{
+    tiku_ra8p1_gpio_set(I2C_SCL_PORT, I2C_SCL_PIN, 1);
+    for (unsigned i = 0; i < 50U; ++i) {
+        i2c_gpio_delay();
+        if (TIKU_REG32(RA8P1_PORT_PCNTR2(I2C_SCL_PORT)) & (1UL << I2C_SCL_PIN))
+            return TIKU_I2C_OK;
+    }
+    return TIKU_I2C_ERR_TIMEOUT;
+}
+
+static void
+i2c_gpio_clock_low(void)
+{
+    tiku_ra8p1_gpio_set(I2C_SCL_PORT, I2C_SCL_PIN, 0);
+}
+
+static void
+i2c_gpio_data(unsigned high)
+{
+    tiku_ra8p1_gpio_set(I2C_SDA_PORT, I2C_SDA_PIN, high);
+    i2c_gpio_delay();
+}
+
+/** @brief Send a start with SDA released and SCL high. */
+static int
+i2c_gpio_start(void)
+{
+    i2c_gpio_data(1);
+    int rc = i2c_gpio_clock_high();
+    if (rc != TIKU_I2C_OK) return rc;
+    if (!i2c_sda_high()) return TIKU_I2C_ERR_BUSY;
+    i2c_gpio_data(0);
+    i2c_gpio_clock_low();
+    return TIKU_I2C_OK;
+}
+
+static int
+i2c_gpio_write(uint8_t byte)
+{
+    for (unsigned bit = 0; bit < 8U; ++bit) {
+        i2c_gpio_data((byte & 0x80U) != 0U);
+        int rc = i2c_gpio_clock_high();
+        if (rc != TIKU_I2C_OK) return rc;
+        i2c_gpio_clock_low();
+        byte <<= 1;
+    }
+    i2c_gpio_data(1);
+    int rc = i2c_gpio_clock_high();
+    if (rc == TIKU_I2C_OK && i2c_sda_high()) rc = TIKU_I2C_ERR_NACK;
+    i2c_gpio_clock_low();
+    return rc;
+}
+
+static int
+i2c_gpio_read(uint8_t *byte, unsigned last)
+{
+    uint8_t value = 0;
+    for (unsigned bit = 0; bit < 8U; ++bit) {
+        i2c_gpio_data(1);
+        int rc = i2c_gpio_clock_high();
+        if (rc != TIKU_I2C_OK) return rc;
+        value = (uint8_t)((value << 1) | i2c_sda_high());
+        i2c_gpio_clock_low();
+    }
+    i2c_gpio_data(last);
+    int rc = i2c_gpio_clock_high();
+    i2c_gpio_clock_low();
+    if (rc == TIKU_I2C_OK) *byte = value;
+    return rc;
+}
+
+static int
+i2c_gpio_write_read(uint8_t addr, const uint8_t *tx, uint16_t tx_len,
+                   uint8_t *rx, uint16_t rx_len)
+{
+    TIKU_REG8(RA8P1_IIC_CCR1(I2C_CH)) = 0U;
+    i2c_pins_open_drain();
+    int rc = i2c_gpio_start();
+    if (rc == TIKU_I2C_OK) rc = i2c_gpio_write((uint8_t)(addr << 1));
+    for (unsigned i = 0; i < tx_len && rc == TIKU_I2C_OK; ++i)
+        rc = i2c_gpio_write(tx[i]);
+    if (rc == TIKU_I2C_OK) rc = i2c_gpio_start();
+    if (rc == TIKU_I2C_OK) rc = i2c_gpio_write((uint8_t)((addr << 1) | 1U));
+    for (unsigned i = 0; i < rx_len && rc == TIKU_I2C_OK; ++i)
+        rc = i2c_gpio_read(&rx[i], i + 1U == rx_len);
+    i2c_gpio_clock_low();
+    i2c_gpio_data(0);
+    int stop = i2c_gpio_clock_high();
+    i2c_gpio_data(1);
+    i2c_pins_iic();
+    TIKU_REG8(RA8P1_IIC_CCR1(I2C_CH)) = RA8P1_IIC_CCR1_IICRST;
+    i2c_reset();
+    return rc == TIKU_I2C_OK ? stop : rc;
+}
+#endif
+
 int
 tiku_i2c_arch_init(const tiku_i2c_config_t *config)
 {
-    (void)config;
-
     if (i2c_up) {
         return TIKU_I2C_OK;
     }
+    i2c_cks = config && config->speed == TIKU_I2C_SPEED_STANDARD ?
+              I2C_CKS_STD : I2C_CKS_FAST;
     TIKU_REG32(RA8P1_MSTPCRB) &= ~RA8P1_MSTPCRB_IIC1;
     (void)TIKU_REG32(RA8P1_MSTPCRB);
     tiku_cpu_ra8p1_delay_us(30U);
@@ -447,17 +576,20 @@ int
 tiku_i2c_arch_write_read(uint8_t addr, const uint8_t *tx_buf, uint16_t tx_len,
                          uint8_t *rx_buf, uint16_t rx_len)
 {
-    uint16_t i;
-    int rc;
-
     if (!i2c_up || tx_buf == 0 || rx_buf == 0 || rx_len == 0U) {
         return TIKU_I2C_ERR_PARAM;
     }
-    rc = i2c_address(addr, 0);
+#if TIKU_RA8P1_I2C_COMBINED_GPIO
+    if ((TIKU_REG32(RA8P1_MSTPCRE) & RA8P1_MSTPE_GPT0) == 0U &&
+        (TIKU_REG32(RA8P1_GPT_GTCR(0)) & RA8P1_GPT_GTCR_CST) != 0U) {
+        return i2c_gpio_write_read(addr, tx_buf, tx_len, rx_buf, rx_len);
+    }
+#endif
+    int rc = i2c_address(addr, 0);
     if (rc != TIKU_I2C_OK) {
         return rc;
     }
-    for (i = 0U; i < tx_len; i++) {
+    for (uint16_t i = 0U; i < tx_len; i++) {
         TIKU_REG8(RA8P1_IIC_DRT(I2C_CH)) = tx_buf[i];
         if (!i2c_wait(RA8P1_IIC_SR2_TEND) || i2c_nacked()) {
             i2c_stop();

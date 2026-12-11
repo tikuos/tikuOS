@@ -739,6 +739,8 @@
 #define RA8P1_PFS_PSEL_SHIFT    24U                          /* PSEL[28:24] */
 #define RA8P1_PFS_PMR           (1UL << 16)                  /* peripheral  */
 #define RA8P1_PFS_PDR           (1UL << 2)                   /* 1 = output  */
+#define RA8P1_PFS_PCR           (1UL << 4)                   /* pull-up     */
+#define RA8P1_PFS_ISEL          (1UL << 14)                  /* IRQ input   */
 /* Open drain: the pin only pulls low, for a bus with a pull-up. */
 #define RA8P1_PFS_NCODR         (1UL << 6)
 #define RA8P1_PFS_PODR          (1UL << 0)                   /* output data */
@@ -799,6 +801,8 @@
  * NVIC until its slot is linked; SysTick, a core exception, needs no link.
  */
 #define RA8P1_ICU_BASE          0x4000C000UL
+#define RA8P1_ICU_IRQCR_B(n)    (0x40006014UL + (n) - 16U)
+#define RA8P1_ICU_IRQCR_RISING  1U
 #define RA8P1_ICU_IELSR(n)      (RA8P1_ICU_BASE + 0x300UL + (4UL * (n)))
 #define RA8P1_ICU_IELSR_IR      (1UL << 16)   /* interrupt status, write 0 */
 
@@ -814,6 +818,8 @@
 #define RA8P1_ICU_SLOT_USBHS    4U
 #define RA8P1_ICU_SLOT_IPC      5U
 #define RA8P1_ICU_SLOT_NPU      6U
+#define RA8P1_ICU_SLOT_TOUCH    7U
+#define RA8P1_EVENT_IRQ19       0x014U
 
 /** @brief Event numbers this port links (UM Table 14.5). */
 #define RA8P1_EVENT_SCI8_RXI    0x2FCUL
@@ -1349,6 +1355,8 @@
 /* CORTEX-M85 CORE PERIPHERALS (ARMV8.1-M)                                   */
 /*---------------------------------------------------------------------------*/
 #define RA8P1_SCB_VTOR          0xE000ED08UL
+#define RA8P1_SCB_CPACR         0xE000ED88UL
+#define RA8P1_SCB_CPACR_FPU     (0xFUL << 20)
 #define RA8P1_SCB_CPUID         0xE000ED00UL
 #define RA8P1_SYST_CSR          0xE000E010UL
 #define RA8P1_SYST_RVR          0xE000E014UL

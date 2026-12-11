@@ -124,6 +124,10 @@ void tiku_ra8p1_startup(void)
 
     extern const ra8p1_isr_t tiku_ra8p1_vectors[];
     TIKU_REG32(RA8P1_SCB_VTOR) = (uint32_t)(uintptr_t)tiku_ra8p1_vectors;
+#if TIKU_RA8P1_FPU_ENABLE
+    /* Grant CP10/CP11 access before the application executes FP instructions. */
+    TIKU_REG32(RA8P1_SCB_CPACR) |= RA8P1_SCB_CPACR_FPU;
+#endif
     __asm__ volatile ("dsb\n\tisb" ::: "memory");
 
     /* .data loads from MRAM and runs from SRAM; the copy is skipped only

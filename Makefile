@@ -455,6 +455,9 @@ endif
 # each a process and a VFS client.  It exports APPL_SRCS and APPL_CFLAGS,
 # which are appended once every platform block has run, on every platform.
 -include applications/applications.mk
+ifneq ($(strip $(TIKU_APPLICATION_MANIFEST)),)
+include $(TIKU_APPLICATION_MANIFEST)
+endif
 
 # ---------------------------------------------------------------------------
 # Capability refusals
@@ -746,7 +749,7 @@ endif
 ifneq ($(MAKECMDGOALS),options)
 BUILD_FLAGS_STAMP := $(BUILD_DIR)/.buildflags
 _FLAG_GUARD := $(shell mkdir -p $(BUILD_DIR); \
-    { printf '%s\n' "$(MAKEOVERRIDES)"; cksum $(firstword $(MAKEFILE_LIST)); } \
+    { printf '%s\n' "$(MAKEOVERRIDES)"; cksum $(firstword $(MAKEFILE_LIST)) $(TIKU_APPLICATION_MANIFEST); } \
         > $(BUILD_DIR)/.buildflags.new; \
     if ! cmp -s $(BUILD_DIR)/.buildflags.new $(BUILD_FLAGS_STAMP) 2>/dev/null; \
     then \
@@ -1326,10 +1329,11 @@ else ifeq ($(TIKU_PLATFORM),ra8p1)
 
 # R7KA8P1KF: Cortex-M85 with Helium.  The image links into the 1 MB code
 # MRAM, which is byte-writable in place, and a reset starts it.
+RA8P1_LIBC_SPECS ?= --specs=nano.specs
 CFLAGS  = -mcpu=cortex-m85 -mthumb
 CFLAGS += -mfpu=auto -mfloat-abi=hard
 CFLAGS += -Os -Wall -Wextra -Wno-psabi
-CFLAGS += --specs=nano.specs --specs=nosys.specs
+CFLAGS += $(RA8P1_LIBC_SPECS) --specs=nosys.specs
 CFLAGS += -D$(DEVICE_DEFINE)=1
 CFLAGS += -D$(TIKU_BOARD_DEFINE)=1
 CFLAGS += -DPLATFORM_RA8P1=1
@@ -1616,8 +1620,9 @@ LDLIBS  += -Wl,--end-group
 else ifeq ($(TIKU_PLATFORM),ra8p1)
 
 LDFLAGS  = -mcpu=cortex-m85 -mthumb -mfpu=auto -mfloat-abi=hard
-LDFLAGS += --specs=nano.specs --specs=nosys.specs -nostartfiles
-LDFLAGS += -Tarch/ra8p1/devices/r7ka8p1kf.ld
+LDFLAGS += $(RA8P1_LIBC_SPECS) --specs=nosys.specs -nostartfiles
+RA8P1_LINKER ?= arch/ra8p1/devices/r7ka8p1kf.ld
+LDFLAGS += -T$(RA8P1_LINKER)
 LDFLAGS += -Wl,--gc-sections
 LDFLAGS += -Wl,-u,tiku_autostart_processes
 # Nothing in C references the vector table; without -u, --gc-sections drops it
@@ -2250,6 +2255,7 @@ SRCS += arch/ra8p1/tiku_uart_arch.c
 SRCS += arch/ra8p1/tiku_trng_arch.c
 SRCS += arch/ra8p1/tiku_gpio_arch.c
 SRCS += arch/ra8p1/tiku_crit_arch.c
+SRCS += kernel/vfs/tree/tiku_vfs_tree_random.c
 SRCS += arch/ra8p1/tiku_timer_arch.c
 SRCS += arch/ra8p1/tiku_cpu_watchdog_arch.c
 ifeq ($(TIKU_THREADS_ENABLE),1)
@@ -4426,8 +4432,8 @@ $(shell mkdir -p $(BUILD_DIR) && \
 TIKU_LDSCRIPTS += $(TIKU_XIP_LD) $(TIKU_XIP_LDS) $(TIKU_PSRAM_LDS)
 endif
 
-$(TARGET): $(OBJS) $(PLATFORM_STAMP) $(NOSYS_FIXED) $(TIKU_LDSCRIPTS)
-	$(CC) $(LDFLAGS) $(EXTRA_LDFLAGS) -o $@ $(OBJS) $(LDLIBS)
+$(TARGET): $(OBJS) $(PLATFORM_STAMP) $(NOSYS_FIXED) $(TIKU_LDSCRIPTS) $(APPL_LINK_DEPS)
+	$(CC) $(LDFLAGS) $(EXTRA_LDFLAGS) -o $@ $(OBJS) $(APPL_LIBS) $(LDLIBS)
 
 $(BUILD_DIR)/%.o: %.c
 	@mkdir -p $(dir $@)

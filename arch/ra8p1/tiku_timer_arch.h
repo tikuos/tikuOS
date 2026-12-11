@@ -8,14 +8,16 @@
  * tiku_timer_arch.h - RA8P1 kernel clock on SysTick.
  *
  * SysTick is a core exception: the tick needs no module-stop bit, no ICU link
- * and no peripheral clock.  It counts the processor clock, and
- * tiku_ra8p1_clock_arch_retune() re-arms it when that clock changes.
+ * and no peripheral clock. It counts the processor clock or the fixed
+ * MOCO/8 reference selected by TIKU_RA8P1_SYSTICK_REFCLK.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
 
 #ifndef TIKU_RA8P1_TIMER_ARCH_H_
 #define TIKU_RA8P1_TIMER_ARCH_H_
+
+#define TIKU_CLOCK_ARCH_USEC 1
 
 #include <stdint.h>
 
@@ -67,11 +69,14 @@ _Static_assert(TIKU_CLOCK_ARCH_INTERVAL <= 0x00FFFFFFUL,
 /* HAL ENTRY POINTS                                                          */
 /*---------------------------------------------------------------------------*/
 
-/** @brief Start the kernel tick from the live processor clock. */
+/** @brief Start the kernel tick with the configured SysTick source. */
 void tiku_clock_arch_init(void);
 
 /** @brief Ticks since boot. */
 tiku_clock_arch_time_t tiku_clock_arch_time(void);
+
+/** @brief Monotonic microsecond time from the extended tick and SysTick. */
+uint64_t tiku_clock_arch_usec(void);
 
 /** @brief Whole seconds since boot, as the tick counts them. */
 unsigned long tiku_clock_arch_seconds(void);
@@ -115,11 +120,11 @@ void tiku_clock_arch_wait(tiku_clock_arch_time_t t);
 void tiku_clock_arch_delay(unsigned int i);
 
 /**
- * @brief Re-arm the tick for a new processor clock.
+ * @brief Re-arm the processor-clock tick after a clock change.
  *
  * @param iclk_hz  the processor clock the tick should now be computed from
- * @return 0 when the required reload fits SysTick's 24 bits, -1 otherwise,
- *         with the reload left unchanged
+ * @return 0 if the tick uses the fixed reference or the reload fits SysTick's
+ *         24 bits, -1 otherwise with the reload left unchanged
  */
 int tiku_ra8p1_clock_arch_retune(unsigned long iclk_hz);
 
