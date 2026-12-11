@@ -12,6 +12,7 @@
 #include "tiku_cpu_common.h"
 #include "tiku_runtime_arch.h"
 #include "tiku_clock_arch.h"
+#include "tiku_uart_arch.h"
 #include <kernel/threads/tiku_thread.h>
 #include <hal/tiku_cpu.h>
 #include <hal/tiku_wake_hal.h>
@@ -20,7 +21,13 @@
 extern unsigned rtc_get_reset_reason(int cpu);
 extern void software_reset(void);
 extern uint8_t __tier_sram_end[];
-void tiku_cpu_boot_init(void) { }
+void tiku_cpu_boot_init(void)
+{
+    tiku_s31_runtime_init();
+    /* UART0 starts before memory start-up, so its failure reaches the console. */
+    tiku_uart_init();
+    tiku_clock_arch_delay(150000);
+}
 unsigned long tiku_cpu_mclk_hz(void)
 {
     return tiku_s31_clock_mhz() * 1000000UL;

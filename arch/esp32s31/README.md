@@ -105,10 +105,42 @@ The board's WS2812 LED (GPIO60), BOOT button (GPIO61), codec audio path
 (I2S GPIO52..56, amplifier enable GPIO57), Ethernet PHY (YT8531, RGMII on
 GPIO5..19) and USB host port have no driver.
 
+## Standard build
+
+Without `S31_PROFILE`, `make MCU=esp32s31` builds TikuOS from `main.c` and the
+shared source lists, as on the other ports, and accepts the `TIKU_*_ENABLE`
+options:
+
+```sh
+make MCU=esp32s31 BOARD=esp32s31_function_coreboard1 TIKU_SHELL_BASIC_ENABLE=1 \
+    ESP_PYTHON=/path/to/venv/bin/python
+```
+
+The Makefile finds the Espressif RISC-V toolchain as for the other ESP32 ports;
+`TOOLCHAIN_DIR=` names it. `ESP_PYTHON` is a Python with `esptool==5.6.0`. The
+image is `build/esp32s31/main/<board>/main.bin`, an application for the
+board's second-stage bootloader at `0x10000`, linked by `radio_flash.ld` as the
+`firmware` profile is. CPU0 runs at 40 MHz and PSRAM at 20 MHz. The image
+contains worker threads, the shell on UART0 at 115200, the VFS, durable `/data`
+and the PSRAM tier; its application descriptor names the project `tikuos`.
+`tiku_cpu_boot_init()` takes CPU0 over from the bootloader and starts UART0;
+the boot sequence's memory stage runs `tiku_s31_memory_init()` and prints
+`memory_result` when it fails. The build refuses `TIKU_THREADS_ENABLE=0` and
+consoles other than the UART. The shell has no `irq` or `adc` command. Wi-Fi
+is in the `firmware` profile only.
+
+`make flash` and `make erase` are refused. `tools/esp32s31_flash.py --os-test`
+writes the image, checks each boot and restores the factory flash (see
+[Flash-boot qualification](#flash-boot-qualification)). Checked on the Function
+CoreBoard: the shell image 3 of 3 boots and the BASIC image 2 of 2, each boot
+reading the `/data` file the previous one wrote. The Korvo-1 image builds and
+has not been booted.
+
 ## Build profiles
 
-Use the Espressif RISC-V toolchain and a Python environment containing
-`esptool==5.6.0`:
+`S31_PROFILE` selects one of the images below; they are built by
+`arch/esp32s31/port.mk`, not `main.c`. Use the Espressif RISC-V toolchain and
+a Python environment containing `esptool==5.6.0`:
 
 ```sh
 make MCU=esp32s31 BOARD=esp32s31_korvo1 S31_PROFILE=kernel-test \
@@ -118,7 +150,7 @@ make MCU=esp32s31 BOARD=esp32s31_korvo1 S31_PROFILE=kernel-test \
 
 | `S31_PROFILE` | Contents |
 | --- | --- |
-| `kernel-test` (default) | Process, worker, FPU, C-library, timer, interrupt-mask and populated-board I2C checks from TikuBench |
+| `kernel-test` | Process, worker, FPU, C-library, timer, interrupt-mask and populated-board I2C checks from TikuBench |
 | `board-test` | Kernel checks plus the optional `drivers/input/gt1151` identity and touch-poll checks |
 | `watchdog-test` | Feed, pause, resume and disable checks followed by an intentional 250 ms watchdog reset |
 | `posix-test` | `compat/posix`'s time calls from a process and a worker while a timer moves the wall clock, with the monotonic interval timed against the host |
@@ -198,7 +230,12 @@ restore it requires the factory application to start: the Korvo-1 demo's
 ready line, or the application's project name as the backup records it. It
 leaves the bootloader, partition table, NVS and asset partition in place.
 `--baud` sets the flash transfer rate (115200, 230400, or 460800 by default);
-the console stays at 115200. Flash constants remain accessible
+the console stays at 115200. `--os-test` takes a standard-build image: each
+boot must reach the `tikuOS:/>` prompt and answer `calc`, `ps`, `free`, `ls`,
+`df`, `cat /sys/device/board`, an unknown command and sixteen `echo` lines,
+then read the `/data` file the previous boot wrote and write its own. It
+protects and restores the storage reservation as `--firmware-test` does and
+cannot be combined with `--settings-test`. Flash constants remain accessible
 after TikuOS selects its 40 MHz clocks. Firmware flash writes, cache-off
 interrupts and booting through a TikuOS-owned bootloader require separate
 qualification.

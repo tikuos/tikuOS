@@ -32,6 +32,9 @@
 #elif defined(PLATFORM_ESP32C5)
 #include <arch/esp32c5/tiku_flash_arch.h>
 #include <services/console/tiku_usb_serial_jtag.h>
+#elif defined(PLATFORM_ESP32S31)
+#include <arch/esp32s31/tiku_mem_arch.h>
+#include <arch/esp32s31/tiku_runtime_arch.h>
 #endif
 #include <kernel/cpu/tiku_stack.h>   /* stack-paint for /sys/mem/stack_free */
 #include "kernel/cpu/tiku_common.h"
@@ -214,8 +217,9 @@ tiku_boot_init_cpu(unsigned int cpu_freq)
 
 /**
  * @brief Durable-memory backends, tiku_mem_init(), then the tier allocator.
- * @return TIKU_BOOT_SUCCESS, or TIKU_BOOT_ERROR when the ESP32-C5 flash, or
- *         the ESP32-P4 PSRAM or its tier attach, fails
+ * @return TIKU_BOOT_SUCCESS, or TIKU_BOOT_ERROR when the ESP32-C5 flash, the
+ *         ESP32-P4 PSRAM or its tier attach, or the ESP32-S31 memory
+ *         start-up fails
  */
 static int
 tiku_boot_init_memory(void)
@@ -234,6 +238,15 @@ tiku_boot_init_memory(void)
 #elif defined(PLATFORM_ESP32P4)
     /* A corrupt mirror keeps commits disabled; do not replace it at boot. */
     (void)tiku_p4_nvm_init();
+#elif defined(PLATFORM_ESP32S31)
+    /* tiku_s31_memory_init() does the work of tiku_mem_init() and
+     * tiku_tier_init() below: PSRAM, flash storage with the durable mirrors,
+     * the MPU, moved persist cells and the tier allocator. */
+    {
+        int result = tiku_s31_memory_init();
+        if (result != 0) tiku_s31_report("memory_result", (uint32_t)result);
+        return result == 0 ? TIKU_BOOT_SUCCESS : TIKU_BOOT_ERROR;
+    }
 #endif
 
     /* Initialize memory subsystem (arch-specific setup + module state) */
@@ -273,6 +286,8 @@ tiku_boot_init_peripherals(void)
      * which unlocks the pins. */
 #if defined(TIKU_CONSOLE_JTAG)
     tiku_usb_serial_jtag_init();
+#elif defined(PLATFORM_ESP32S31)
+    /* tiku_cpu_boot_init() started UART0. */
 #else
     tiku_uart_init();
 #if defined(PLATFORM_ESP32C5)

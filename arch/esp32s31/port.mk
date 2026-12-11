@@ -15,7 +15,6 @@ S31_BOARD_DEFINE := $(S31_BOARD_DEFINE_$(BOARD))
 ifeq ($(S31_BOARD_DEFINE),)
 $(error ESP32-S31 requires BOARD=esp32s31_korvo1 or BOARD=esp32s31_function_coreboard1)
 endif
-S31_PROFILE ?= kernel-test
 # These profiles drive the Korvo-1's touch panel, display, camera, ES8389
 # codec and card slot, which the other boards do not have.
 S31_KORVO_PROFILES := board-test display-test flash-display-test camera-test \

@@ -39,9 +39,12 @@ endif
 P4_ARCH := -march=rv32imafc_zicsr_zifencei -mabi=ilp32f
 P4_LPCORE_ARCH := -march=rv32imac_zicsr_zifencei -mabi=ilp32
 P4_DIAGNOSTIC_BUILD := $(if $(filter esp32p4,$(MCU)),$(if $(filter firmware,$(P4_PROFILE)),,1))
+# S31_PROFILE= selects one of the S31's diagnostic and qualification images,
+# which arch/esp32s31/port.mk builds; without it the S31 builds below.
+S31_DIAGNOSTIC_BUILD := $(if $(filter esp32s31,$(MCU)),$(if $(S31_PROFILE),1))
 ifeq ($(MCU),esp32c6)
 include arch/esp32c6/port.mk
-else ifeq ($(MCU),esp32s31)
+else ifeq ($(S31_DIAGNOSTIC_BUILD),1)
 include arch/esp32s31/port.mk
 else ifeq ($(P4_DIAGNOSTIC_BUILD),1)
 include arch/esp32p4/port.mk
@@ -133,6 +136,15 @@ endif
 ifneq ($(strip $(APP) $(BASIC_PROGRAM)),)
 $(error ESP32-C5 profile does not include APP or BASIC_PROGRAM payloads)
 endif
+else ifeq ($(MCU),esp32s31)
+# ESP32-S31 (Korvo-1, Function CoreBoard-1): the board's second-stage
+# bootloader maps the image at 0x10000; CPU0 runs the kernel with PSRAM and
+# flash-backed /data.  Its memory start-up runs on the kernel thread.
+TIKU_PLATFORM := esp32s31
+TIKU_THREADS_ENABLE ?= 1
+ifneq ($(TIKU_THREADS_ENABLE),1)
+$(error The ESP32-S31 kernel requires TIKU_THREADS_ENABLE=1)
+endif
 else
 TIKU_PLATFORM := msp430
 endif
@@ -222,6 +234,7 @@ DEFAULT_BOARD_ra8p1         := ek_ra8p1
 DEFAULT_BOARD_esp32c61      := esp32c61_devkitc
 DEFAULT_BOARD_esp32c5       := esp32c5_devkitc1
 DEFAULT_BOARD_esp32p4       := olimex_esp32p4_pc
+DEFAULT_BOARD_esp32s31      := esp32s31_korvo1
 
 # BOARD -> the macro that selects its header, and the platform it belongs to.
 # A new board goes in KNOWN_BOARDS, gets a row in each table here and in
@@ -230,7 +243,7 @@ KNOWN_BOARDS := fr5969_launchpad fr5994_launchpad fr6989_launchpad tikucomputer_
                 pico2 pico2w apollo4l_evb apollo4p_evb \
                 apollo510_evb apollo510b_evb nrf54l15_dk nrf54lm20_dk \
                 nrf54lv10_dk tikucomputer_nrf nucleo_n657x0q ek_ra8p1 esp32c61_devkitc esp32c5_devkitc1 olimex_esp32p4_pc \
-                firebeetle2_esp32p4 tiku_bare
+                firebeetle2_esp32p4 esp32s31_korvo1 esp32s31_function_coreboard1 tiku_bare
 # Boards of the MCUs the MSP430 guards refuse (FR5969, FR6989): their tables
 # stay checked, and `make options` leaves them out of the boards it offers.
 REFUSED_BOARDS := fr5969_launchpad fr6989_launchpad
@@ -262,6 +275,8 @@ BOARD_DEFINE_esp32c61_devkitc  := TIKU_BOARD_ESP32C61_DEVKITC
 BOARD_DEFINE_esp32c5_devkitc1  := TIKU_BOARD_ESP32C5_DEVKITC1
 BOARD_DEFINE_olimex_esp32p4_pc := TIKU_BOARD_OLIMEX_ESP32P4_PC
 BOARD_DEFINE_firebeetle2_esp32p4 := TIKU_BOARD_FIREBEETLE2_ESP32P4
+BOARD_DEFINE_esp32s31_korvo1   := TIKU_BOARD_ESP32S31_KORVO1
+BOARD_DEFINE_esp32s31_function_coreboard1 := TIKU_BOARD_ESP32S31_FUNCTION_COREBOARD1
 
 BOARD_PLATFORM_fr5969_launchpad  := msp430
 BOARD_PLATFORM_fr5994_launchpad  := msp430
@@ -284,6 +299,8 @@ BOARD_PLATFORM_esp32c61_devkitc  := esp32c61
 BOARD_PLATFORM_esp32c5_devkitc1  := esp32c5
 BOARD_PLATFORM_olimex_esp32p4_pc := esp32p4
 BOARD_PLATFORM_firebeetle2_esp32p4 := esp32p4
+BOARD_PLATFORM_esp32s31_korvo1 := esp32s31
+BOARD_PLATFORM_esp32s31_function_coreboard1 := esp32s31
 
 # ---------------------------------------------------------------------------
 # Board capabilities: the parts fitted on the PCB
@@ -340,6 +357,8 @@ BOARD_CAPS_esp32c61_devkitc    :=
 BOARD_CAPS_esp32c5_devkitc1    :=
 BOARD_CAPS_olimex_esp32p4_pc   :=
 BOARD_CAPS_firebeetle2_esp32p4 :=
+BOARD_CAPS_esp32s31_korvo1     :=
+BOARD_CAPS_esp32s31_function_coreboard1 :=
 # tiku_bare declares no parts, so the eMMC, PSRAM, NOR and USB gates below
 # refuse it.
 BOARD_CAPS_tiku_bare           :=
@@ -615,7 +634,7 @@ SIZE    = $(TOOLCHAIN_DIR)/bin/$(TOOLCHAIN_PREFIX)size
 GDB     = $(TOOLCHAIN_DIR)/bin/$(TOOLCHAIN_PREFIX)gdb
 MSP430_SUPPORT_DIR :=
 
-else ifneq (,$(filter esp32c61 esp32c5 esp32p4,$(TIKU_PLATFORM)))
+else ifneq (,$(filter esp32c61 esp32c5 esp32p4 esp32s31,$(TIKU_PLATFORM)))
 
 # A RISC-V newlib GCC for the rv32imac multilib; the kernel needs
 # only newlib's libc, libm and libgcc.  TOOLCHAIN_PREFIX is the first of
@@ -725,6 +744,9 @@ BUILD_DIR = build/$(MCU)
 ifeq ($(TIKU_PLATFORM),esp32p4)
 BUILD_DIR = build/esp32p4/firmware
 endif
+ifeq ($(TIKU_PLATFORM),esp32s31)
+BUILD_DIR = build/esp32s31/main/$(BOARD)
+endif
 
 # ---------------------------------------------------------------------------
 # Flag-change guard
@@ -751,7 +773,7 @@ _FLAG_GUARD := $(shell mkdir -p $(BUILD_DIR); \
     if ! cmp -s $(BUILD_DIR)/.buildflags.new $(BUILD_FLAGS_STAMP) 2>/dev/null; \
     then \
         find $(BUILD_DIR) -name '*.o' -delete 2>/dev/null; \
-        if [ "$(TIKU_PLATFORM)" != esp32c5 ] && [ "$(TIKU_PLATFORM)" != esp32p4 ]; then rm -f main.elf main.hex; fi; \
+        if [ -z "$(filter esp32c5 esp32p4 esp32s31,$(TIKU_PLATFORM))" ]; then rm -f main.elf main.hex; fi; \
         mv $(BUILD_DIR)/.buildflags.new $(BUILD_FLAGS_STAMP); \
         echo wiped; \
     else rm -f $(BUILD_DIR)/.buildflags.new; fi)
@@ -764,7 +786,7 @@ endif
 # main.elf and main.hex are deleted.  Without this, the previous MCU's
 # main.elf can be newer than every object of the new one: make skips the
 # link, and that image is what gets sized and flashed.
-ifeq ($(filter esp32c5 esp32p4,$(TIKU_PLATFORM)),)
+ifeq ($(filter esp32c5 esp32p4 esp32s31,$(TIKU_PLATFORM)),)
 _ELF_MCU_GUARD := $(shell \
     if [ -f main.elf ] && [ "`cat .main-elf-mcu 2>/dev/null`" != "$(MCU)" ]; \
     then rm -f main.elf main.hex; echo relink; fi; \
@@ -1390,6 +1412,22 @@ TIKU_TIER_SRAM_MIN ?= 32768
 CFLAGS += -DTIKU_TIER_SRAM_MIN=$(TIKU_TIER_SRAM_MIN)
 endif
 
+else ifeq ($(TIKU_PLATFORM),esp32s31)
+
+# ESP32-S31: RV32IMAFC with a single-precision FPU.  CPU0 runs at 40 MHz
+# from the crystal; PSRAM runs at 20 MHz.
+ESP32S31_ARCH := -march=rv32imafc_zicsr_zifencei -mabi=ilp32f
+CFLAGS = $(ESP32S31_ARCH) -Os -g -Wall -Wextra -Werror -ffreestanding
+CFLAGS += -fno-builtin -ffunction-sections -fdata-sections
+CFLAGS += -DPLATFORM_ESP32S31=1 -D$(DEVICE_DEFINE)=1 -D$(TIKU_BOARD_DEFINE)=1
+CFLAGS += -DTIKU_S31_OS=1 -DTIKU_S31_FLASH_BOOT=1
+CFLAGS += -DTIKU_S31_CPU_MHZ=40 -DTIKU_S31_PSRAM_MHZ=20
+CFLAGS += -DTIKU_MEM_NVM_ENABLE=1
+# The S31 port has no ADC and no GPIO interrupt backend.
+CFLAGS += -DTIKU_SHELL_CMD_IRQ=0 -DTIKU_SHELL_CMD_ADC=0 -DTIKU_BASIC_ADC_ENABLE=0
+CFLAGS += -DTIKU_VFS_TRNG_HEADER='"arch/esp32s31/tiku_trng_arch.h"'
+CFLAGS += -I$(PROJ_DIR)
+
 else ifeq ($(TIKU_PLATFORM),esp32p4)
 
 ESP32P4_ARCH := $(P4_ARCH)
@@ -1465,7 +1503,7 @@ ifeq ($(TIKU_THREADS_ENABLE),1)
 ifeq ($(TIKU_PLATFORM),msp430)
 $(error TIKU_THREADS_ENABLE=1 is not supported on MSP430; use a supported ARM or RISC-V MCU)
 endif
-ifeq ($(filter apollo510 apollo510b apollo4l apollo4p rp2350 nrf54l15 nrf54l10 nrf54lm20a nrf54lm20b nrf54lv10a ra8p1 esp32c61 esp32c5 esp32p4,$(MCU)),)
+ifeq ($(filter apollo510 apollo510b apollo4l apollo4p rp2350 nrf54l15 nrf54l10 nrf54lm20a nrf54lm20b nrf54lv10a ra8p1 esp32c61 esp32c5 esp32p4 esp32s31,$(MCU)),)
 $(error TIKU_THREADS_ENABLE=1 needs a supported part -- \
 apollo510/apollo510b (M55), apollo4l/apollo4p (M4F), rp2350 or \
 nrf54l15/nrf54l10/nrf54lm20a/nrf54lm20b/nrf54lv10a (M33), ra8p1 (M85), esp32c61 (RISC-V); $(MCU) has no \
@@ -1659,6 +1697,17 @@ LDFLAGS += -L$(BUILD_DIR)
 LDLIBS = -Wl,--start-group -lm -lc -lgcc -Wl,--end-group
 endif
 LDFLAGS += -Wl,-Map=$(BUILD_DIR)/main.map
+
+else ifeq ($(TIKU_PLATFORM),esp32s31)
+
+# The image runs from SRAM and the flash windows the bootloader maps
+# (radio_flash.ld); the ROM scripts name the ROM's functions.
+LDFLAGS = $(ESP32S31_ARCH) -nostdlib
+LDFLAGS += -Wl,--gc-sections,--build-id=none,--no-warn-rwx-segments
+LDFLAGS += -Tarch/esp32s31/radio_flash.ld -Wl,--defsym=S31_FIRMWARE=1
+LDFLAGS += $(addprefix -Tdrivers/wifi/esp/s31/vendor/esp32s31.rom,.ld .version.ld .api.ld)
+LDFLAGS += -Wl,-u,tiku_autostart_processes,-Map=$(BUILD_DIR)/main.map
+LDLIBS = -Wl,--start-group -lm -lc -lnosys -lgcc -Wl,--end-group
 
 else ifeq ($(TIKU_PLATFORM),esp32p4)
 
@@ -2386,6 +2435,10 @@ else ifeq ($(TIKU_PLATFORM),esp32p4)
 
 include arch/esp32p4/firmware.mk
 
+else ifeq ($(TIKU_PLATFORM),esp32s31)
+
+include arch/esp32s31/firmware.mk
+
 else ifeq ($(TIKU_PLATFORM),esp32c5)
 
 ASM_SRCS += arch/esp32c5/tiku_crt_early.S
@@ -2516,7 +2569,7 @@ SRCS += arch/msp430/tiku_nvm_region_msp430.c
 
 endif
 SRCS += boot/tiku_boot.c
-ifneq ($(filter esp32c5 esp32p4,$(TIKU_PLATFORM)),)
+ifneq ($(filter esp32c5 esp32p4 esp32s31,$(TIKU_PLATFORM)),)
 # These ports implement the CPU HAL in their arch files.
 else
 SRCS += hal/tiku_cpu.c
@@ -4275,7 +4328,7 @@ OBJS += $(TIKU_BUILD_ID_O)
 # ---------------------------------------------------------------------------
 # Output
 # ---------------------------------------------------------------------------
-ifneq ($(filter esp32c5 esp32p4,$(TIKU_PLATFORM)),)
+ifneq ($(filter esp32c5 esp32p4 esp32s31,$(TIKU_PLATFORM)),)
 ifeq ($(MINIMAL),1)
 TARGET = $(BUILD_DIR)/diagnostic.elf
 else
@@ -4292,8 +4345,8 @@ endif
 .PHONY: all clean flash run debug erase size monitor deploy docs docs-clean uf2 lint
 
 # Unselected firmware tests retain helpers and locals whose feature-gated
-# users are absent; the C5 and P4 build with -Werror.
-ifneq ($(filter esp32c5 esp32p4,$(TIKU_PLATFORM)),)
+# users are absent; the C5, P4 and S31 build with -Werror.
+ifneq ($(filter esp32c5 esp32p4 esp32s31,$(TIKU_PLATFORM)),)
 $(BUILD_DIR)/TikuBench/tests/%.o: CFLAGS += -Wno-error=unused-function -Wno-error=unused-parameter \
     -Wno-error=unused-variable -Wno-error=unused-but-set-variable
 endif
@@ -4351,6 +4404,9 @@ else ifeq ($(TIKU_PLATFORM),esp32c61)
 # bare binary; esptool writes it from the ELF.
 TARGET_BIN = main.bin
 all: $(TARGET) $(TARGET_BIN) size
+else ifeq ($(TIKU_PLATFORM),esp32s31)
+TARGET_BIN = $(BUILD_DIR)/main.bin
+all: $(TARGET) $(TARGET_BIN) size
 else ifeq ($(TIKU_PLATFORM),esp32p4)
 TARGET_BIN = $(BUILD_DIR)/main.bin
 TARGET_XIP = $(BUILD_DIR)/xip.bin
@@ -4367,7 +4423,7 @@ endif
 # platform of the last build and is a prerequisite of main.elf: a build for
 # another platform rewrites it, and its newer timestamp forces a relink.
 PLATFORM_STAMP = build/.platform-stamp
-ifneq ($(filter esp32c5 esp32p4,$(TIKU_PLATFORM)),)
+ifneq ($(filter esp32c5 esp32p4 esp32s31,$(TIKU_PLATFORM)),)
 PLATFORM_STAMP = $(BUILD_DIR)/.platform-stamp
 endif
 
@@ -4544,6 +4600,14 @@ $(TARGET_BIN) $(TARGET_XIP) $(BUILD_DIR)/main.paired.elf &: $(TARGET) \
     tools/esp32p4_xip.py tools/esp32p4_ram.py tools/esp32p4_layout.py arch/esp32p4/flash_layout.def
 	$(ESP_PYTHON) tools/esp32p4_xip.py --firmware --elf $(TARGET) \
 	    --boot $(TARGET_BIN) --xip $(TARGET_XIP) --objcopy $(OBJCOPY) --esptool $(ESPTOOL)
+endif
+
+# The S31 image is the application the board's second-stage bootloader
+# loads from 0x10000; esptool 5.6 or later knows the chip.
+ifeq ($(TIKU_PLATFORM),esp32s31)
+ESP_PYTHON ?= python3
+$(TARGET_BIN): $(TARGET)
+	$(ESP_PYTHON) -m esptool --chip esp32s31 elf2image --flash-size 16MB -o $@ $<
 endif
 
 # C5 images have a validated SRAM boot part and an optional paired XIP part.
@@ -5079,6 +5143,18 @@ run: flash
 erase:
 	@echo "esp32c61: not erased -- write-flash replaces the boot image, and"
 	@echo "  erasing /data or the durable mirror is not a build step."
+
+else ifeq ($(TIKU_PLATFORM),esp32s31)
+
+flash: all
+	@echo "esp32s31: install with tools/esp32s31_flash.py; see arch/esp32s31/README.md."
+	@false
+
+run: flash
+
+erase:
+	@echo "esp32s31: whole-chip erasure is refused; it would remove the bootloader."
+	@false
 
 else ifeq ($(TIKU_PLATFORM),esp32p4)
 

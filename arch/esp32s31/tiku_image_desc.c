@@ -28,6 +28,8 @@ static const struct {
 #error "An application manifest defines TIKU_APPLICATION_PROJECT, the image's project name"
 #endif
     .project = TIKU_APPLICATION_PROJECT,
+#elif defined(TIKU_S31_OS)
+    .project = "tikuos",
 #elif TIKU_S31_WIFI_ENABLE
     .project = "tikuos_s31_wifi",
 #elif defined(TIKU_S31_RADIO_TEST)

@@ -137,6 +137,43 @@ def check_firmware(data):
             b"\r\nS31_WIFI_END\r\n" in data)
 
 
+OS_PROMPT = b"tikuOS:/> "
+OS_BANNER = b"ESP32-S31 rev 0.0  |  SRAM"
+OS_COMMANDS = (b"calc 7 * 9", b"ps", b"free", b"ls /", b"df", b"cat /sys/device/board",
+               b"nonexistent_s31")
+
+
+def capture_os(wire, seconds, run):
+    """Capture a standard image's boot to its prompt, then run shell commands.
+    Each run reads the /data file the previous run wrote, then writes its own."""
+    data, _ = ram.capture(wire, seconds, stop_markers=(OS_PROMPT, b"Boot failed", b"FATAL"))
+    if OS_PROMPT not in data:
+        return data, None
+    for command in OS_COMMANDS + (b"read /data/s31_os.txt",
+                                  f"write /data/s31_os.txt S31_OS_RUN_{run:02d}".encode()):
+        wire.write(command + b"\r\n")
+        chunk, _ = ram.capture(wire, 2)
+        data += chunk
+    wire.write(b"".join(f"echo S31_BURST_{i:02d}\r\n".encode() for i in range(16)))
+    chunk, _ = ram.capture(wire, 2)
+    return data + chunk, None
+
+
+def check_os(data, run):
+    """Require one standard boot from 0x10000, the prompt, every command's reply
+    and, after the first run, the previous run's /data file."""
+    required = [OS_BANNER, OS_PROMPT, b"\r\n  63\r\n", b"process(es) registered",
+                b"Unknown command: nonexistent_s31"]
+    if run:
+        required.append(f"\r\nS31_OS_RUN_{run - 1:02d}\r\n".encode())
+    required += [f"\r\nS31_BURST_{i:02d}\r\n".encode() for i in range(16)]
+    return (all(marker in data for marker in required) and
+            data.count(b"ESP-ROM:esp32s31-") == 1 and
+            data.count(b"Loaded app from partition at offset 0x10000") == 1 and
+            data.count(OS_BANNER) == 1 and
+            b"FATAL" not in data and b"FAIL S31" not in data and b"memory_result" not in data)
+
+
 def capture_firmware(wire, seconds):
     """Exercise normal shell commands using public fixture credentials."""
     data, _ = ram.capture_shell(wire, seconds, boot_seconds=45)
@@ -298,7 +335,7 @@ def connect(esptool, wire, baud):
     return chip
 
 
-def qualify(esptool, wire, image, backup, log, runs, seconds, state, journal, psram=False, memory=False, display=False, radio=False, radio_data=False, settings=False, firmware=False, peer=None, services=False, desktop_tests=(), application=None, baud=460800):
+def qualify(esptool, wire, image, backup, log, runs, seconds, state, journal, psram=False, memory=False, display=False, radio=False, radio_data=False, settings=False, firmware=False, peer=None, services=False, desktop_tests=(), application=None, baud=460800, os_test=False):
     """Temporarily replace application sectors; restore them after any test result."""
     if application is not None:
         if not firmware or not settings or peer or services or desktop_tests:
@@ -355,10 +392,10 @@ def qualify(esptool, wire, image, backup, log, runs, seconds, state, journal, ps
                     state["peer"] = peer.results
                     save_journal(journal, state)
             else:
-                data, _ = (capture_services(wire, seconds, run) if services else capture_settings(wire, seconds, run) if firmware and settings else capture_firmware(wire, seconds) if firmware else ram.capture(wire, seconds) if psram or memory or display or radio else ram.capture_shell(wire, seconds))
+                data, _ = (capture_os(wire, seconds, run) if os_test else capture_services(wire, seconds, run) if services else capture_settings(wire, seconds, run) if firmware and settings else capture_firmware(wire, seconds) if firmware else ram.capture(wire, seconds) if psram or memory or display or radio else ram.capture_shell(wire, seconds))
             log.write(f"RUN {run + 1}\n".encode() + (b"" if application is not None else data))
             log.flush()
-            passed = (check_application_boot(data, application.project) and application.passed()) if application is not None else check_services(data, run) if services else check_settings(data, run) if firmware and settings else check_boot(data, psram, memory, display, radio, radio_data, firmware)
+            passed = (check_application_boot(data, application.project) and application.passed()) if application is not None else check_os(data, run) if os_test else check_services(data, run) if services else check_settings(data, run) if firmware and settings else check_boot(data, psram, memory, display, radio, radio_data, firmware)
             if peer:
                 passed = passed and peer.passed()
             if services and passed and run == runs - 1:
@@ -435,6 +472,8 @@ def main():
     profile.add_argument("--display-test", action="store_true")
     profile.add_argument("--radio-test", action="store_true")
     profile.add_argument("--firmware-test", action="store_true")
+    profile.add_argument("--os-test", action="store_true",
+                         help="a standard build (main.c); storage is protected as for --firmware-test")
     profile.add_argument("--services-test", action="store_true")
     profile.add_argument("--ap-peer-test", action="store_true")
     profile.add_argument("--application-test", type=Path,
@@ -455,6 +494,10 @@ def main():
     if args.desktop_test and not args.services_test:
         parser.error("--desktop-test requires --services-test")
     args.desktop_test = [p.resolve(strict=True) for p in args.desktop_test]
+    if args.os_test:
+        if args.settings_test:
+            parser.error("--os-test does not run the settings test")
+        args.firmware_test = True
     if args.services_test:
         args.firmware_test = True
         if args.runs != 2:
@@ -509,7 +552,7 @@ def main():
         wire.port = args.port
         try:
             wire.open()
-            qualify(esptool, wire, image, backup, log, args.runs, args.seconds, state, journal, args.psram_test, args.memory_test, args.display_test, args.radio_test, args.wifi_data_required, settings=args.settings_test or application is not None, firmware=args.firmware_test, peer=peer, services=args.services_test, desktop_tests=args.desktop_test, application=application, baud=args.baud)
+            qualify(esptool, wire, image, backup, log, args.runs, args.seconds, state, journal, args.psram_test, args.memory_test, args.display_test, args.radio_test, args.wifi_data_required, settings=args.settings_test or application is not None, firmware=args.firmware_test, peer=peer, services=args.services_test, desktop_tests=args.desktop_test, application=application, baud=args.baud, os_test=args.os_test)
         finally:
             wire.close()
     return 0 if (state["restored"] and state.get("factory_booted") and
