@@ -577,6 +577,10 @@ It reserves these physical flash ranges:
 
 The factory partitions and the additional image at `0xe10000` remain outside
 these reservations. Startup rejects a partition overlapping general storage.
+It also requires 16 MiB of flash. The ROM refuses addresses past the size the
+second-stage bootloader recorded from its image header; where that is smaller
+(the Function CoreBoard's bootloader records 2 MB), startup raises it to the
+capacity the chip's JEDEC ID reports, and refuses storage below 16 MiB.
 The first `0x1b8000` bytes of PSRAM cache the region and mirrors and are
 excluded from allocation and DMA backing. The remaining `0xe48000` bytes
 belong to the PSRAM tier. BASIC permits its arena in that tier.

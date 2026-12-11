@@ -20,6 +20,9 @@
 #define TIKU_S31_MIRROR_BYTES  0x00004000u
 #define TIKU_S31_STORAGE_END   0x00ff8000u
 #define TIKU_S31_STORAGE_SHADOW (TIKU_S31_REGION_BYTES + 2u * TIKU_S31_MIRROR_BYTES)
+/** @brief Require 16 MiB of flash for the reservations, raising the ROM's recorded size to
+ *  the capacity the chip's JEDEC ID reports when the bootloader recorded less. */
+int tiku_s31_flash_extent(void);
 /** @brief Restore flash and replay interrupted sector updates before tier initialization. */
 int tiku_s31_storage_init(void);
 /** @brief End blank-region provisioning after the layout service establishes ownership. */

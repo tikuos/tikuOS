@@ -11,6 +11,7 @@
  */
 #include "tiku_settings_arch.h"
 #include "tiku_settings_internal.h"
+#include "tiku_storage_arch.h"
 #include <kernel/memory/tiku_nvm_mirror.h>
 #include <stdint.h>
 #include <string.h>
@@ -31,10 +32,12 @@ static int enter(void)
     busy = 1;
     return 0;
 }
-/** @brief Require the reservation to lie outside every declared flash partition. */
+/** @brief Require the reservation to lie inside the flash and outside every declared
+ *  flash partition. */
 static int reservation(void)
 {
-    if (tiku_s31_settings_io(0, 0x8000, scratch, sizeof scratch)) return -1;
+    if (tiku_s31_flash_extent() || tiku_s31_settings_io(0, 0x8000, scratch, sizeof scratch))
+        return -1;
     unsigned partitions = 0;
     for (unsigned i = 0; i < 0xc00 / 4; i += 8) {
         unsigned magic = scratch[i] & 0xffffu;

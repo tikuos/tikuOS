@@ -192,6 +192,22 @@ const tiku_nvm_backend_t *tiku_nvm_backend_get(void)
     static tiku_nvm_backend_t backend = {TIKU_S31_STORAGE_VIEW, TIKU_S31_REGION_BYTES, region_write, NULL, NULL};
     return ready && !failed ? &backend : NULL;
 }
+/* The ROM's flash record starts with ESP-IDF's esp_rom_spiflash_chip_t.  The
+ * second-stage bootloader stores the chip's JEDEC ID there and the size its own
+ * image header names; the ROM refuses addresses past that size. */
+typedef struct {
+    uint32_t device_id, chip_size, block_size, sector_size, page_size, status_mask;
+} rom_flash_chip_t;
+extern rom_flash_chip_t *rom_spiflash_legacy_data;
+int tiku_s31_flash_extent(void)
+{
+    rom_flash_chip_t *chip = rom_spiflash_legacy_data;
+    unsigned code = chip->device_id & 0xffu;
+    if (chip->chip_size >= 0x1000000u) return 0;
+    if (code < 24u || code > 31u) return -1;
+    chip->chip_size = 1u << code;
+    return 0;
+}
 /** @brief Require the storage reservation to follow every factory partition. */
 static int reservation(void)
 {
@@ -212,7 +228,7 @@ int tiku_s31_storage_init(void)
     if (!tiku_s31_storage_context()) return -1;
     if (attempted) return ready && !failed ? 0 : -1;
     attempted = 1;
-    if (LIVE_BYTES > TIKU_S31_MIRROR_BYTES - HEADER || reservation() ||
+    if (LIVE_BYTES > TIKU_S31_MIRROR_BYTES - HEADER || tiku_s31_flash_extent() || reservation() ||
         load(TIKU_S31_STORAGE_START, TIKU_S31_STORAGE_VIEW, TIKU_S31_STORAGE_SHADOW)) return -1;
     memset(LIVE, 0, LIVE_BYTES);
     for (unsigned i = 0; i < 2; i++) {
