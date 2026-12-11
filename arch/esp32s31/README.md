@@ -129,12 +129,43 @@ the boot sequence's memory stage runs `tiku_s31_memory_init()` and prints
 consoles other than the UART. The shell has no `irq` or `adc` command. Wi-Fi
 is in the `firmware` profile only.
 
-`make flash` and `make erase` are refused. `tools/esp32s31_flash.py --os-test`
-writes the image, checks each boot and restores the factory flash (see
-[Flash-boot qualification](#flash-boot-qualification)). Checked on the Function
-CoreBoard: the shell image 3 of 3 boots and the BASIC image 2 of 2, each boot
-reading the `/data` file the previous one wrote. The Korvo-1 image builds and
-has not been booted.
+`make flash` installs the image as the board's application in place of the
+factory application, through `tools/esp32s31_install.py`. It requires a backup
+of the board's whole flash, taken once before the first install:
+
+```sh
+python -m esptool --chip esp32s31 -p <port> -b 230400 read-flash 0 0x1000000 factory-flash.bin
+shasum -a 256 factory-flash.bin > factory-flash.sha256
+make flash MCU=esp32s31 BOARD=esp32s31_function_coreboard1 \
+    S31_BACKUP=/path/to/factory-flash.bin ESP_PYTHON=/path/to/venv/bin/python
+```
+
+The installer refuses a backup that is not 16 MiB, whose SHA-256 differs from
+`S31_BACKUP_SHA256` or from the `.sha256` file beside it, whose partition table
+has no factory application at `0x10000` large enough for the image, or whose
+bootloader and partition table (`0x0`-`0x9000`) differ from the board's. It
+installs only an image whose descriptor names the project `tikuos`. It writes
+and verifies the image at `0x10000`, leaves the bootloader, the partition table
+and `/data` as they are, resets the board and requires the boot to reach the
+shell prompt. The port is the only attached CP2102N unless `ESP_PORT=` names
+one; `S31_BAUD` sets the transfer rate (230400 by default). The console output
+after reset is in `build/esp32s31/main/<board>/flash.log`. The backup goes back
+with:
+
+```sh
+python tools/esp32s31_install.py --restore --backup /path/to/factory-flash.bin
+```
+
+`make erase` is refused. `tools/esp32s31_flash.py --os-test` writes the image,
+checks each boot and restores the factory flash (see
+[Flash-boot qualification](#flash-boot-qualification)); it requires the factory
+application and an erased storage reservation, so it runs on a board after
+`--restore`. Checked on the Function CoreBoard: the shell image 3 of 3 boots
+and the BASIC image 2 of 2 under `--os-test`, each boot reading the `/data`
+file the previous one wrote; `make flash` installed the image, booted it to the
+prompt and kept a `/data` file across a second install; `--restore` wrote the
+backup back in 1 min 53 s at 230400 and the factory application started. The
+Korvo-1 image builds and has not been booted.
 
 ## Build profiles
 

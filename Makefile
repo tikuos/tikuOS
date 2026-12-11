@@ -5146,9 +5146,20 @@ erase:
 
 else ifeq ($(TIKU_PLATFORM),esp32s31)
 
+# flash installs main.bin as the board's application at 0x10000 in place of the
+# factory application, keeps /data and boots the image to the shell prompt.
+# S31_BACKUP names a 16 MiB backup of the board's flash; its SHA-256 is
+# S31_BACKUP_SHA256 or the one in <name>.sha256 beside it.  ESP_PORT names the
+# board's CP2102N console port when more than one CP2102N is attached.
+S31_BAUD ?= 230400
 flash: all
-	@echo "esp32s31: install with tools/esp32s31_flash.py; see arch/esp32s31/README.md."
-	@false
+	@test -n "$(S31_BACKUP)" || { \
+	    echo "esp32s31: flash replaces the board's application; name a backup of"; \
+	    echo "  the board's flash with S31_BACKUP= (see arch/esp32s31/README.md)."; \
+	    exit 1; }
+	$(ESP_PYTHON) tools/esp32s31_install.py --image $(TARGET_BIN) --backup "$(S31_BACKUP)" \
+	    $(if $(S31_BACKUP_SHA256),--backup-sha256 $(S31_BACKUP_SHA256)) \
+	    $(if $(ESP_PORT),--port "$(ESP_PORT)") --baud $(S31_BAUD) --log $(BUILD_DIR)/flash.log
 
 run: flash
 

@@ -1,0 +1,174 @@
+#!/usr/bin/env python3
+# Tiku Operating System v0.06
+# Simple. Persistent. Intelligent.
+# http://tiku-os.org
+#
+# Authors: Ambuj Varshney <ambuj@tiku-os.org>
+#
+# esp32s31_install.py - Install a standard image at 0x10000 or restore a flash backup.
+#
+# SPDX-License-Identifier: Apache-2.0
+
+import argparse
+import io
+import os
+from pathlib import Path
+import re
+import sys
+
+import esp32s31_flash as flash
+import esp32s31_ram as ram
+
+BOOT_SPAN = 0x9000
+CP2102N = (0x10C4, 0xEA60)
+
+
+def backup_digest(path, digest=None):
+    """Return the backup's SHA-256: digest when given, else the one that
+    `shasum -a 256` recorded for the file in <name>.sha256 beside it."""
+    if digest is None:
+        sidecar = path.with_suffix(".sha256")
+        try:
+            fields = sidecar.read_text().split()
+        except OSError:
+            raise ValueError(f"requires the backup's SHA-256: --backup-sha256, or {sidecar.name} "
+                             "beside the backup") from None
+        if len(fields) != 2 or fields[1].lstrip("*") != path.name:
+            raise ValueError(f"{sidecar.name} does not name {path.name}")
+        digest = fields[0]
+    digest = digest.lower()
+    if not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise ValueError("the backup's SHA-256 must be 64 hexadecimal digits")
+    return digest
+
+
+def select_port(port, ports):
+    """Return the device and serial number of the named CP2102N port, or of
+    the only one attached when port is None."""
+    bridges = [p for p in ports if (p.vid, p.pid) == CP2102N]
+    if port is None:
+        if len(bridges) != 1:
+            raise ValueError(f"{len(bridges)} CP2102N ports are attached; name the board's "
+                             "with --port (make: ESP_PORT=)")
+        return bridges[0].device, bridges[0].serial_number
+    for bridge in bridges:
+        if os.path.realpath(bridge.device) == os.path.realpath(port):
+            return port, bridge.serial_number
+    raise ValueError(f"{port} is not an attached CP2102N port")
+
+
+def check_board(esptool, esp, backup):
+    """Require the board's bootloader and partition table to equal the backup's."""
+    if esptool.read_flash(esp, 0, BOOT_SPAN, no_progress=True) != backup[:BOOT_SPAN]:
+        raise ValueError("the board's bootloader or partition table differs from the backup's; "
+                         "the backup is not this board's")
+
+
+def check_install_boot(data):
+    """Require one boot of the application at 0x10000 to the shell prompt."""
+    return (data.count(b"ESP-ROM:esp32s31-") == 1 and
+            data.count(b"Loaded app from partition at offset 0x10000") == 1 and
+            data.count(flash.OS_BANNER) == 1 and flash.OS_PROMPT in data and
+            b"FATAL" not in data and b"Boot failed" not in data and
+            b"memory_result" not in data)
+
+
+def install(esptool, wire, image, backup, baud, seconds, log):
+    """Write image over the board's application at 0x10000, verify it and boot
+    it.  Returns whether the boot reached the shell prompt."""
+    esp = flash.connect(esptool, wire, baud)
+    check_board(esptool, esp, backup)
+    esptool.write_flash(esp, [(0x10000, image)], flash_size="16MB")
+    esptool.verify_flash(esp, [(0x10000, image)])
+    wire.baudrate = 115200
+    esp.hard_reset()
+    data, _ = ram.capture(wire, seconds, stop_markers=(flash.OS_PROMPT, b"Boot failed", b"FATAL"))
+    log.write(data)
+    return check_install_boot(data)
+
+
+def restore(esptool, wire, backup, baud, seconds, log):
+    """Write the whole backup from offset 0, verify it and boot the application
+    it holds.  Returns whether that application started."""
+    esp = flash.connect(esptool, wire, baud)
+    check_board(esptool, esp, backup)
+    esptool.write_flash(esp, [(0, backup)], flash_size="16MB")
+    esptool.verify_flash(esp, [(0, backup)])
+    wire.baudrate = 115200
+    esp.hard_reset()
+    data, _ = ram.capture(wire, seconds)
+    log.write(data)
+    return flash.check_factory_boot(data, backup[0x10050:0x10070].split(b"\0", 1)[0])
+
+
+def main(argv=None):
+    """Check the image, the backup and the port, then install or restore."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", help="the board's CP2102N console port; default: the only one")
+    parser.add_argument("--backup", type=Path, required=True, help="16 MiB backup of the board's flash")
+    parser.add_argument("--backup-sha256", help="default: the digest in <backup name>.sha256")
+    action = parser.add_mutually_exclusive_group(required=True)
+    action.add_argument("--image", type=Path, help="a standard build's main.bin")
+    action.add_argument("--restore", action="store_true", help="write the whole backup back")
+    parser.add_argument("--log", type=Path, help="file for the console output after reset")
+    parser.add_argument("--baud", type=int, default=230400, choices=(115200, 230400, 460800),
+                        help="flash transfer rate; the console stays at 115200")
+    parser.add_argument("--seconds", type=float, default=20)
+    args = parser.parse_args(argv)
+    try:
+        import esptool
+        from esptool.bin_image import LoadFirmwareImage
+        import serial
+        from serial.tools import list_ports
+    except ImportError as error:
+        raise ValueError(f"requires esptool==5.6.0 and pyserial; {error.name} is missing "
+                         "(make: ESP_PYTHON=)") from None
+    if esptool.__version__ != "5.6.0":
+        raise ValueError("requires esptool==5.6.0")
+    image = b""
+    if args.image:
+        image = args.image.read_bytes()
+        flash.validate_image(LoadFirmwareImage("esp32s31", image), image, firmware=True)
+        if image[80:112].split(b"\0", 1)[0] != b"tikuos":
+            raise ValueError("installs a standard build (project tikuos) only; "
+                             "tools/esp32s31_flash.py qualifies the profiles")
+    backup = args.backup.read_bytes()
+    flash.validate_backup(backup, backup_digest(args.backup, args.backup_sha256),
+                          (len(image) + 4095) & ~4095)
+    ports = list(list_ports.comports())
+    port, identity = select_port(args.port, ports)
+    ram.validate_port(port, identity, ports)
+    wire = serial.Serial(port=None, baudrate=115200, timeout=0.05, exclusive=True)
+    wire.dtr = wire.rts = False
+    wire.port = port
+    log = io.BytesIO()
+    try:
+        wire.open()
+        if args.restore:
+            passed = restore(esptool, wire, backup, args.baud, args.seconds, log)
+        else:
+            passed = install(esptool, wire, image, backup, args.baud, args.seconds, log)
+    finally:
+        wire.close()
+        if args.log:
+            args.log.write_bytes(log.getvalue())
+    where = f"; console output in {args.log}" if args.log else ""
+    if args.restore:
+        print(f"Restored {args.backup}; " +
+              ("the board started its application." if passed else
+               f"its application did not report starting{where}."))
+    elif passed:
+        print(f"Installed {args.image} ({len(image)} B) at 0x10000; the board booted it "
+              f"to the shell prompt{where}.")
+    else:
+        print(f"Wrote and verified {args.image} at 0x10000; the boot did not reach the shell "
+              f"prompt{where}.")
+    return 0 if passed else 1
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except ValueError as error:
+        print(f"esp32s31_install: {error}", file=sys.stderr)
+        raise SystemExit(2)
