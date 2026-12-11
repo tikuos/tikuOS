@@ -86,13 +86,20 @@ The build refuses the profiles that drive Korvo-1 parts: `board-test`,
 `audio-test`, and `S31_MIC=1`.  The kernel test's board check reads the
 ES8311's identity registers (0xFD, 0xFE) and expects 0x83 and 0x11.
 
-Checked on a silicon 0.0 board through its CP2102N, loaded into RAM by
+The board's second-stage bootloader (ESP-IDF v6.2) powers down the MSPI PLL,
+which the PSRAM driver powers again, and records 2 MB of flash, which storage
+startup raises to the chip's 16 MiB (see Durable storage).  The `firmware`
+image is 715 KiB; the board's factory partition holds 1 MiB.
+
+Checked on a silicon 0.0 board through its CP2102N.  Loaded into RAM by
 `tools/esp32s31_ram.py`: `kernel-test` (18 of 18 checks in each of three
 runs, codec identity 0x8311 at 100 and 400 kHz), `shell`, `psram-test`,
-`memory-test`, `watchdog-test` and `posix-test`.  The `flash-shell` and
-`firmware` images build (the firmware is 715 KiB; the board's factory
-partition holds 1 MiB) and have not booted from flash on this board:
-`tools/esp32s31_flash.py` expects the Korvo-1's 8 MiB factory partition.
+`memory-test`, `watchdog-test` and `posix-test`.  From flash by
+`tools/esp32s31_flash.py --baud 230400` (on macOS the CP2102N lost bytes at
+higher rates), against a 16 MiB backup of the factory flash: `flash-shell` 5 of
+5 boots; `firmware` 10 of 11 boots, the other ending in a radio library abort
+while the access point restarted with SAE; `--services-test` and
+`--settings-test` 2 of 2.
 
 The board's WS2812 LED (GPIO60), BOOT button (GPIO61), codec audio path
 (I2S GPIO52..56, amplifier enable GPIO57), Ethernet PHY (YT8531, RGMII on
@@ -184,9 +191,14 @@ python tools/esp32s31_flash.py \
     --runs 20 --log /path/to/new-flash-run.log
 ```
 
-The runner accepts unencrypted, unsecured S31 revision 0.0 with the Korvo
-factory application at `0x10000`. It leaves the bootloader, partition
-table, NVS and asset partition in place. Flash constants remain accessible
+The runner accepts unencrypted, unsecured S31 revision 0.0 whose one
+application partition is the factory partition at `0x10000` and holds the
+image (8 MiB on the Korvo-1, 1 MiB on the Function CoreBoard). After the
+restore it requires the factory application to start: the Korvo-1 demo's
+ready line, or the application's project name as the backup records it. It
+leaves the bootloader, partition table, NVS and asset partition in place.
+`--baud` sets the flash transfer rate (115200, 230400, or 460800 by default);
+the console stays at 115200. Flash constants remain accessible
 after TikuOS selects its 40 MHz clocks. Firmware flash writes, cache-off
 interrupts and booting through a TikuOS-owned bootloader require separate
 qualification.

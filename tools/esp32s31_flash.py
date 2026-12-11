@@ -55,15 +55,24 @@ def validate_image(image, data, radio=False, firmware=False):
         raise ValueError("entry is outside loaded SRAM")
 
 
-def validate_backup(backup, digest):
-    """Require a hash-matched 16 MiB backup with the Korvo factory partition."""
+def validate_backup(backup, digest, span):
+    """Require a hash-matched 16 MiB backup whose one application partition is
+    the factory partition at 0x10000 and holds span bytes."""
     if len(backup) != 16 * 1024 * 1024 or hashlib.sha256(backup).hexdigest() != digest:
         raise ValueError("factory backup size or SHA256 mismatch")
     entries = [struct.unpack_from("<HBBII16sI", backup, offset)
                for offset in range(0x8000, 0x8C00, 32)]
     apps = [e for e in entries if e[0] == 0x50AA and e[1] == 0]
-    if len(apps) != 1 or apps[0][2:5] != (0, 0x10000, 0x800000):
-        raise ValueError("requires the Korvo factory application partition")
+    if len(apps) != 1 or apps[0][2:4] != (0, 0x10000) or apps[0][4] < span:
+        raise ValueError("requires one factory application partition at 0x10000 that holds the image")
+
+
+def check_factory_boot(data, project):
+    """Require the restored application to start: the Korvo-1 demo's ready line,
+    or the bootloader loading 0x10000 and the application naming project."""
+    return (b"factory_demo:" in data and b"is ready" in data) or (
+        bool(project) and b"Loaded app from partition at offset 0x10000" in data and
+        re.search(rb"Project name: +" + re.escape(project) + rb"\r?\n", data) is not None)
 
 
 def check_boot(data, psram=False, memory=False, display=False, radio=False, radio_data=False, firmware=False):
@@ -274,8 +283,9 @@ def save_journal(path, state):
         os.fsync(stream.fileno())
 
 
-def connect(esptool, wire):
-    """Identify unprotected S31 revision 0.0 before loading the flash stub."""
+def connect(esptool, wire, baud):
+    """Identify unprotected S31 revision 0.0, load the flash stub and move the
+    link to baud."""
     wire.baudrate = 115200
     chip = esptool.detect_chip(wire, connect_attempts=3)
     if (chip.CHIP_NAME != "ESP32-S31" or
@@ -284,11 +294,11 @@ def connect(esptool, wire):
     if chip.get_secure_boot_enabled() or chip.get_flash_encryption_enabled():
         raise ValueError("requires unencrypted flash with secure boot disabled")
     chip = esptool.run_stub(chip)
-    chip.change_baud(460800)
+    chip.change_baud(baud)
     return chip
 
 
-def qualify(esptool, wire, image, backup, log, runs, seconds, state, journal, psram=False, memory=False, display=False, radio=False, radio_data=False, settings=False, firmware=False, peer=None, services=False, desktop_tests=(), application=None):
+def qualify(esptool, wire, image, backup, log, runs, seconds, state, journal, psram=False, memory=False, display=False, radio=False, radio_data=False, settings=False, firmware=False, peer=None, services=False, desktop_tests=(), application=None, baud=460800):
     """Temporarily replace application sectors; restore them after any test result."""
     if application is not None:
         if not firmware or not settings or peer or services or desktop_tests:
@@ -297,9 +307,10 @@ def qualify(esptool, wire, image, backup, log, runs, seconds, state, journal, ps
         validate_application_image(image, application.project)
     span = (len(image) + 4095) & ~4095
     original, table = backup[0x10000:0x10000 + span], backup[0x8000:0x9000]
+    project = backup[0x10050:0x10070].split(b"\0", 1)[0]
     esp = None
     try:
-        esp = connect(esptool, wire)
+        esp = connect(esptool, wire, baud)
         if (esptool.read_flash(esp, 0x10000, span, no_progress=True) != original or
                 esptool.read_flash(esp, 0x8000, 4096, no_progress=True) != table):
             raise ValueError("board application sectors or partition table differ from backup")
@@ -381,7 +392,7 @@ def qualify(esptool, wire, image, backup, log, runs, seconds, state, journal, ps
         if state["mutation_started"]:
             for attempt in range(3):
                 try:
-                    esp = connect(esptool, wire)
+                    esp = connect(esptool, wire, baud)
                     esptool.write_flash(esp, [(0x10000, original)], flash_size="16MB")
                     esptool.verify_flash(esp, [(0x10000, original), (0x8000, table)])
                     if firmware:
@@ -405,7 +416,7 @@ def qualify(esptool, wire, image, backup, log, runs, seconds, state, journal, ps
             esp.hard_reset()
             data, _ = ram.capture(wire, 5)
             log.write(b"RESTORED FIRMWARE\n" + data)
-            state["factory_booted"] = b"factory_demo:" in data and b"is ready" in data
+            state["factory_booted"] = check_factory_boot(data, project)
             save_journal(journal, state)
 
 
@@ -437,6 +448,8 @@ def main():
     parser.add_argument("--wifi-data-required", action="store_true",
                         help="require WPA2 association, DHCP and UDP echoes in each radio cycle")
     parser.add_argument("--runs", type=int, default=3)
+    parser.add_argument("--baud", type=int, default=460800, choices=(115200, 230400, 460800),
+                        help="flash transfer rate; the console stays at 115200")
     parser.add_argument("--seconds", type=float, default=15)
     args = parser.parse_args()
     if args.desktop_test and not args.services_test:
@@ -476,7 +489,7 @@ def main():
     validate_image(LoadFirmwareImage("esp32s31", image), image, args.radio_test, args.firmware_test)
     if application is not None:
         validate_application_image(image, application.project)
-    validate_backup(backup, args.backup_sha256)
+    validate_backup(backup, args.backup_sha256, (len(image) + 4095) & ~4095)
     ram.validate_port(args.port, args.serial, list(list_ports.comports()))
     peer = None
     if args.ap_peer_test:
@@ -496,7 +509,7 @@ def main():
         wire.port = args.port
         try:
             wire.open()
-            qualify(esptool, wire, image, backup, log, args.runs, args.seconds, state, journal, args.psram_test, args.memory_test, args.display_test, args.radio_test, args.wifi_data_required, settings=args.settings_test or application is not None, firmware=args.firmware_test, peer=peer, services=args.services_test, desktop_tests=args.desktop_test, application=application)
+            qualify(esptool, wire, image, backup, log, args.runs, args.seconds, state, journal, args.psram_test, args.memory_test, args.display_test, args.radio_test, args.wifi_data_required, settings=args.settings_test or application is not None, firmware=args.firmware_test, peer=peer, services=args.services_test, desktop_tests=args.desktop_test, application=application, baud=args.baud)
         finally:
             wire.close()
     return 0 if (state["restored"] and state.get("factory_booted") and
