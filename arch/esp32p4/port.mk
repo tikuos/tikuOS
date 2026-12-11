@@ -181,7 +181,8 @@ P4_SRCS := $(filter-out arch/esp32p4/tiku_boot_diagnostic.c,$(P4_SRCS)) \
     arch/esp32p4/tiku_mpu_arch.c kernel/memory/tiku_mem.c \
     kernel/memory/tiku_pool.c kernel/memory/tiku_tier.c \
     kernel/memory/tiku_region.c kernel/memory/tiku_mpu.c \
-    kernel/memory/tiku_reclaim.c kernel/memory/tiku_nvm_region.c
+    kernel/memory/tiku_reclaim.c kernel/memory/tiku_nvm_region.c \
+    kernel/memory/tiku_nvm_sync.c
 P4_LIBS := -Wl,--start-group -lc -lnosys -lgcc -Wl,--end-group
 P4_CAPTURE_ARGS := --kernel-test
 P4_LINKER := arch/esp32p4/devices/esp32p4_kernel_ram.ld
