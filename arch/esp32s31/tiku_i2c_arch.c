@@ -73,7 +73,11 @@
 #define MUX_SEL_MSK     (7u << 12)
 #define MUX_SEL_GPIO    (1u << 12)
 #define MUX_FUN_IE      (1u << 9)
+#define MUX_FUN_PU      (1u << 8)
 #define MUX_PULLS       (3u << 7)
+#ifndef TIKU_BOARD_I2C_INTERNAL_PULLUP
+#define TIKU_BOARD_I2C_INTERNAL_PULLUP 0
+#endif
 #define PIN_OPEN_DRAIN  (1u << 2)
 #define IN_SEL_MATRIX   (1u << 9)
 
@@ -294,10 +298,12 @@ int tiku_i2c_arch_init(const tiku_i2c_config_t *config)
     }
     for (n = 0; n < 2; n++) {
         REG_WRITE(PIN_ENABLE_CLR(pins[n]), PIN_BIT(pins[n]));
-        /* Pulls off, drive strength kept, GPIO matrix function, input on. */
+        /* Pull-down off, the pad's pull-up on where the board fits none,
+         * drive strength kept, GPIO matrix function, input on. */
         REG_WRITE(IO_MUX(pins[n]),
                           (saved_mux[n] & ~(MUX_SEL_MSK | MUX_PULLS)) |
-                              MUX_SEL_GPIO | MUX_FUN_IE);
+                              MUX_SEL_GPIO | MUX_FUN_IE |
+                              (TIKU_BOARD_I2C_INTERNAL_PULLUP ? MUX_FUN_PU : 0u));
         REG_WRITE(PIN_CONFIG(pins[n]),
                           saved_config[n] | PIN_OPEN_DRAIN);
         /* The controller supplies the open-drain output-enable signal. */

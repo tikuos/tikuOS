@@ -9,10 +9,22 @@
 # SPDX-License-Identifier: Apache-2.0
 
 BOARD ?= esp32s31_korvo1
-ifneq ($(BOARD),esp32s31_korvo1)
-$(error ESP32-S31 requires BOARD=esp32s31_korvo1)
+S31_BOARD_DEFINE_esp32s31_korvo1 := TIKU_BOARD_ESP32S31_KORVO1
+S31_BOARD_DEFINE_esp32s31_function_coreboard1 := TIKU_BOARD_ESP32S31_FUNCTION_COREBOARD1
+S31_BOARD_DEFINE := $(S31_BOARD_DEFINE_$(BOARD))
+ifeq ($(S31_BOARD_DEFINE),)
+$(error ESP32-S31 requires BOARD=esp32s31_korvo1 or BOARD=esp32s31_function_coreboard1)
 endif
 S31_PROFILE ?= kernel-test
+# These profiles drive the Korvo-1's touch panel, display, camera, ES8389
+# codec and card slot, which the other boards do not have.
+S31_KORVO_PROFILES := board-test display-test flash-display-test camera-test \
+    sd-test media-test audio-test
+ifneq ($(BOARD),esp32s31_korvo1)
+ifneq ($(filter $(S31_PROFILE),$(S31_KORVO_PROFILES)),)
+$(error S31_PROFILE=$(S31_PROFILE) needs the Korvo-1's peripherals: BOARD=esp32s31_korvo1)
+endif
+endif
 ifneq ($(origin S31_APPLICATION_MANIFEST),undefined)
 ifeq ($(filter firmware s31-local s31-connected,$(S31_PROFILE)),)
 $(error S31_APPLICATION_MANIFEST requires a firmware application profile)
@@ -67,12 +79,12 @@ endif
 CROSS_COMPILE ?= riscv32-esp-elf-
 PYTHON ?= python3
 S31_CC := $(CROSS_COMPILE)gcc
-S31_DIR := build/esp32s31/$(S31_PROFILE)
+S31_DIR := build/esp32s31/$(if $(filter esp32s31_korvo1,$(BOARD)),,$(BOARD)/)$(S31_PROFILE)
 S31_ARCH := -march=rv32imafc_zicsr_zifencei -mabi=ilp32f
 S31_FLAGS := $(S31_ARCH) -Os -g3 -Wall -Wextra -Werror \
     -Wno-missing-field-initializers -ffreestanding -fno-builtin \
     -ffunction-sections -fdata-sections -I. -DPLATFORM_ESP32S31=1 \
-    -DTIKU_BOARD_ESP32S31_KORVO1=1 -DTIKU_THREADS_ENABLE=1 \
+    -D$(S31_BOARD_DEFINE)=1 -DTIKU_THREADS_ENABLE=1 \
     -DTIKU_MEM_NVM_ENABLE=0 -DTIKU_S31_PSRAM_MHZ=$(S31_PSRAM_MHZ) \
     -DTIKU_S31_CPU_MHZ=$(S31_CPU_MHZ)
 S31_SRCS := arch/esp32s31/tiku_thread_sample.c arch/esp32s31/tiku_runtime_arch.c arch/esp32s31/tiku_clock_arch.c \

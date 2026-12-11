@@ -1,7 +1,9 @@
-# ESP32-S31 Korvo-1 native port
+# ESP32-S31 native port
 
-The port runs native TikuOS on CPU0 of the ESP32-S31-Korvo-1, silicon revision
-0.0. It builds for `rv32imafc_zicsr_zifencei` with the single-float ABI
+The port runs native TikuOS on CPU0 of the ESP32-S31, silicon revision 0.0,
+on two boards: the ESP32-S31-Korvo-1 (`BOARD=esp32s31_korvo1`, the default)
+and the ESP32-S31-Function-CoreBoard-1 (`BOARD=esp32s31_function_coreboard1`,
+[below](#esp32-s31-function-coreboard-1)). It builds for `rv32imafc_zicsr_zifencei` with the single-float ABI
 `ilp32f`. CPU, memory, system and APB clocks initially use the 40 MHz crystal. HP1 is
 stalled and LP execution is disabled. The kernel-test linker uses 64 KiB of HP SRAM,
 including a 4 KiB kernel stack; it rejects persistent and retained sections.
@@ -45,11 +47,12 @@ PIE and hardware-loop context are not supported. Faults print their cause
 PC and fault address through UART0 and halt with machine interrupts masked.
 
 UART0 uses GPIO58/59 at 115200 baud, 8N1, with an interrupt-fed receive queue
-holding 1,023 bytes. I2C0 uses the Korvo's pull-ups on SDA GPIO0 and SCL GPIO1
-at configured rates of 100/400 kHz. Transfers preserve repeated START across
+holding 1,023 bytes. I2C0 runs at configured rates of 100/400 kHz on the
+board's pins: SDA GPIO0 and SCL GPIO1 with the Korvo-1's pull-ups, or SDA
+GPIO51 and SCL GPIO50 with the pads' own pull-ups on the Function CoreBoard. Transfers preserve repeated START across
 FIFO batches and use bounded waits. The receive batches hold at most 31
 bytes so the final NACK can complete. Closing the bus restores its pin state.
-GPIO claims cover GPIO0/1, audio GPIO3..7, the 21 RGB-panel pads and card GPIO20..25/39. GPIO58/59 are reserved
+On the Korvo-1, GPIO claims cover GPIO0/1, audio GPIO3..7, the 21 RGB-panel pads and card GPIO20..25/39. GPIO58/59 are reserved
 for the console. The firmware namespace provides read-only GPIO inspection;
 raw pad reconfiguration is refused.
 
@@ -66,6 +69,34 @@ and BASIC. RAM loading
 and warm-reset tests do not qualify true cold boot. The peripheral profiles
 do not write flash or an SD card; the host flash qualification tool
 temporarily replaces application sectors and restores the supplied backup.
+
+## ESP32-S31-Function-CoreBoard-1
+
+`BOARD=esp32s31_function_coreboard1` builds for Espressif's Function
+CoreBoard: the ESP32-S31-WROOM-3 module (16 MiB flash, 16 MiB octal PSRAM,
+40 MHz crystal), UART0 on GPIO58/59 to a CP2102N bridge, and the ES8311 codec
+on I2C0 at address 0x18 (SDA GPIO51, SCL GPIO50).  The board fits no pull-ups
+on that bus (schematic V1.0, sheet 3: 0-ohm series resistors and 22 pF to
+ground), so the board header sets `TIKU_BOARD_I2C_INTERNAL_PULLUP` and the
+driver turns on the pads' pull-ups.  Images are
+`build/esp32s31/esp32s31_function_coreboard1/<profile>/kernel.bin`.
+
+The build refuses the profiles that drive Korvo-1 parts: `board-test`,
+`display-test`, `flash-display-test`, `camera-test`, `sd-test`, `media-test`,
+`audio-test`, and `S31_MIC=1`.  The kernel test's board check reads the
+ES8311's identity registers (0xFD, 0xFE) and expects 0x83 and 0x11.
+
+Checked on a silicon 0.0 board through its CP2102N, loaded into RAM by
+`tools/esp32s31_ram.py`: `kernel-test` (18 of 18 checks in each of three
+runs, codec identity 0x8311 at 100 and 400 kHz), `shell`, `psram-test`,
+`memory-test`, `watchdog-test` and `posix-test`.  The `flash-shell` and
+`firmware` images build (the firmware is 715 KiB; the board's factory
+partition holds 1 MiB) and have not booted from flash on this board:
+`tools/esp32s31_flash.py` expects the Korvo-1's 8 MiB factory partition.
+
+The board's WS2812 LED (GPIO60), BOOT button (GPIO61), codec audio path
+(I2S GPIO52..56, amplifier enable GPIO57), Ethernet PHY (YT8531, RGMII on
+GPIO5..19) and USB host port have no driver.
 
 ## Build profiles
 

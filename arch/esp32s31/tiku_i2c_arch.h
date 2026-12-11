@@ -8,7 +8,8 @@
  * tiku_i2c_arch.h - S31 I2C0 blocking master on board-selected GPIOs.
  *
  * SDA and SCL are TIKU_BOARD_I2C_SDA_PIN and TIKU_BOARD_I2C_SCL_PIN, claimed
- * while the bus is open; the bus needs pull-ups, which the Korvo-1 has.
+ * while the bus is open.  The bus needs pull-ups: the Korvo-1 fits them; with
+ * TIKU_BOARD_I2C_INTERNAL_PULLUP set the pads' own pull-ups are used.
  *
  * SPDX-License-Identifier: Apache-2.0
  */

@@ -56,6 +56,9 @@ S31_MIC ?= 0
 ifeq ($(filter $(S31_MIC),0 1),)
 $(error S31_MIC must be 0 or 1)
 endif
+ifeq ($(S31_MIC)$(BOARD),1esp32s31_function_coreboard1)
+$(error S31_MIC=1 drives the Korvo-1's ES8389 microphones: BOARD=esp32s31_korvo1)
+endif
 ifeq ($(S31_MIC),1)
 ifeq ($(wildcard drivers/audio/es8389/tiku_drv_audio_es8389.c),)
 $(error S31_MIC=1 requires the optional drivers/audio/es8389 checkout)
