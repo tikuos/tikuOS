@@ -1102,7 +1102,7 @@ tab_accum(const char *nm, uint8_t is_dir, const char **first,
 static void
 shell_tab_complete(void)
 {
-    uint8_t     tok_start, tok_len, i;
+    uint8_t     tok_start, tok_len;
     const char *pfx;
     uint8_t     pfx_len;
     uint8_t     is_cmd;
@@ -1113,6 +1113,7 @@ shell_tab_complete(void)
 #if SHELL_TAB_VFS
     const tiku_vfs_node_t *dir = (const tiku_vfs_node_t *)0;
     char                   dirbuf[TIKU_SHELL_CWD_SIZE];
+    uint8_t                i;
 #endif
 
     cli.buf[cli.pos] = '\0';
