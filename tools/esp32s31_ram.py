@@ -33,15 +33,19 @@ def validate_image(image, radio=False):
 
 
 def validate_port(port, identity, ports):
-    """Require the selected CP2102N identity and an unused Linux port."""
-    matches = [p for p in ports if os.path.realpath(p.device) ==
-               os.path.realpath(port)]
+    """Require the selected CP2102N identity and a port no process holds."""
+    resolved = os.path.realpath(port)
+    matches = [p for p in ports if os.path.realpath(p.device) == resolved]
     if len(matches) != 1 or matches[0].serial_number != identity:
         raise ValueError("port does not match the requested bridge serial")
     if (matches[0].vid, matches[0].pid) != (0x10C4, 0xEA60):
         raise ValueError("requires a CP2102N UART bridge")
-    result = subprocess.run(["fuser", port], capture_output=True)
-    if result.returncode != 1:
+    # Linux fuser returns 1 and prints nothing for an idle file; macOS fuser
+    # returns 0 and prints "<path>:".  Both print owner PIDs after that, so
+    # once the path is removed any remaining text is an owner or an error.
+    result = subprocess.run(["fuser", resolved], capture_output=True, text=True)
+    report = (result.stdout + result.stderr).replace(resolved + ":", "")
+    if result.returncode > 1 or report.strip():
         raise ValueError("port ownership check did not establish an unused port")
 
 
