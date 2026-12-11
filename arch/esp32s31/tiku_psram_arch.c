@@ -5,7 +5,7 @@
  *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
  *
- * tiku_psram_arch.c - Korvo octal PSRAM clocks, mapping and cache ownership.
+ * tiku_psram_arch.c - S31 octal PSRAM clocks, mapping and cache ownership.
  *
  * Register sequencing follows ESP-IDF 4d59230 AP octal, MSPI, PMA and cache.
  *
@@ -60,6 +60,16 @@ static int wait_bits(uint32_t address, uint32_t mask, uint32_t expected)
             break;
     }
     return -1;
+}
+
+/** @brief Power the MSPI PLL and open its clock gate, as ESP-IDF's clk_ll_mpll_enable()
+ *  does.  PSRAM reads do not complete while it is down, even at 20 MHz from the crystal;
+ *  the ROM leaves it running and an ESP-IDF v6.2 second-stage bootloader powers it down. */
+static void mpll_power(void)
+{
+    REG(0x207040f4u) |= (1u << 22) | (1u << 26) | (1u << 30);
+    REG(0x20589000u) |= 1u << 31;
+    REG(0x2070401cu) |= (1u << 26) | (1u << 30);
 }
 
 #ifndef TIKU_S31_PSRAM_MHZ
@@ -122,9 +132,7 @@ static int mpll_write(unsigned reg, unsigned msb, unsigned lsb, unsigned value)
  *  times 20 over 2, as ESP-IDF's clk_ll_mpll_set_config() does. */
 static int mspi_pll(void)
 {
-    REG(0x207040f4u) |= (1u << 22) | (1u << 26) | (1u << 30);
-    REG(0x20589000u) |= 1u << 31;
-    REG(0x2070401cu) |= (1u << 26) | (1u << 30);
+    mpll_power();
     if (mpll_write(1, 1, 0, 3) || mpll_write(1, 2, 2, 1)) return -1;
     field(MSPI_DIV, 31u << 3, 9u << 3);
     if (mpll_write(3, 5, 4, 3) || mpll_write(1, 2, 2, 0)) return -1;
@@ -185,9 +193,11 @@ static int transfer(uint16_t command, uint32_t address, unsigned dummy,
     return 0;
 }
 
-/** @brief Configure the 1.8 V supply, dedicated pads and both 20 MHz engines. */
+/** @brief Power the MSPI PLL, then configure the 1.8 V supply, dedicated pads and
+ *  both 20 MHz engines. */
 static void controller(void)
 {
+    mpll_power();
     /* Dref 6 and multiplier 5 select 1.8 V; bypass remains disabled. */
     field(LDO, 0x3ffu, (6u << 6) | (5u << 3) | 6u);
     field(POWER, 1u << 31, 1u << 31);
