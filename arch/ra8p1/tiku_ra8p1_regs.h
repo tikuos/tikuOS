@@ -822,6 +822,7 @@
 #define RA8P1_ICU_SLOT_IPC      5U
 #define RA8P1_ICU_SLOT_NPU      6U
 #define RA8P1_ICU_SLOT_TOUCH    7U
+#define RA8P1_ICU_SLOT_DRW      8U
 #define RA8P1_EVENT_IRQ19       0x014U
 
 /** @brief Event numbers this port links (UM Table 14.5). */
@@ -829,6 +830,7 @@
 #define RA8P1_EVENT_SCI8_ERI    0x2FFUL
 #define RA8P1_EVENT_GPT0_CCMPA  0x181UL
 #define RA8P1_EVENT_DMAC0_INT   0x040UL
+#define RA8P1_EVENT_DRW_IRQ     0x385UL
 /* One event carries every USB source (VBUS, resume, frame, device state,
  * control stage, BRDY, BEMP), so the handler drains INTSTS0 on each.
  * 0x2C1 and 0x2C2 are the D0/D1FIFO DMA requests, unused by this port. */
@@ -1226,6 +1228,17 @@
 #define RA8P1_DRW_SIZE          (RA8P1_DRW_BASE + 0x78UL)
 #define RA8P1_DRW_PITCH         (RA8P1_DRW_BASE + 0x7CUL)
 #define RA8P1_DRW_ORIGIN        (RA8P1_DRW_BASE + 0x80UL)  /* W: render start */
+#define RA8P1_DRW_LUSTART       (RA8P1_DRW_BASE + 0x90UL)
+#define RA8P1_DRW_LUXADD        (RA8P1_DRW_BASE + 0x94UL)
+#define RA8P1_DRW_LUYADD        (RA8P1_DRW_BASE + 0x98UL)
+#define RA8P1_DRW_LVSTARTI      (RA8P1_DRW_BASE + 0x9CUL)
+#define RA8P1_DRW_LVSTARTF      (RA8P1_DRW_BASE + 0xA0UL)
+#define RA8P1_DRW_LVXADDI       (RA8P1_DRW_BASE + 0xA4UL)
+#define RA8P1_DRW_LVYADDI       (RA8P1_DRW_BASE + 0xA8UL)
+#define RA8P1_DRW_LVYXADDF      (RA8P1_DRW_BASE + 0xACUL)
+#define RA8P1_DRW_TEXPITCH      (RA8P1_DRW_BASE + 0xB4UL)
+#define RA8P1_DRW_TEXMASK       (RA8P1_DRW_BASE + 0xB8UL)
+#define RA8P1_DRW_TEXORIGIN     (RA8P1_DRW_BASE + 0xBCUL)
 #define RA8P1_DRW_IRQCTL        (RA8P1_DRW_BASE + 0xC0UL)
 #define RA8P1_DRW_CACHECTL      (RA8P1_DRW_BASE + 0xC4UL)
 #define RA8P1_DRW_DLISTSTART    (RA8P1_DRW_BASE + 0xC8UL)
@@ -1241,6 +1254,13 @@
 /* CONTROL2: the framebuffer format spans bit 8 and bits 21:20; 0b001
  * selects 16 bpp RGB565, the format this port renders in. */
 #define RA8P1_DRW_CTL2_WRFMT_RGB565  (1UL << 20)
+#define RA8P1_DRW_CTL2_WRFMT_ARGB8888 (2UL << 20)
+#define RA8P1_DRW_CTL2_TEXTURE       (1UL << 1)
+#define RA8P1_DRW_CTL2_USEACB        (1UL << 3)
+#define RA8P1_DRW_CTL2_CLAMP_U       (1UL << 14)
+#define RA8P1_DRW_CTL2_CLAMP_V       (1UL << 15)
+#define RA8P1_DRW_CTL2_RDFMT_ARGB8888 (2UL << 18)
+#define RA8P1_DRW_CTL2_BDIA          (1UL << 29)
 
 /*
  * Blending is src*SF + dst*DF, and both factors default to 1.0, so a fill
@@ -1263,6 +1283,21 @@
  * also be clear before a new register-mode setup (UM 63.7.1). */
 #define RA8P1_DRW_ST_BUSYENUM   (1UL << 0)
 #define RA8P1_DRW_ST_BUSYWRITE  (1UL << 1)
+#define RA8P1_DRW_ST_CACHEDIRTY (1UL << 2)
+#define RA8P1_DRW_ST_DLISTACTIVE (1UL << 3)
+#define RA8P1_DRW_ST_DLISTIRQ   (1UL << 5)
+#define RA8P1_DRW_ST_BUSIRQ     (1UL << 6)
+#define RA8P1_DRW_IRQ_DLIST_EN  (1UL << 1)
+#define RA8P1_DRW_IRQ_BUS_EN    (1UL << 4)
+#define RA8P1_DRW_IRQ_CLEAR    ((1UL << 2) | (1UL << 3) | (1UL << 5))
+#define RA8P1_DRW_CACHE_FB      (1UL << 0)
+#define RA8P1_DRW_CACHE_FLUSH_FB (1UL << 1)
+#define RA8P1_DRW_CACHE_TEX     (1UL << 2)
+#define RA8P1_DRW_CACHE_FLUSH_TEX (1UL << 3)
+#define RA8P1_DRW_HW_DLIST      (1UL << 17)
+#define RA8P1_DRW_HW_FB_CACHE   (1UL << 18)
+#define RA8P1_DRW_HW_TEX_CACHE  (1UL << 19)
+#define RA8P1_DRW_HW_ACBLEND    (1UL << 27)
 
 /** @brief Module stop: MSTPCRC.MSTPC6 gates the DRW; MSTPC4 gates the GLCDC. */
 #define RA8P1_MSTPCRC_DRW       (1UL << 6)
