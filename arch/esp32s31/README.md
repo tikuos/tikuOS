@@ -534,21 +534,45 @@ verification, ownership and radio qualification commands.
 
 ## Durable storage and desktop services
 
-The `firmware` profile provides the shared VFS, Tiku File Store and BASIC.
-It reserves these physical flash ranges:
+The `firmware`, `s31-local` and `s31-connected` profiles build
+`kernel.bin` and `partition-table.bin` for the 16 MiB TikuOS flash layout.
 
-| Range | Use |
+| Flash offsets (end excluded) | Use |
 | --- | --- |
-| `0xe40000..0xfeffff` | 1,728 KiB region: a 32 KiB NVM tier and the `/data` extent |
-| `0xff0000..0xff3fff` | First 16 KiB durable-SRAM mirror |
-| `0xff4000..0xff7fff` | Second 16 KiB durable-SRAM mirror |
-| `0xffe000..0xffffff` | Encrypted radio profiles, owned by the settings backend |
+| `0x000000..0x008000` | Factory bootloader area |
+| `0x008000..0x009000` | Partition table |
+| `0x009000..0x00f000` | NVS |
+| `0x00f000..0x010000` | PHY data |
+| `0x010000..0x400000` | TikuOS application, 4,032 KiB |
+| `0x400000..0xff6000` | NVM tier and `/data`, 12,248 KiB |
+| `0xff6000..0xffe000` | Two 16 KiB durable-SRAM mirrors |
+| `0xffe000..0x1000000` | Encrypted radio profiles |
 
-The factory partitions and the additional image at `0xe10000` remain outside
-these reservations. Startup rejects a partition overlapping general storage.
-The first `0x1b8000` bytes of PSRAM cache the region and mirrors and are
-excluded from allocation and DMA backing. The remaining `0xe48000` bytes
-belong to the PSRAM tier. BASIC permits its arena in that tier.
+The default 32 KiB NVM tier puts `/data` at `0x408000`. The flash MMU
+maps the region at `0x41000000` and the two mirrors occupy the first
+32 KiB of PSRAM. Firmware checks the partition geometry before
+mounting storage.
+
+`S31_FLASH_LAYOUT=factory` builds for the factory partition table and
+the qualification runner. Its region starts at `0xe40000`, the mirrors
+start at `0xff0000`, and `0x1b8000` bytes of PSRAM shadow both.
+
+To prepare the new layout from a complete dump of a Korvo with the
+factory partition table, run:
+
+```sh
+python3 tools/esp32s31_layout.py migrate --backup korvo-flash.bin \
+    --app build/esp32s31/firmware/kernel.bin --output tikuos-flash.bin
+```
+
+The image preserves the source bootloader, NVS, PHY data and radio
+profiles. A populated TikuOS store is repacked with its files and NVM
+tier at the previous tier boundary. The tool replays any validated
+pending sector undo in the dump and carries over the current
+durable-SRAM mirror. For a populated store it prints the
+`layout recover nvm.tier=<bytes> --accept-layout` command to run on
+first boot. Reboot after recovery to publish `/data`. Keep the dump
+with the board it came from.
 
 PMA entries 1 and 2 guard the durable SRAM span, with 4 KiB-aligned bounds.
 `tiku_mpu_unlock_nvm()` opens its write window; relock commits changed state
@@ -558,16 +582,16 @@ the commit word is programmed last. The fixed recovery record occupies
 4,112 bytes at durable offset 256; ordinary durable objects start at offset
 8,192. The linker bounds the complete durable span to 16,368 bytes.
 
-Region writes preserve the old sector in that recovery record before erase
-and clear the record after verified programming. Boot restores a pending
-sector before mounting the store. Writes are synchronous, require kernel
-foreground context and mask interrupts around ROM flash operations. Cache-
-disabled code and staging buffers reside in SRAM. Unknown nonblank media
-is held by the shared layout service; it is not automatically formatted.
-Flash endurance is reported as unspecified. The undo journal and complete
-mirror writes add erase/program work to each changed sector.
+Region writes preserve the old sector before erase and clear its undo
+record after verified programming. Boot replays a pending undo before
+mounting the store. Flash I/O runs in kernel foreground context. The
+cache-disabled routines and staging buffers reside in SRAM. In the
+TikuOS layout the polled writer serves metadata from the undo sector
+until the rewrite commits. File writes use a free run and publish it
+through the directory at commit. The layout service holds unknown
+nonblank media.
 
-The default store admits 419 file entries. These are TikuOS shell commands:
+These commands exercise the TikuOS store:
 
 ```text
 write /data/hello.txt hello

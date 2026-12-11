@@ -18,6 +18,7 @@
 
 #include <stdint.h>
 
+#define TIKU_DRW_PENDING        1   /**< display list is still running      */
 #define TIKU_DRW_OK             0    /**< success                           */
 #define TIKU_DRW_ERR_STATE     -1   /**< engine absent or never initialised */
 #define TIKU_DRW_ERR_INVALID   -2   /**< null buffer, or geometry off-buffer */
@@ -38,6 +39,29 @@ int tiku_drw_arch_init(void);
  * @return HWREVISION, or 0 before a successful init
  */
 uint32_t tiku_drw_arch_id(void);
+
+typedef enum {
+    TIKU_DRW_XRGB8888,
+    TIKU_DRW_RGB565,
+} tiku_drw_format_t;
+
+/** @brief One SDRAM rectangle. Both pointers address its first pixel. */
+typedef struct {
+    void *dst;
+    const uint32_t *src;  /**< XRGB8888 source, or NULL for a solid fill */
+    uint32_t color;
+    unsigned width, height;
+    unsigned dst_pitch, src_pitch;  /**< Row strides in pixels */
+    tiku_drw_format_t format;
+} tiku_drw_job_t;
+
+/** @brief Start a bounded rectangle. @p wake runs from the completion IRQ.
+ * @note Keep the source stable and the destination cache lines exclusive
+ * until poll retires the job. */
+int tiku_drw_arch_submit(const tiku_drw_job_t *job, void (*wake)(void));
+
+/** @brief Poll the job. Its buffers stay owned by DRW while it returns PENDING. */
+int tiku_drw_arch_poll(void);
 
 /**
  * @brief Fill an axis-aligned rectangle with a solid colour.

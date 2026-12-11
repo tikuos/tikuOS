@@ -32,6 +32,9 @@
 #endif
 
 #include "boot/tiku_boot_vfs.h"
+#ifdef TIKU_APPLICATION_HEADER
+#include TIKU_APPLICATION_HEADER
+#endif
 
 #if TIKU_DRV_WIFI_IPC_ENABLE && TIKU_KITS_NET_WIFI_ENABLE
 #include "tikukits/net/wifi/tiku_kits_net_wifi.h"
@@ -170,6 +173,11 @@ int main(void) {
 
 #if TIKU_APPS_ENABLE
   MAIN_PRINTF("App mode active\n");
+#endif
+
+#ifdef TIKU_APPLICATION_HEADER
+  ret = tiku_application_start();
+  MAIN_PRINTF("Application started: %d\n", ret);
 #endif
 
 #endif

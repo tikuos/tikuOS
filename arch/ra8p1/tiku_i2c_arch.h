@@ -7,8 +7,7 @@
  *
  * tiku_i2c_arch.h - RA8P1 I2C master.
  *
- * A polled 7-bit master on IIC channel 1 (SCL1 P512, SDA1 P511) at about
- * 370 kHz; the speed in the config is ignored.
+ * A polled 7-bit master on IIC channel 1 (SCL1 P512, SDA1 P511).
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -23,7 +22,7 @@
  *
  * A second call returns TIKU_I2C_OK without touching the bus.
  *
- * @param config  Ignored; the rate is fixed at about 370 kHz
+ * @param config  Standard selects about 93 kHz, fast selects about 370 kHz
  * @return TIKU_I2C_OK
  */
 int  tiku_i2c_arch_init(const tiku_i2c_config_t *config);

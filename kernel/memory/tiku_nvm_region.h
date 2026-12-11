@@ -68,6 +68,8 @@
 #define TIKU_NVM_REGION_BYTES  (612u * 1024u)
 #elif defined(PLATFORM_NORDIC)
 #define TIKU_NVM_REGION_BYTES  (1124u * 1024u)
+#elif defined(PLATFORM_RA8P1) && (TIKU_RA8P1_NOR_DATA + 0)
+#define TIKU_NVM_REGION_BYTES  (57336u * 1024u)
 #elif defined(PLATFORM_RA8P1)
 #define TIKU_NVM_REGION_BYTES  (624u * 1024u)
 #elif defined(PLATFORM_STM32N6)
@@ -83,6 +85,8 @@
 /* Not linker-carved: follows TIKU_FLASH_REGION_BYTES in
  * arch/esp32c5/tiku_flash_arch.h. */
 #define TIKU_NVM_REGION_BYTES  (2012u * 1024u)
+#elif defined(PLATFORM_ESP32S31) && (TIKU_S31_OWNED_FLASH + 0)
+#define TIKU_NVM_REGION_BYTES (12248u * 1024u)
 #elif defined(PLATFORM_ESP32S31)
 #define TIKU_NVM_REGION_BYTES (1728u * 1024u)
 #elif defined(PLATFORM_ESP32C6)
