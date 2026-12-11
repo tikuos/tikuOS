@@ -2268,7 +2268,19 @@ endif
 SRCS += arch/ra8p1/tiku_mem_arch.c
 SRCS += arch/ra8p1/tiku_cache_arch.c
 SRCS += arch/ra8p1/tiku_mram_arch.c
+ifeq ($(TIKU_RA8P1_NOR_DATA),1)
+ifeq ($(TIKU_DRV_USBHS_ENABLE),1)
+$(error TIKU_RA8P1_NOR_DATA shares NOR with the USBHS model store)
+endif
+ifeq ($(TIKU_DB_ENABLE),1)
+$(error TIKU_RA8P1_NOR_DATA requires TIKU_DB_ENABLE=0)
+endif
+CFLAGS += -DTIKU_RA8P1_NOR_DATA=1 -DTIKU_TFS_SECT=4096u \
+    -DTIKU_TFS_SLOT_DATA=4092u -DTIKU_TFS_MAX_SLOTS=16384u -DTIKU_TFS_ROTATE=1
+SRCS += arch/ra8p1/tiku_nvm_nor_ra8p1.c
+else
 SRCS += arch/ra8p1/tiku_nvm_region_ra8p1.c
+endif
 SRCS += arch/ra8p1/tiku_fault_arch.c
 SRCS += arch/ra8p1/tiku_mpu_arch.c
 SRCS += arch/ra8p1/tiku_dma_arch.c

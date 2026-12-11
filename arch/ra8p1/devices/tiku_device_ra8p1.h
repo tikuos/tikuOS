@@ -106,7 +106,11 @@
 #define TIKU_DEVICE_FRAM_START      TIKU_RA8P1_MRAM_BASE
 #define TIKU_DEVICE_FRAM_END        (TIKU_RA8P1_MRAM_BASE + \
                                      TIKU_RA8P1_MRAM_SIZE - 1UL)
+#if (TIKU_RA8P1_NOR_DATA + 0)
+#define TIKU_DEVICE_NVM_LABEL       "NOR"
+#else
 #define TIKU_DEVICE_NVM_LABEL       "MRAM"
+#endif
 
 /** @brief Config region for the init table, inside the durable carve. */
 #define TIKU_DEVICE_FRAM_CONFIG_SIZE  576U

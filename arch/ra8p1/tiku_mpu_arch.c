@@ -19,6 +19,7 @@
 #include "tiku_cache_arch.h"
 #include "tiku_mram_arch.h"
 #include "tiku_fault_arch.h"
+#include "tiku_xflash_arch.h"
 
 /* Linker-provided boundaries; every one is 32-byte aligned by the script,
  * because PMSAv8 cannot express a finer region edge. */
@@ -42,7 +43,12 @@ extern uint32_t __tiku_nvm_mram_end;
 #define MPU_RGN_GUARD       4U   /* RO trap under the stack                 */
 #define MPU_RGN_STACK       5U   /* the live stack                          */
 #define MPU_RGN_WARM        6U   /* .uninit: RW, XN, non-cacheable          */
+#if (TIKU_RA8P1_NOR_DATA + 0)
+#define MPU_RGN_NOR         7U   /* SPI-mapped NOR, non-cacheable */
+#define MPU_RGN_COUNT       8U
+#else
 #define MPU_RGN_COUNT       7U
+#endif
 
 /*
  * Stack reserve below __stack, with the guard at its bottom.  A frame larger
@@ -179,6 +185,12 @@ void tiku_mpu_arch_init_segments(void)
     mpu_region(MPU_RGN_WARM, (uintptr_t)&__uninit_start,
                (uintptr_t)&__uninit_end, RA8P1_MPU_RBAR_AP_RW, 1,
                RA8P1_MPU_ATTR_NORMAL_NC);
+
+#if (TIKU_RA8P1_NOR_DATA + 0)
+    mpu_region(MPU_RGN_NOR, TIKU_RA8P1_XFLASH_ADDR,
+               TIKU_RA8P1_XFLASH_ADDR + TIKU_RA8P1_XFLASH_BYTES,
+               RA8P1_MPU_RBAR_AP_RW, 1, RA8P1_MPU_ATTR_NORMAL_NC);
+#endif
 
     /* PRIVDEFENA keeps the default map under the regions, so peripherals and
      * MRAM need no region of their own.  HFNMIENA is clear: the HardFault and

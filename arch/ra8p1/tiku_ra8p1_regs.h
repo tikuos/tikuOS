@@ -331,6 +331,8 @@
 #define RA8P1_OSPI_CDD0BUF(n,b) (RA8P1_OSPI_BASE(n) + 0x088UL + (0x10UL * (b)))
 #define RA8P1_OSPI_CDD1BUF(n,b) (RA8P1_OSPI_BASE(n) + 0x08CUL + (0x10UL * (b)))
 #define RA8P1_OSPI_BMCTL0(n)    (RA8P1_OSPI_BASE(n) + 0x060UL)
+#define RA8P1_OSPI_BMCTL1(n)    (RA8P1_OSPI_BASE(n) + 0x064UL)
+#define RA8P1_BMCTL1_PBUFCLRCH0 (1UL << 10)
 #define RA8P1_OSPI_LIOCTL(n)    (RA8P1_OSPI_BASE(n) + 0x108UL)
 
 /* Memory-map command config.  CMCFG1 holds the read opcode and its latency;
@@ -385,6 +387,7 @@
 #define RA8P1_WRAPCFG_DSSFTCS1(n)   (((uint32_t)(n) & 0x1FUL) << 24)
 #define RA8P1_WRAPCFG_DSSFTCS1_MASK (0x1FUL << 24)
 #define RA8P1_OSPI_COMSTT(n)    (RA8P1_OSPI_BASE(n) + 0x184UL)
+#define RA8P1_COMSTT_MEMACCCH0  (1UL << 0)
 
 /* LIOCTL.RSTCS0 drives the OM_RESET pin: 0 = low.  It resets to 0, so once
  * the pin is muxed to the OSPI function the flash is held in hardware reset

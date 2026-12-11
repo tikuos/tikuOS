@@ -68,6 +68,8 @@
 #define TIKU_NVM_REGION_BYTES  (612u * 1024u)
 #elif defined(PLATFORM_NORDIC)
 #define TIKU_NVM_REGION_BYTES  (1124u * 1024u)
+#elif defined(PLATFORM_RA8P1) && (TIKU_RA8P1_NOR_DATA + 0)
+#define TIKU_NVM_REGION_BYTES  (57336u * 1024u)
 #elif defined(PLATFORM_RA8P1)
 #define TIKU_NVM_REGION_BYTES  (624u * 1024u)
 #elif defined(PLATFORM_STM32N6)

@@ -592,6 +592,14 @@ void tiku_cpu_freq_ra8p1_init(unsigned int mhz)
         __asm__ volatile ("mrs %0, primask" : "=r" (primask));
         __asm__ volatile ("cpsid i" ::: "memory");
 
+#if (TIKU_RA8P1_NOR_DATA + 0)
+        int restore_spi = (TIKU_REG8(RA8P1_OCTACKCR) & RA8P1_OCTACKCR_SEL_MASK)
+                          == RA8P1_OCTACKCR_SEL_PLL1P;
+        if (restore_spi && tiku_ra8p1_xflash_spi_clock(0)) {
+            if (primask == 0UL) __asm__ volatile ("cpsie i" ::: "memory");
+            return;
+        }
+#endif
         if (pll_up(op) != 0) {
             clock_fault = 1U;
             if (cur_op == 0 || pll_up(cur_op) != 0) {
@@ -608,6 +616,9 @@ void tiku_cpu_freq_ra8p1_init(unsigned int mhz)
         }
         cur_op = op;
         clock_fault = 0U;
+#if (TIKU_RA8P1_NOR_DATA + 0)
+        if (restore_spi) (void)tiku_ra8p1_xflash_spi_clock(1);
+#endif
 
         /* Still masked: until the retune and UART re-init below finish, a
          * tick would use the stale reload and an RX would reach a
