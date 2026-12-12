@@ -75,11 +75,11 @@ def check_factory_boot(data, project):
         re.search(rb"Project name: +" + re.escape(project) + rb"\r?\n", data) is not None)
 
 
-def check_boot(data, psram=False, memory=False, display=False, radio=False, radio_data=False, firmware=False):
+def check_boot(data, psram=False, memory=False, display=False, radio=False, radio_data=False):
     """Require one completed native boot with no intervening ROM reset."""
-    project = (b"tikuos_s31_wifi" if firmware else b"tikuos_s31_radio" if radio else b"tikuos_s31_display" if display else b"tikuos_s31_memory" if memory else
+    project = (b"tikuos_s31_radio" if radio else b"tikuos_s31_display" if display else b"tikuos_s31_memory" if memory else
                b"tikuos_s31_psram" if psram else b"tikuos_s31_shell")
-    checker = (check_firmware if firmware else ram.check_wifi_result if radio else ram.check_display_result if display else ram.check_memory_result if memory else
+    checker = (ram.check_wifi_result if radio else ram.check_display_result if display else ram.check_memory_result if memory else
                ram.check_psram_result if psram else ram.check_shell_result)
     return (checker(data) and (not radio_data or ram.check_station_data_result(data)) and data.count(b"ESP-ROM:esp32s31-") == 1 and
             data.count(b"Loaded app from partition at offset 0x10000") == 1 and
@@ -128,25 +128,40 @@ def check_application_boot(data, project):
             b"FATAL" not in data and b"FAIL S31" not in data)
 
 
-def check_firmware(data):
-    """Require shell operation, both AP security modes and the AP IP service."""
-    return (ram.check_shell_result(data) and b"FATAL" not in data and
-            b"AP: up channel=6 clients=0 auth=WPA2" in data and
-            b"AP: up channel=6 clients=0 auth=SAE/PMF" in data and
-            b"wifi: AP IP service at 192.168.4.1" in data and
-            b"\r\nS31_WIFI_END\r\n" in data)
-
-
 OS_PROMPT = b"tikuOS:/> "
 OS_BANNER = b"ESP32-S31 rev 0.0  |  SRAM"
 OS_COMMANDS = (b"calc 7 * 9", b"ps", b"free", b"ls /", b"df", b"cat /sys/device/board",
                b"nonexistent_s31")
 
 
+def capture_boot(wire, seconds):
+    """Read a standard image's boot until its prompt, a boot or fatal failure
+    line, or seconds."""
+    return ram.capture(wire, seconds, stop_markers=(OS_PROMPT, b"Boot failed", b"FATAL"))
+
+
+def check_os_boot(data):
+    """Require one standard boot from 0x10000 to the prompt with no fatal,
+    radio-abort or memory failure line."""
+    return (OS_PROMPT in data and data.count(b"ESP-ROM:esp32s31-") == 1 and
+            data.count(b"Loaded app from partition at offset 0x10000") == 1 and
+            data.count(OS_BANNER) == 1 and
+            b"FATAL" not in data and b"FAIL S31" not in data and b"memory_result" not in data)
+
+
+def check_firmware(data):
+    """Require a standard boot, both AP security modes and the AP IP service."""
+    return (check_os_boot(data) and
+            b"AP: up channel=6 clients=0 auth=WPA2" in data and
+            b"AP: up channel=6 clients=0 auth=SAE/PMF" in data and
+            b"wifi: AP IP service at 192.168.4.1" in data and
+            b"\r\nS31_WIFI_END\r\n" in data)
+
+
 def capture_os(wire, seconds, run):
     """Capture a standard image's boot to its prompt, then run shell commands.
     Each run reads the /data file the previous run wrote, then writes its own."""
-    data, _ = ram.capture(wire, seconds, stop_markers=(OS_PROMPT, b"Boot failed", b"FATAL"))
+    data, _ = capture_boot(wire, seconds)
     if OS_PROMPT not in data:
         return data, None
     for command in OS_COMMANDS + (b"read /data/s31_os.txt",
@@ -162,21 +177,20 @@ def capture_os(wire, seconds, run):
 def check_os(data, run):
     """Require one standard boot from 0x10000, the prompt, every command's reply
     and, after the first run, the previous run's /data file."""
-    required = [OS_BANNER, OS_PROMPT, b"\r\n  63\r\n", b"process(es) registered",
+    required = [b"\r\n  63\r\n", b"process(es) registered",
                 b"Unknown command: nonexistent_s31"]
     if run:
         required.append(f"\r\nS31_OS_RUN_{run - 1:02d}\r\n".encode())
     required += [f"\r\nS31_BURST_{i:02d}\r\n".encode() for i in range(16)]
-    return (all(marker in data for marker in required) and
-            data.count(b"ESP-ROM:esp32s31-") == 1 and
-            data.count(b"Loaded app from partition at offset 0x10000") == 1 and
-            data.count(OS_BANNER) == 1 and
-            b"FATAL" not in data and b"FAIL S31" not in data and b"memory_result" not in data)
+    return all(marker in data for marker in required) and check_os_boot(data)
 
 
 def capture_firmware(wire, seconds):
-    """Exercise normal shell commands using public fixture credentials."""
-    data, _ = ram.capture_shell(wire, seconds, boot_seconds=45)
+    """Boot a standard Wi-Fi image and start the access point with WPA2, then
+    SAE, using public fixture credentials."""
+    data, _ = capture_boot(wire, max(seconds, 45))
+    if OS_PROMPT not in data:
+        return data, None
     for command, delay in [
         (b"wifi on", 3), (b"wifi scan", 7), (b"wifi list", 1),
         (b"wifi ap start S31-Native-Test test-passphrase 6", 10),
@@ -192,7 +206,9 @@ def capture_firmware(wire, seconds):
 
 def capture_settings(wire, seconds, run):
     """Save on the first boot; reject a wrong key, unlock and forget on the second."""
-    data, _ = ram.capture_shell(wire, seconds, boot_seconds=45)
+    data, _ = capture_boot(wire, max(seconds, 45))
+    if OS_PROMPT not in data:
+        return data, None
     commands = ([
         (b"wifi saved", 1), (b"wifi on", 3),
         (b"wifi ap start3 S31-Native-SAE test-passphrase 6", 15),
@@ -217,11 +233,8 @@ def capture_settings(wire, seconds, run):
 
 
 def check_settings(data, run):
-    """Require an authenticated profile lifecycle and completed shell operation."""
-    common = (ram.check_shell_result(data) and b"FATAL" not in data and
-              data.count(b"ESP-ROM:esp32s31-") == 1 and
-              data.count(b"Loaded app from partition at offset 0x10000") == 1 and
-              b"flash_project=tikuos_s31_wifi" in data and
+    """Require a standard boot and an authenticated profile lifecycle."""
+    common = (check_os_boot(data) and
               b"AP: up channel=6 clients=0 auth=SAE/PMF" in data and
               b"wifi: profile complete (rc=0)" in data and
               b"\r\nS31_WIFI_END\r\n" in data)
@@ -277,12 +290,8 @@ def transfer_services(wire, run):
 
 def capture_services(wire, seconds, run):
     """Create files and a BASIC program, then read them on the next boot."""
-    data = b""
-    deadline = time.monotonic() + max(seconds, 45)
-    while time.monotonic() < deadline and b"tikuOS:/>" not in data and b"FAIL S31" not in data:
-        chunk, _ = ram.capture(wire, 0.25)
-        data += chunk
-    if b"tikuOS:/>" not in data:
+    data, _ = capture_boot(wire, max(seconds, 45))
+    if OS_PROMPT not in data:
         return data, None
     commands = [b"df", b"free", b"ls /", b"read /sys/persist/moved"]
     if run == 0:
@@ -302,10 +311,10 @@ def capture_services(wire, seconds, run):
 
 
 def check_services(data, run):
-    """Require boot, durable file contents, BASIC execution and command completion."""
+    """Require a standard boot with the durable-guard probe's one fault, durable
+    file contents, BASIC execution and command completion."""
     del run
-    return (data.count(b"ESP-ROM:esp32s31-") == 1 and
-            data.count(b"TIKU S31 SRAM shell v1") == 1 and
+    return (check_os_boot(data) and b"durable_guard_faults=0x00000001" in data and
             b"\r\nS31_DURABLE_FILE" in data and b"\r\n42\r\n" in data and
             b"\r\nS31_SERVICES_END\r\n" in data and b"HOST S31_BINARY_OK" in data and
             b"FAIL S31" not in data and b"Error" not in data)
@@ -395,7 +404,7 @@ def qualify(esptool, wire, image, backup, log, runs, seconds, state, journal, ps
                 data, _ = (capture_os(wire, seconds, run) if os_test else capture_services(wire, seconds, run) if services else capture_settings(wire, seconds, run) if firmware and settings else capture_firmware(wire, seconds) if firmware else ram.capture(wire, seconds) if psram or memory or display or radio else ram.capture_shell(wire, seconds))
             log.write(f"RUN {run + 1}\n".encode() + (b"" if application is not None else data))
             log.flush()
-            passed = (check_application_boot(data, application.project) and application.passed()) if application is not None else check_os(data, run) if os_test else check_services(data, run) if services else check_settings(data, run) if firmware and settings else check_boot(data, psram, memory, display, radio, radio_data, firmware)
+            passed = (check_application_boot(data, application.project) and application.passed()) if application is not None else check_os(data, run) if os_test else check_services(data, run) if services else check_settings(data, run) if firmware and settings else check_firmware(data) if firmware else check_boot(data, psram, memory, display, radio, radio_data)
             if peer:
                 passed = passed and peer.passed()
             if services and passed and run == runs - 1:
@@ -404,7 +413,7 @@ def qualify(esptool, wire, image, backup, log, runs, seconds, state, journal, ps
                 log.write(b"SOFTWARE RESET\n" + rebooted)
                 log.flush()
                 state["software_reset"] = (check_services(rebooted, 1) and
-                    b"retained_marker=0x00000000" not in rebooted)
+                    b"retained_marker=0x00000001" in rebooted)
                 passed = passed and state["software_reset"]
             if services and passed and run == runs - 1 and desktop_tests:
                 wire.close()
@@ -471,11 +480,14 @@ def main():
     profile.add_argument("--memory-test", action="store_true")
     profile.add_argument("--display-test", action="store_true")
     profile.add_argument("--radio-test", action="store_true")
-    profile.add_argument("--firmware-test", action="store_true")
+    profile.add_argument("--firmware-test", action="store_true",
+                         help="a standard build with Wi-Fi: the access point with WPA2 and SAE")
     profile.add_argument("--os-test", action="store_true",
                          help="a standard build (main.c); storage is protected as for --firmware-test")
-    profile.add_argument("--services-test", action="store_true")
-    profile.add_argument("--ap-peer-test", action="store_true")
+    profile.add_argument("--services-test", action="store_true",
+                         help="a standard build with BASIC and S31_SERVICES_TEST=1")
+    profile.add_argument("--ap-peer-test", action="store_true",
+                         help="a standard build with Wi-Fi, joined by a Linux NetworkManager peer")
     profile.add_argument("--application-test", type=Path,
                          help="local Python provider for a protected application qualification")
     parser.add_argument("--peer-interface")

@@ -24,9 +24,12 @@ ifneq ($(filter $(S31_PROFILE),$(S31_KORVO_PROFILES)),)
 $(error S31_PROFILE=$(S31_PROFILE) needs the Korvo-1's peripherals: BOARD=esp32s31_korvo1)
 endif
 endif
+ifeq ($(S31_PROFILE),firmware)
+$(error The S31 system is the standard build: make MCU=esp32s31 BOARD=... TIKU_SHELL_ENABLE=1, with Wi-Fi and its net kit switches (arch/esp32s31/README.md))
+endif
 ifneq ($(origin S31_APPLICATION_MANIFEST),undefined)
-ifeq ($(filter firmware s31-local s31-connected,$(S31_PROFILE)),)
-$(error S31_APPLICATION_MANIFEST requires a firmware application profile)
+ifeq ($(filter s31-local s31-connected,$(S31_PROFILE)),)
+$(error S31_APPLICATION_MANIFEST requires S31_PROFILE=s31-local or s31-connected)
 endif
 endif
 S31_APPLICATION := $(filter s31-local s31-connected,$(S31_PROFILE))
@@ -49,15 +52,18 @@ ifeq ($(filter $(S31_CPU_MHZ),40 80 160 320),)
 $(error S31_CPU_MHZ must be 40, 80, 160 or 320)
 endif
 ifneq ($(S31_CPU_MHZ),40)
-ifeq ($(filter firmware s31-local s31-connected,$(S31_PROFILE)),)
-$(error S31_CPU_MHZ=$(S31_CPU_MHZ) requires a flash firmware profile)
+ifeq ($(filter s31-local s31-connected,$(S31_PROFILE)),)
+$(error S31_CPU_MHZ=$(S31_CPU_MHZ) requires the standard build, s31-local or s31-connected)
 endif
 ifeq ($(filter $(S31_PSRAM_MHZ),40 80 200),)
 $(error S31_CPU_MHZ=$(S31_CPU_MHZ) requires PLL-backed PSRAM at 40, 80 or 200 MHz)
 endif
 endif
-ifeq ($(filter $(S31_PROFILE),s31-local s31-connected firmware kernel-test board-test shell watchdog-test flash-shell psram-test flash-psram-test memory-test flash-memory-test display-test flash-display-test camera-test sd-test media-test audio-test radio-os-test phy-test flash-wifi-test posix-test),)
-$(error S31_PROFILE must be s31-local, s31-connected, firmware, kernel-test, board-test, shell, watchdog-test, flash-shell, psram-test, flash-psram-test, memory-test, flash-memory-test, display-test, flash-display-test, camera-test, sd-test, media-test, audio-test, radio-os-test, phy-test, flash-wifi-test or posix-test)
+ifeq ($(S31_CPU_MHZ):$(S31_PSRAM_MHZ),80:200)
+$(error S31_CPU_MHZ=80 is below three quarters of S31_PSRAM_MHZ=200)
+endif
+ifeq ($(filter $(S31_PROFILE),s31-local s31-connected kernel-test board-test shell watchdog-test flash-shell psram-test flash-psram-test memory-test flash-memory-test display-test flash-display-test camera-test sd-test media-test audio-test radio-os-test phy-test flash-wifi-test posix-test),)
+$(error S31_PROFILE must be s31-local, s31-connected, kernel-test, board-test, shell, watchdog-test, flash-shell, psram-test, flash-psram-test, memory-test, flash-memory-test, display-test, flash-display-test, camera-test, sd-test, media-test, audio-test, radio-os-test, phy-test, flash-wifi-test or posix-test)
 endif
 S31_ENABLED := $(strip $(foreach v,$(filter TIKU_%_ENABLE,$(.VARIABLES)),\
     $(if $(filter 1,$($(v))),$(v))))
@@ -73,7 +79,7 @@ CROSS_COMPILE ?= riscv32-esp-elf-
 PYTHON ?= python3
 S31_CC := $(CROSS_COMPILE)gcc
 S31_DIR := build/esp32s31/$(if $(filter esp32s31_korvo1,$(BOARD)),,$(BOARD)/)$(S31_PROFILE)
-ifneq ($(filter firmware s31-local s31-connected,$(S31_PROFILE)),)
+ifneq ($(filter s31-local s31-connected,$(S31_PROFILE)),)
 S31_FLASH_LAYOUT ?= tikuos
 ifeq ($(filter $(S31_FLASH_LAYOUT),tikuos factory),)
 $(error S31_FLASH_LAYOUT must be tikuos or factory)
@@ -98,10 +104,10 @@ S31_SRCS := arch/esp32s31/tiku_thread_sample.c arch/esp32s31/tiku_runtime_arch.c
     kernel/timers/tiku_htimer.c kernel/timers/tiku_crit.c \
     kernel/threads/tiku_thread.c kernel/vfs/tiku_vfs.c \
     kernel/cpu/tiku_hang.c
-ifneq ($(filter firmware s31-local s31-connected shell flash-shell,$(S31_PROFILE)),)
+ifneq ($(filter s31-local s31-connected shell flash-shell,$(S31_PROFILE)),)
 S31_SHELL_COMMANDS := HELP PS TIMER QUEUE ECHO CALC HTIMER CLEAR
-ifneq ($(filter firmware s31-local s31-connected,$(S31_PROFILE)),)
-ifneq ($(filter firmware s31-connected,$(S31_PROFILE)),)
+ifneq ($(filter s31-local s31-connected,$(S31_PROFILE)),)
+ifeq ($(S31_PROFILE),s31-connected)
 S31_SHELL_COMMANDS += WIFI IP PING
 endif
 include arch/esp32s31/services.mk
@@ -135,7 +141,7 @@ S31_SRCS += arch/esp32s31/tiku_psram_arch.c arch/esp32s31/tiku_mem_arch.c \
     interfaces/display/tiku_display.c interfaces/display/tiku_display_async.c \
     TikuBench/tests/esp32s31/test_camera.c
 endif
-ifneq ($(filter firmware s31-connected flash-wifi-test,$(S31_PROFILE)),)
+ifneq ($(filter s31-connected flash-wifi-test,$(S31_PROFILE)),)
 S31_WIFI_COUNTRY ?= 01
 S31_FLAGS += -DTIKU_S31_FLASH_BOOT=1 \
     -DTIKU_S31_WIFI_COUNTRY='"$(S31_WIFI_COUNTRY)"'
@@ -258,10 +264,10 @@ S31_FLAGS += -DTIKU_S31_FLASH_BOOT=1
 S31_LINKER := arch/esp32s31/flash.ld
 S31_SRCS += arch/esp32s31/tiku_image_desc.c
 endif
-ifneq ($(filter firmware s31-connected flash-wifi-test,$(S31_PROFILE)),)
+ifneq ($(filter s31-connected flash-wifi-test,$(S31_PROFILE)),)
 S31_LINKER := arch/esp32s31/radio_flash.ld
 endif
-ifneq ($(filter firmware s31-connected,$(S31_PROFILE)),)
+ifeq ($(S31_PROFILE),s31-connected)
 S31_FLAGS += -DTIKU_S31_WIFI_ENABLE=1 -DTIKU_DRV_WIFI_ESP_ENABLE=1 -DTIKU_ESP_PROFILE_ENABLE=1 \
     -DTIKU_WIRELESS_AP_ENABLE=1 -DTIKU_ESP_SAE_ENABLE=1 \
     -DTIKU_KIT_NET_ENABLE=1 -DTIKU_KIT_NET_MIN=1 -DTIKU_KITS_NET_WIFI_ENABLE=1 \
@@ -349,11 +355,11 @@ $(S31_PARTITIONS): tools/esp32s31_layout.py $(S31_DIR)/kernel.bin
 	$(PYTHON) $< table --app $(S31_DIR)/kernel.bin --output $@
 endif
 ram-load: all
-ifneq ($(filter flash-shell flash-psram-test flash-memory-test flash-display-test flash-wifi-test firmware s31-local s31-connected,$(S31_PROFILE)),)
+ifneq ($(filter flash-shell flash-psram-test flash-memory-test flash-display-test flash-wifi-test s31-local s31-connected,$(S31_PROFILE)),)
 	$(error flash profiles require the installed second-stage bootloader)
 endif
 	$(PYTHON) tools/esp32s31_ram.py --image $(S31_DIR)/kernel.bin \
-	    --port '$(PORT)' --serial '$(S31_SERIAL)' --$(if $(filter firmware s31-local s31-connected shell flash-shell,$(S31_PROFILE)),shell-test,$(if $(filter watchdog-test board-test psram-test memory-test display-test camera-test sd-test media-test audio-test radio-os-test phy-test posix-test,$(S31_PROFILE)),$(S31_PROFILE),kernel-test)) --seconds $(if $(filter audio-test,$(S31_PROFILE)),95,$(if $(filter psram-test memory-test display-test camera-test sd-test media-test audio-test radio-os-test phy-test,$(S31_PROFILE)),60,6)) --log '$(LOG)'
+	    --port '$(PORT)' --serial '$(S31_SERIAL)' --$(if $(filter s31-local s31-connected shell flash-shell,$(S31_PROFILE)),shell-test,$(if $(filter watchdog-test board-test psram-test memory-test display-test camera-test sd-test media-test audio-test radio-os-test phy-test posix-test,$(S31_PROFILE)),$(S31_PROFILE),kernel-test)) --seconds $(if $(filter audio-test,$(S31_PROFILE)),95,$(if $(filter psram-test memory-test display-test camera-test sd-test media-test audio-test radio-os-test phy-test,$(S31_PROFILE)),60,6)) --log '$(LOG)'
 clean:
 	$(RM) $(S31_OBJS) $(S31_OBJS:.o=.d) $(S31_DIR)/kernel.elf \
 	    $(S31_DIR)/kernel.bin $(S31_DIR)/partition-table.bin $(S31_DIR)/kernel.map $(S31_DIR)/.flags

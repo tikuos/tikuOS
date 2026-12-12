@@ -9,9 +9,11 @@ stalled and LP execution is disabled. The kernel-test linker uses 64 KiB of HP S
 including a 4 KiB kernel stack; it rejects persistent and retained sections.
 
 `S31_CPU_MHZ` sets the boot rate: 40 (the default, the crystal), or 80, 160
-or 320 on flash firmware profiles with `S31_PSRAM_MHZ=40`, `80` or `200`,
-which run from the 320 MHz CPLL that PSRAM initialization calibrates. Memory
-initialization applies the boot rate; a refused switch stops it.
+or 320 in the standard build and the application profiles with
+`S31_PSRAM_MHZ=40`, `80` or `200`, which run from the 320 MHz CPLL that PSRAM
+initialization calibrates. A rate below three quarters of the PSRAM rate is
+refused, so 80 MHz takes 40 or 80 MHz PSRAM. Memory initialization applies the
+boot rate; a refused switch stops it.
 
 `tiku_clock_arch.c` switches the CPU at run time, on the kernel thread, through
 `tiku_cpu_freq_init()` and the shell's `freq <mhz>`; `freq probe` counts the CPU
@@ -63,9 +65,10 @@ qualification profiles test allocation and AHB DMA transfers; the PSRAM
 profiles test the full device capacity. Display profiles exercise RGB scanout
 and touch polling. The SD profile exercises SPI2 and read-only SDHC/SDXC probing.
 The audio profile exercises stereo I2S and ES8389 capture into PSRAM.
-The `firmware` profile adds native station/AP Wi-Fi, DHCP, shell networking
-encrypted credentials in a reserved 8 KiB flash region, durable `/data`, VFS
-and BASIC. RAM loading
+The standard build ([below](#standard-build)) is the system: durable
+`/data`, the VFS, the shell and BASIC, with native station/AP Wi-Fi, DHCP and
+encrypted credentials in a reserved 8 KiB flash region, BLE, TCP and the
+Korvo-1's SD card as build switches. RAM loading
 and warm-reset tests do not qualify true cold boot. The peripheral profiles
 do not write flash or an SD card; the host flash qualification tool
 temporarily replaces application sectors and restores the supplied backup.
@@ -88,8 +91,9 @@ ES8311's identity registers (0xFD, 0xFE) and expects 0x83 and 0x11.
 
 The board's second-stage bootloader (ESP-IDF v6.2) powers down the MSPI PLL,
 which the PSRAM driver powers again, and records 2 MB of flash, which storage
-startup raises to the chip's 16 MiB (see Durable storage).  The `firmware`
-image is 715 KiB; the board's factory partition holds 1 MiB.
+startup raises to the chip's 16 MiB (see Durable storage).  A standard image
+with the shell and Wi-Fi is 701 KiB, and 1,018 KiB with BLE as well; the
+board's factory partition holds 1 MiB, the TikuOS layout's 4,032 KiB.
 
 Checked on a silicon 0.0 board through its CP2102N.  Loaded into RAM by
 `tools/esp32s31_ram.py`: `kernel-test` (18 of 18 checks in each of three
@@ -97,9 +101,10 @@ runs, codec identity 0x8311 at 100 and 400 kHz), `shell`, `psram-test`,
 `memory-test`, `watchdog-test` and `posix-test`.  From flash by
 `tools/esp32s31_flash.py --baud 230400` (on macOS the CP2102N lost bytes at
 higher rates), against a 16 MiB backup of the factory flash: `flash-shell` 5 of
-5 boots; `firmware` 10 of 11 boots, the other ending in a radio library abort
-while the access point restarted with SAE; `--services-test` and
-`--settings-test` 2 of 2.
+5 boots; standard images with `S31_FLASH_LAYOUT=factory` under `--os-test`,
+`--services-test` and `--settings-test` 2 of 2 boots, and under
+`--firmware-test` 2 of 3, the third ending in a radio library abort while the
+access point started with WPA2.
 
 The board's WS2812 LED (GPIO60), BOOT button (GPIO61), codec audio path
 (I2S GPIO52..56, amplifier enable GPIO57), Ethernet PHY (YT8531, RGMII on
@@ -120,15 +125,16 @@ The Makefile finds the Espressif RISC-V toolchain as for the other ESP32 ports;
 `TOOLCHAIN_DIR=` names it. `ESP_PYTHON` is a Python with `esptool==5.6.0`. The
 image is `build/esp32s31/main/<board>/main.bin`, an application for the
 board's second-stage bootloader at `0x10000`, linked by `radio_flash.ld` as the
-`firmware` profile is. CPU0 runs at 40 MHz and PSRAM at 20 MHz. The image
+application profiles are. CPU0 boots at `S31_CPU_MHZ` and PSRAM runs at
+`S31_PSRAM_MHZ`, 40 and 20 MHz by default. The image
 contains worker threads, the shell on UART0, the VFS, durable `/data` and the
 PSRAM tier; its application descriptor names the project `tikuos`. UART0 runs
 at 115200 unless `UART_BAUD=` names another rate; the divisor comes from the
 40 MHz crystal, and the bootloader's own lines stay at 115200. `TIKU_PRINTF`
 writes to UART0, which carries the test runner's markers. The SRAM tier is the
 gap `radio_flash.ld` leaves between the statics and the stack;
-`TIKU_TIER_SRAM_MIN` (192 KiB by default) is its floor, and a link that leaves
-less fails. `tiku_cpu_boot_init()` takes CPU0 over from the bootloader and
+`TIKU_TIER_SRAM_MIN` (192 KiB by default, 144 KiB with Wi-Fi and 112 KiB with
+BLE) is its floor, and a link that leaves less fails. `tiku_cpu_boot_init()` takes CPU0 over from the bootloader and
 starts UART0; the boot sequence's memory stage registers the region table
 (the image window as SRAM, the durable image as NVM), runs
 `tiku_s31_memory_init()` and prints `memory_result` when it fails. Interrupts
@@ -140,7 +146,14 @@ point and saved profile, and IPv4 over it with the net kit;
 `TIKU_DRV_BLE_ESP_ENABLE=1` adds the BLE controller beside it
 ([native radio adapter](../../drivers/wifi/esp/s31/README.md)). The Wi-Fi
 driver supplies `_sbrk()`, `abort()` and `__assert_func()`, which
-`tiku_libc_heap.c` supplies without it.
+`tiku_libc_heap.c` supplies without it. `TIKU_KITS_NET_TCP_ENABLE=1` adds TCP,
+and on the Korvo-1 `TIKU_MEDIA_FS_ENABLE=1` adds the SD card's media store
+([SD card and media storage](#sd-card-and-media-storage)); with Wi-Fi, TCP,
+media and BASIC its SRAM tier is 156 KiB. `S31_SERVICES_TEST=1` adds the
+durable-guard probe that `tools/esp32s31_flash.py --services-test` requires.
+At `S31_CPU_MHZ=160 S31_PSRAM_MHZ=80` the Function CoreBoard's shell suite
+passes 117 of 117, `freq probe` measures 159,999,300 Hz, and the kernel's
+timer, scheduler, critical-section, tier and persist categories pass.
 
 `make flash` installs the image as the board's application in place of the
 factory application, through `tools/esp32s31_install.py`. It requires a backup
@@ -233,8 +246,7 @@ make MCU=esp32s31 BOARD=esp32s31_korvo1 S31_PROFILE=kernel-test \
 | `posix-test` | `compat/posix`'s time calls from a process and a worker while a timer moves the wall clock, with the monotonic interval timed against the host |
 | `trng-test` | LP entropy-source health soak in SRAM, with passive monitoring or bounded random reads |
 | `shell` | SRAM and PSRAM allocation, native shell with `help`, `ps`, `timer`, `queue`, `echo`, `calc`, `htimer` and `clear` |
-| `firmware` | Durable `/data`, VFS, BASIC, native station/AP Wi-Fi, SAE/PMF, DHCP and encrypted profiles |
-| `s31-local` | The application named by `S31_APPLICATION_MANIFEST` with the shell, VFS and BASIC in the firmware flash layout, without radio |
+| `s31-local` | The application named by `S31_APPLICATION_MANIFEST` with the shell, VFS and BASIC in the TikuOS flash layout, without radio |
 | `s31-connected` | The `s31-local` contents plus Wi-Fi, started after the application |
 | `flash-shell` | The shell with application metadata and two flash mappings for the factory bootloader |
 | `psram-test` | Full-capacity patterns and physical cache-visibility checks with timer interrupts active |
@@ -312,7 +324,10 @@ boot must reach the `tikuOS:/>` prompt and answer `calc`, `ps`, `free`, `ls`,
 `df`, `cat /sys/device/board`, an unknown command and sixteen `echo` lines,
 then read the `/data` file the previous boot wrote and write its own. It
 protects and restores the storage reservation as `--firmware-test` does and
-cannot be combined with `--settings-test`. Flash constants remain accessible
+cannot be combined with `--settings-test`. `--firmware-test`,
+`--settings-test`, `--services-test` and `--ap-peer-test` take standard images
+too, built with `S31_FLASH_LAYOUT=factory`, and require the same boot to the
+prompt. Flash constants remain accessible
 after TikuOS selects its 40 MHz clocks. Firmware flash writes, cache-off
 interrupts and booting through a TikuOS-owned bootloader require separate
 qualification.
@@ -670,15 +685,20 @@ S31 `hp_sys_clkrst_reg.h`, `interrupt_core0_reg.h`, `gpio_reg.h`,
 The board wiring is described in the
 [Korvo-1 guide](https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32s31/esp32-s31-korvo-1/user_guide.html).
 The S31 radio archives use the same single-float ABI. `phy-test` links the
-PHY archive; `flash-wifi-test` and `firmware` link the Wi-Fi and PHY archives.
-The other profiles do not link radio archives. The normal `firmware` build
-uses 384 KiB of SRAM, including an 8 KiB kernel stack, and maps vendor radio
-code from flash. Its idle loop yields to radio workers before sleeping.
+PHY archive; `flash-wifi-test`, `s31-connected` and a standard build with
+`TIKU_DRV_WIFI_ESP_ENABLE=1` link the Wi-Fi and PHY archives. The other
+profiles do not link radio archives. A Wi-Fi build maps vendor radio code from
+flash; its idle loop yields to radio workers before sleeping.
 
-Build with `S31_PROFILE=firmware S31_WIFI_COUNTRY=SG`, substituting the
-installed country's code. Use the guarded flash runner's `--firmware-test`
-option to exercise shell scanning, WPA2/SAE AP startup and the AP IP service;
-the runner restores the factory application and storage reservation afterward. This smoke test does
+Build Wi-Fi into the standard build with `S31_WIFI_COUNTRY=SG`, substituting
+the installed country's code
+([Standard build](#standard-build), [native radio adapter](../../drivers/wifi/esp/s31/README.md)).
+The TikuBench `wifi` suite starts the access point with WPA2 and with SAE and
+saves, locks, unlocks and forgets a profile on an installed board. On a board
+restored to its factory flash, a `S31_FLASH_LAYOUT=factory` Wi-Fi image runs
+under the guarded flash runner's `--firmware-test` option, which exercises
+shell scanning, WPA2/SAE AP startup and the AP IP service and restores the
+factory application and storage reservation afterward. This smoke test does
 not write settings or establish client authentication. Add `--settings-test --runs 2` to save a fixture profile, verify locked reboot and wrong-key
 refusal, unlock and forget it. This mode requires erased settings sectors
 matching the backup and restores and verifies those sectors afterward.
@@ -691,8 +711,8 @@ verification, ownership and radio qualification commands.
 
 ## Durable storage and desktop services
 
-The standard build and the `firmware`, `s31-local` and `s31-connected`
-profiles build for the 16 MiB TikuOS flash layout, with its
+The standard build and the `s31-local` and `s31-connected` profiles build
+for the 16 MiB TikuOS flash layout, with its
 `partition-table.bin`.
 
 | Flash offsets (end excluded) | Use |
@@ -779,8 +799,9 @@ overlay. `S31_GUI_KITS=/path/to/Stomme/kits` selects the shared kit sources
 when the overlay's kits have moved to a separate checkout. With the overlay
 absent, a build that leaves application flags unset has no application sources.
 
-For service qualification, build `S31_PROFILE=firmware S31_SERVICES_TEST=1`
-and run `tools/esp32s31_flash.py --services-test --runs 2` with the same
+For service qualification, build the standard image with
+`TIKU_SHELL_BASIC_ENABLE=1 S31_FLASH_LAYOUT=factory S31_SERVICES_TEST=1` and
+run `tools/esp32s31_flash.py --services-test --runs 2` with the same
 port, serial, image, backup, SHA256 and log arguments as flash qualification.
 The probe requires a guarded store fault and an unlocked store to complete.
 The runner creates a file, saves and runs BASIC, transfers an 8,193-byte
@@ -857,8 +878,9 @@ a parked session first. The media card service parks its read sessions when
 `tiku_media_card_park_expire()` on idle turns; the default, 0, closes the card
 after every request.
 
-The firmware profile enables `S31_MEDIA_ENABLE=1` by default. Set it to
-zero to omit the card service. The S31 block adapter validates CID and the
+`TIKU_MEDIA_FS_ENABLE=1` adds the card service to a Korvo-1 standard build;
+the build refuses it on the other boards, which have no card slot. The
+application profiles enable `S31_MEDIA_ENABLE=1` by default; zero omits it. The S31 block adapter validates CID and the
 selected extent each time it acquires the card. Completed sector transfers
 feed the watchdog during synchronous media requests; bounded error waits
 do not feed it. The shared media service
@@ -905,8 +927,8 @@ port ownership. This avoids a sequential deassertion pulse on the board reset ci
 The bridge transport uses 256-byte payloads to bound escaped UART frames. Mount from the TikuOS shell first, then close that terminal.
 `put` and `get` share the protocol documented in
 [computer transfers](../../services/storage/media-transfer.md).
-The firmware profile enables TCP with receive and retransmission buffers in
-SRAM. Media staging remains in PSRAM. Filesystem, network and radio-control
+`TIKU_KITS_NET_TCP_ENABLE=1` adds TCP with receive and retransmission buffers
+in SRAM. Media staging remains in PSRAM. Filesystem, network and radio-control
 foreground code executes from flash to leave SRAM for the shared radio heap.
 After Wi-Fi association and DHCP, provision a listener from the computer:
 
@@ -1044,13 +1066,12 @@ prerequisites and `APPL_CHECK_ELF` a command run on the linked ELF.
 `APPL_CFLAGS` defines
 `TIKU_APPLICATION_HEADER`, the header that declares `tiku_application_start()`
 and `tiku_application_vfs_get()`, and `TIKU_APPLICATION_PROJECT`, the project
-name in the image descriptor. The profiles use 80 MHz PSRAM and the firmware
+name in the image descriptor. The profiles use 80 MHz PSRAM and the TikuOS
 flash layout. `S31_UI_LTO` is refused outside them and read by the manifest.
 
 These profiles select no LCD or touch driver of their own; the manifest adds
 the drivers its application uses. The connected profile starts its
-network process after application startup. The `firmware` profile keeps
-`applications/applications.mk` as its default application manifest.
+network process after application startup.
 
 A manifest may place zero-initialized statics in a section ending at the top
 of PSRAM and define `__tiku_s31_psram_statics_start` at its start; the PSRAM

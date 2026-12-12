@@ -15,6 +15,27 @@ SRCS += $(addprefix arch/esp32s31/,tiku_runtime_arch.c tiku_clock_arch.c \
     tiku_image_desc.c tiku_thread_sample.c tiku_i2c_arch.c tiku_spi_arch.c)
 SRCS += kernel/threads/tiku_thread.c
 SRCS += kernel/vfs/tree/tiku_vfs_tree_random.c
+# TIKU_MEDIA_FS_ENABLE=1 adds the media filesystem on the Korvo-1's SD card
+# over SPI2 (tiku_sdcard_arch.c); the other boards have no card slot.
+ifeq ($(TIKU_MEDIA_FS_ENABLE),1)
+ifneq ($(BOARD),esp32s31_korvo1)
+$(error TIKU_MEDIA_FS_ENABLE=1 needs the Korvo-1's card slot: BOARD=esp32s31_korvo1)
+endif
+CFLAGS += -DTIKU_MEDIA_FS_ENABLE=1 -DTIKU_S31_SDCARD_ENABLE=1
+SRCS += kernel/fs/tiku_mfs.c kernel/fs/tiku_mfs_copy.c \
+    arch/esp32s31/tiku_sdcard_arch.c arch/esp32s31/tiku_mfs_block_arch.c \
+    $(addprefix services/storage/tiku_media_,store.c vfs.c card.c transfer.c \
+    transfer_server.c)
+ifeq ($(TIKU_SHELL_ENABLE),1)
+SRCS += shell/commands/tiku_shell_cmd_media.c
+endif
+endif
+# S31_SERVICES_TEST=1 adds the durable-guard and warm-reset probe that
+# tools/esp32s31_flash.py --services-test requires.
+ifeq ($(S31_SERVICES_TEST),1)
+CFLAGS += -DTIKU_S31_SERVICES_TEST=1
+SRCS += TikuBench/tests/esp32s31/test_services.c
+endif
 # The Wi-Fi driver (drivers/wifi/esp/s31/build.mk) keeps its saved profile in
 # the settings records at 0xffe000, and brings its own _sbrk(), abort() and
 # __assert_func() in place of tiku_libc_heap.c's.

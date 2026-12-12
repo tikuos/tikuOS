@@ -1416,21 +1416,40 @@ endif
 
 else ifeq ($(TIKU_PLATFORM),esp32s31)
 
-# ESP32-S31: RV32IMAFC with a single-precision FPU.  CPU0 runs at 40 MHz
-# from the crystal; PSRAM runs at 20 MHz.
+# ESP32-S31: RV32IMAFC with a single-precision FPU.  S31_CPU_MHZ is CPU0's
+# boot rate: 40, the crystal, or 80, 160 or 320 from the CPLL, which PSRAM's
+# initialization calibrates when S31_PSRAM_MHZ, its bus rate, is 40, 80 or 200
+# rather than 20.  The CPU runs at no less than three quarters of the PSRAM
+# rate it switches to.
+S31_CPU_MHZ ?= 40
+S31_PSRAM_MHZ ?= 20
+ifeq ($(filter $(S31_CPU_MHZ),40 80 160 320),)
+$(error S31_CPU_MHZ must be 40, 80, 160 or 320)
+endif
+ifeq ($(filter $(S31_PSRAM_MHZ),20 40 80 200),)
+$(error S31_PSRAM_MHZ must be 20, 40, 80 or 200)
+endif
+ifneq ($(S31_CPU_MHZ),40)
+ifeq ($(S31_PSRAM_MHZ),20)
+$(error S31_CPU_MHZ=$(S31_CPU_MHZ) runs from the CPLL: S31_PSRAM_MHZ=40, 80 or 200 calibrates it)
+endif
+endif
+ifeq ($(S31_CPU_MHZ):$(S31_PSRAM_MHZ),80:200)
+$(error S31_CPU_MHZ=80 is below three quarters of S31_PSRAM_MHZ=200)
+endif
 ESP32S31_ARCH := -march=rv32imafc_zicsr_zifencei -mabi=ilp32f
 CFLAGS = $(ESP32S31_ARCH) -Os -g -Wall -Wextra -Werror -ffreestanding
 CFLAGS += -fno-builtin -ffunction-sections -fdata-sections
 CFLAGS += -DPLATFORM_ESP32S31=1 -D$(DEVICE_DEFINE)=1 -D$(TIKU_BOARD_DEFINE)=1
 CFLAGS += -DTIKU_S31_OS=1 -DTIKU_S31_FLASH_BOOT=1
-CFLAGS += -DTIKU_S31_CPU_MHZ=40 -DTIKU_S31_PSRAM_MHZ=20
+CFLAGS += -DTIKU_S31_CPU_MHZ=$(S31_CPU_MHZ) -DTIKU_S31_PSRAM_MHZ=$(S31_PSRAM_MHZ)
 CFLAGS += -DTIKU_MEM_NVM_ENABLE=1
 # The SRAM tier is the gap radio_flash.ld leaves between the statics and the
 # stack; TIKU_TIER_SRAM_MIN is its guaranteed minimum, not its size.  The
-# Wi-Fi driver's statics take about 96 KiB of the gap, and BLE about 68 KiB
-# more.
+# Wi-Fi driver's statics take about 96 KiB of the gap, TCP and the Korvo-1's
+# media 16 KiB each, and BLE about 68 KiB more.
 TIKU_TIER_SRAM_MIN ?= $(if $(filter 1,$(TIKU_DRV_BLE_ESP_ENABLE)),114688,$(if \
-    $(filter 1,$(TIKU_DRV_WIFI_ESP_ENABLE)),163840,196608))
+    $(filter 1,$(TIKU_DRV_WIFI_ESP_ENABLE)),147456,196608))
 CFLAGS += -DTIKU_TIER_SRAM_MIN=$(TIKU_TIER_SRAM_MIN) -DTIKU_TIER_SRAM_DERIVED=1
 # The S31 port has no ADC and no GPIO interrupt backend.
 CFLAGS += -DTIKU_SHELL_CMD_IRQ=0 -DTIKU_SHELL_CMD_ADC=0 -DTIKU_BASIC_ADC_ENABLE=0

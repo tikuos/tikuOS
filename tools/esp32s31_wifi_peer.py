@@ -20,6 +20,7 @@ import threading
 import uuid
 
 import esp32s31_ram as ram
+from esp32s31_flash import OS_PROMPT, capture_boot
 
 PASSWORD = "s31-peer-test-password"
 
@@ -161,9 +162,11 @@ class Peer:
                     command(["nmcli", "connection", "delete", "uuid", profile])
 
     def capture(self, wire, seconds):
-        """Exercise WPA2 and SAE/required-PMF AP clients from normal S31 firmware."""
-        data, _ = ram.capture_shell(wire, seconds)
+        """Exercise WPA2 and SAE/required-PMF AP clients of a standard Wi-Fi image."""
+        data, _ = capture_boot(wire, max(seconds, 45))
         self.console = bytearray(data)
+        if OS_PROMPT not in data:
+            raise RuntimeError("S31 image did not reach its prompt; host network retained")
         for security in ("WPA2", "WPA3"):
             phase_start = len(self.console)
             for cmd, delay in [("wifi on", 3),

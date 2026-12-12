@@ -48,10 +48,6 @@ int main(void)
         tiku_s31_report("memory_result", (uint32_t)memory_result);
         tiku_s31_fatal("shell memory init");
     }
-#if TIKU_S31_SERVICES_TEST
-    extern void tiku_s31_services_test(void);
-    tiku_s31_services_test();
-#endif
     tiku_clock_init();
     tiku_sched_init();
     tiku_s31_puts("TIKU S31 SRAM shell v1\n");

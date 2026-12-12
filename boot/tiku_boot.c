@@ -251,6 +251,14 @@ tiku_boot_init_memory(void)
         tiku_region_init(table, count);
         int result = tiku_s31_memory_init();
         if (result != 0) tiku_s31_report("memory_result", (uint32_t)result);
+#if TIKU_S31_SERVICES_TEST
+        /* The durable guard's probe (TikuBench/tests/esp32s31/test_services.c)
+         * needs the store and the MPU this stage set up. */
+        else {
+            extern void tiku_s31_services_test(void);
+            tiku_s31_services_test();
+        }
+#endif
         return result == 0 ? TIKU_BOOT_SUCCESS : TIKU_BOOT_ERROR;
     }
 #endif
