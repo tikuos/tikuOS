@@ -86,6 +86,11 @@ int tiku_tfs_async_delete(tiku_tfs_t *, tiku_tfs_async_t *, const char *name,
  */
 const tiku_tfs_async_ops_t *tiku_tfs_async_port(void **context);
 
+#if (TIKU_S31_OWNED_FLASH + 0)
+/** @brief Read committed metadata while the port rewrites a mapped sector. */
+const uint8_t *tiku_tfs_metadata_view(const uint8_t *address, size_t bytes);
+#endif
+
 /** @brief Advance one memory phase or one backend callback; 1 pending, 0 done, negative misuse.
  * @note A backend request holds one metadata record, or payload up to the end of an erase
  * sector (TIKU_TFS_SECT), or of a 256-byte block where the medium has no erase unit.

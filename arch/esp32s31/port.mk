@@ -79,6 +79,15 @@ CROSS_COMPILE ?= riscv32-esp-elf-
 PYTHON ?= python3
 S31_CC := $(CROSS_COMPILE)gcc
 S31_DIR := build/esp32s31/$(if $(filter esp32s31_korvo1,$(BOARD)),,$(BOARD)/)$(S31_PROFILE)
+ifneq ($(filter firmware s31-local s31-connected,$(S31_PROFILE)),)
+S31_FLASH_LAYOUT ?= tikuos
+ifeq ($(filter $(S31_FLASH_LAYOUT),tikuos factory),)
+$(error S31_FLASH_LAYOUT must be tikuos or factory)
+endif
+ifeq ($(S31_FLASH_LAYOUT),tikuos)
+S31_PARTITIONS := $(S31_DIR)/partition-table.bin
+endif
+endif
 S31_ARCH := -march=rv32imafc_zicsr_zifencei -mabi=ilp32f
 S31_FLAGS := $(S31_ARCH) -Os -g3 -Wall -Wextra -Werror \
     -Wno-missing-field-initializers -ffreestanding -fno-builtin \
@@ -319,12 +328,15 @@ S31_FLAGS += -DTIKU_S31_STORAGE_ASYNC_ENABLE=1
 S31_SRCS += arch/esp32s31/tiku_storage_async_io.c
 endif
 endif
+ifneq ($(S31_PARTITIONS),)
+S31_FLAGS += -DTIKU_S31_OWNED_FLASH=1 -DTIKU_TFS_MAX_SLOTS=4096
+endif
 S31_SRCS := $(sort $(S31_SRCS))
 S31_ASM := arch/esp32s31/tiku_crt_arch.S
 S31_OBJS := $(patsubst %.c,$(S31_DIR)/%.o,$(S31_SRCS)) \
     $(patsubst %.S,$(S31_DIR)/%.o,$(S31_ASM)) $(APPL_EXTRA_OBJS)
 .PHONY: all ram-load clean FORCE
-all: $(S31_DIR)/kernel.bin
+all: $(S31_DIR)/kernel.bin $(S31_PARTITIONS)
 $(S31_DIR)/.flags: FORCE
 	@mkdir -p $(@D)
 	@printf '%s\n' '$(S31_CC) $(S31_FLAGS)' > $@.new
@@ -343,6 +355,10 @@ $(S31_DIR)/kernel.elf: $(S31_OBJS) $(S31_LINKER) arch/esp32s31/port.mk $(APPL_LI
 	$(APPL_CHECK_ELF)
 $(S31_DIR)/kernel.bin: $(S31_DIR)/kernel.elf
 	$(PYTHON) -m esptool --chip esp32s31 elf2image --flash-size 16MB -o $@ $<
+ifneq ($(S31_PARTITIONS),)
+$(S31_PARTITIONS): tools/esp32s31_layout.py $(S31_DIR)/kernel.bin
+	$(PYTHON) $< table --app $(S31_DIR)/kernel.bin --output $@
+endif
 ram-load: all
 ifneq ($(filter flash-shell flash-psram-test flash-memory-test flash-display-test flash-wifi-test firmware s31-local s31-connected,$(S31_PROFILE)),)
 	$(error flash profiles require the installed second-stage bootloader)
@@ -351,5 +367,5 @@ endif
 	    --port '$(PORT)' --serial '$(S31_SERIAL)' --$(if $(filter firmware s31-local s31-connected shell flash-shell,$(S31_PROFILE)),shell-test,$(if $(filter watchdog-test board-test psram-test memory-test display-test camera-test sd-test media-test audio-test radio-os-test phy-test posix-test,$(S31_PROFILE)),$(S31_PROFILE),kernel-test)) --seconds $(if $(filter audio-test,$(S31_PROFILE)),95,$(if $(filter psram-test memory-test display-test camera-test sd-test media-test audio-test radio-os-test phy-test,$(S31_PROFILE)),60,6)) --log '$(LOG)'
 clean:
 	$(RM) $(S31_OBJS) $(S31_OBJS:.o=.d) $(S31_DIR)/kernel.elf \
-	    $(S31_DIR)/kernel.bin $(S31_DIR)/kernel.map $(S31_DIR)/.flags
+	    $(S31_DIR)/kernel.bin $(S31_DIR)/partition-table.bin $(S31_DIR)/kernel.map $(S31_DIR)/.flags
 -include $(S31_OBJS:.o=.d)

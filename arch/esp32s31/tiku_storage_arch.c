@@ -22,7 +22,11 @@
 #define MAGIC 0x314e3354u
 #define PENDING 0x31553354u
 #ifndef TIKU_S31_STORAGE_VIEW
+#if (TIKU_S31_OWNED_FLASH + 0)
+#define TIKU_S31_STORAGE_VIEW ((uint8_t *)TIKU_S31_STORAGE_VADDR)
+#else
 #define TIKU_S31_STORAGE_VIEW ((uint8_t *)TIKU_S31_PSRAM_BASE)
+#endif
 /* The durable bytes up to the last object; the page padding after it, which
  * the protection bounds include, is never read. */
 extern uint8_t __uninit_start[], __uninit_used[];
@@ -39,6 +43,19 @@ static uint32_t scratch[SECTOR / 4], sector[SECTOR / 4];
 static int selected = -1;
 static uint32_t generation;
 static unsigned ready, attempted, failed, writing, flushing, provisioning;
+#if (TIKU_S31_OWNED_FLASH + 0)
+static const uint8_t *rewriting_sector;
+
+const uint8_t *tiku_tfs_metadata_view(const uint8_t *address, size_t bytes)
+{
+    uintptr_t addr = (uintptr_t)address, start = (uintptr_t)rewriting_sector;
+    if (start && addr >= start && addr - start < SECTOR &&
+        bytes <= SECTOR - (addr - start)) {
+        return TIKU_S31_STORAGE_UNDO.data + (addr - start);
+    }
+    return address;
+}
+#endif
 static int restore_status = TIKU_NVM_RESTORE_CRC_FAIL;
 static const uint32_t slots[] = {TIKU_S31_MIRROR_A, TIKU_S31_MIRROR_B};
 /** @brief The sectors a mirror flush erases: those its header and the durable
@@ -47,7 +64,25 @@ static size_t mirror_span(void)
 { return (LIVE_BYTES + HEADER + SECTOR - 1u) & ~(size_t)(SECTOR - 1u); }
 /** @brief Return one cached flash mirror, outside the allocatable PSRAM span. */
 static uint8_t *mirror(unsigned slot)
-{ return TIKU_S31_STORAGE_VIEW + TIKU_S31_REGION_BYTES + slot * TIKU_S31_MIRROR_BYTES; }
+{
+#if (TIKU_S31_OWNED_FLASH + 0)
+    return (uint8_t *)TIKU_S31_PSRAM_BASE + slot * TIKU_S31_MIRROR_BYTES;
+#else
+    return TIKU_S31_STORAGE_VIEW + TIKU_S31_REGION_BYTES + slot * TIKU_S31_MIRROR_BYTES;
+#endif
+}
+
+/** @brief Publish a programmed sector to readers of the region. */
+static int publish_sector(size_t at, const void *data)
+{
+#if (TIKU_S31_OWNED_FLASH + 0)
+    (void)data;
+    return tiku_s31_storage_invalidate(at, SECTOR);
+#else
+    memcpy(TIKU_S31_STORAGE_VIEW + at, data, SECTOR);
+    return 0;
+#endif
+}
 /** @brief Check erased bytes across the complete span. */
 static int blank(const void *data, size_t bytes)
 {
@@ -176,8 +211,7 @@ static int region_write(tiku_nvm_backend_t *be, size_t off, const void *data, si
             if (!provisioning && journal_begin(at)) goto fail;
             if (tiku_s31_storage_io(1, TIKU_S31_STORAGE_START + at, NULL, 0) ||
                 program(TIKU_S31_STORAGE_START + at, sector, SECTOR)) goto fail;
-            if (!provisioning && journal_end()) goto fail;
-            memcpy(TIKU_S31_STORAGE_VIEW + at, sector, SECTOR);
+            if (publish_sector(at, sector) || (!provisioning && journal_end())) goto fail;
         }
         off += n; src += n; len -= n;
     }
@@ -208,18 +242,53 @@ int tiku_s31_flash_extent(void)
     chip->chip_size = 1u << code;
     return 0;
 }
-/** @brief Require the storage reservation to follow every factory partition. */
+/** @brief Check the partition table against storage geometry. */
 static int reservation(void)
 {
     if (tiku_s31_storage_io(0, 0x8000, scratch, SECTOR)) return -1;
+#if (TIKU_S31_OWNED_FLASH + 0)
+    unsigned app = 0, storage = 0, radio = 0, nvs = 0, phy = 0;
+#else
     unsigned count = 0;
+#endif
     for (unsigned i = 0; i < 0xc00 / 4; i += 8) {
         unsigned magic = scratch[i] & 0xffffu;
-        if (magic == 0xffffu || magic == 0xebebu) return count ? 0 : -1;
+        if (magic == 0xffffu || magic == 0xebebu) {
+#if (TIKU_S31_OWNED_FLASH + 0)
+            return app == 1 && storage == 1 && radio == 1 && nvs == 1 && phy == 1 ? 0 : -1;
+#else
+            return count ? 0 : -1;
+#endif
+        }
         if (magic != 0x50aau) return -1;
         uint32_t start = scratch[i + 1], bytes = scratch[i + 2];
+#if (TIKU_S31_OWNED_FLASH + 0)
+        uint32_t kind = scratch[i] >> 16;
+
+        if (start == TIKU_S31_STORAGE_START && kind == 0x0040u &&
+            bytes == TIKU_S31_STORAGE_END - start) {
+            storage++;
+            continue;
+        }
+        if (start == TIKU_S31_STORAGE_END && kind == 0x0140u && bytes == 8192u) {
+            radio++;
+            continue;
+        }
+        if (start == 0x10000u && kind == 0u && bytes == TIKU_S31_STORAGE_START - start) {
+            app++;
+            continue;
+        }
+        if (kind == 0x0201u && start == 0x9000u && bytes == 0x6000u) {
+            nvs++;
+        } else if (kind == 0x0101u && start == 0xf000u && bytes == SECTOR) {
+            phy++;
+        } else {
+            return -1;
+        }
+#else
         if (!bytes || start > TIKU_S31_STORAGE_START || bytes > TIKU_S31_STORAGE_START - start) return -1;
         count++;
+#endif
     }
     return -1;
 }
@@ -228,8 +297,13 @@ int tiku_s31_storage_init(void)
     if (!tiku_s31_storage_context()) return -1;
     if (attempted) return ready && !failed ? 0 : -1;
     attempted = 1;
-    if (LIVE_BYTES > TIKU_S31_MIRROR_BYTES - HEADER || tiku_s31_flash_extent() || reservation() ||
-        load(TIKU_S31_STORAGE_START, TIKU_S31_STORAGE_VIEW, TIKU_S31_STORAGE_SHADOW)) return -1;
+    if (LIVE_BYTES > TIKU_S31_MIRROR_BYTES - HEADER || tiku_s31_flash_extent() || reservation())
+        return -1;
+#if (TIKU_S31_OWNED_FLASH + 0)
+    if (tiku_s31_storage_map() || load(TIKU_S31_MIRROR_A, mirror(0), TIKU_S31_STORAGE_SHADOW)) return -1;
+#else
+    if (load(TIKU_S31_STORAGE_START, TIKU_S31_STORAGE_VIEW, TIKU_S31_STORAGE_SHADOW)) return -1;
+#endif
     memset(LIVE, 0, LIVE_BYTES);
     for (unsigned i = 0; i < 2; i++) {
         const uint32_t *h = (const uint32_t *)mirror(i);
@@ -259,10 +333,10 @@ int tiku_s31_storage_init(void)
             (at & (SECTOR - 1u)) || at > TIKU_S31_REGION_BYTES - SECTOR ||
             tiku_nvm_crc32(TIKU_S31_STORAGE_UNDO.data, SECTOR) != TIKU_S31_STORAGE_UNDO.crc ||
             tiku_s31_storage_io(1, TIKU_S31_STORAGE_START + at, NULL, 0) ||
-            program(TIKU_S31_STORAGE_START + at, TIKU_S31_STORAGE_UNDO.data, SECTOR) || journal_end()) {
+            program(TIKU_S31_STORAGE_START + at, TIKU_S31_STORAGE_UNDO.data, SECTOR) ||
+            publish_sector(at, TIKU_S31_STORAGE_UNDO.data) || journal_end()) {
             failed = 1; return -1;
         }
-        memcpy(TIKU_S31_STORAGE_VIEW + at, TIKU_S31_STORAGE_UNDO.data, SECTOR);
     }
     provisioning = blank(TIKU_S31_STORAGE_VIEW, TIKU_S31_REGION_BYTES);
     return 0;
@@ -412,6 +486,9 @@ int tiku_s31_storage_write_poll(tiku_s31_storage_write_t *op)
         if(!rc) {selected=(int)op->target;generation=h[3];op->cursor=0;op->phase=op->after_mirror;}
         return 1;
     case WRITE_ERASE:
+#if (TIKU_S31_OWNED_FLASH + 0)
+        rewriting_sector = TIKU_S31_STORAGE_VIEW + op->sector_offset;
+#endif
         rc=tiku_s31_storage_slice(&op->flash,1,TIKU_S31_STORAGE_START+op->sector_offset,NULL,0,op->pending);
         if(rc<0)break;
         op->pending=rc!=0;
@@ -421,13 +498,25 @@ int tiku_s31_storage_write_poll(tiku_s31_storage_write_t *op)
         n=write_chunk(TIKU_S31_STORAGE_START+op->sector_offset+op->cursor,SECTOR-op->cursor);
         rc=write_program(op,TIKU_S31_STORAGE_START+op->sector_offset+op->cursor,(uint8_t *)sector+op->cursor,n);
         if(rc<0)break;
-        if(!rc) {op->cursor+=n;if(op->cursor==SECTOR)op->phase=WRITE_CLEAR;}
+        if(!rc) {
+            op->cursor += n;
+            if (op->cursor == SECTOR) {
+#if (TIKU_S31_OWNED_FLASH + 0)
+                if (publish_sector(op->sector_offset, sector)) break;
+#endif
+                op->phase = WRITE_CLEAR;
+            }
+        }
         return 1;
     case WRITE_CLEAR:
         saved=tiku_mpu_unlock_nvm();TIKU_S31_STORAGE_UNDO.pending=0;write_relock(saved);
         op->after_mirror=WRITE_PUBLISH;op->phase=WRITE_MIRROR;return 1;
     case WRITE_PUBLISH:
-        memcpy(TIKU_S31_STORAGE_VIEW+op->sector_offset,sector,SECTOR);
+#if (TIKU_S31_OWNED_FLASH + 0)
+        rewriting_sector = NULL;
+#else
+        (void)publish_sector(op->sector_offset, sector);
+#endif
         op->offset+=op->count;op->data+=op->count;op->left-=op->count;
         if(!op->left)return write_retire(op,0);
         op->phase=WRITE_PREPARE;return 1;

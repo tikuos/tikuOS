@@ -175,22 +175,22 @@ typedef char tfs_floor_check[(TIKU_TFS_MIN_SLOTS < TIKU_TFS_MAX_SLOTS) ? 1 : -1]
 /* LOW-LEVEL ACCESS                                                          */
 /*---------------------------------------------------------------------------*/
 
-/**
- * @brief Alignment-safe 32-bit read from the NVM region at byte offset @p off.
- */
-static uint32_t rd32(tiku_tfs_t *fs, size_t off)
-{
-    uint32_t v;
-    memcpy(&v, fs->be->base + off, sizeof v);
-    return v;
-}
-
 /** @brief Alignment-safe 32-bit read at @p off from the extent at @p base. */
 static uint32_t rd32_at(const uint8_t *base, size_t off)
 {
     uint32_t v;
-    memcpy(&v, base + off, sizeof v);
+    const uint8_t *address = base + off;
+#if (TIKU_S31_OWNED_FLASH + 0)
+    address = tiku_tfs_metadata_view(address, sizeof v);
+#endif
+    memcpy(&v, address, sizeof v);
     return v;
+}
+
+/** @brief Alignment-safe 32-bit read from the store at @p off. */
+static uint32_t rd32(tiku_tfs_t *fs, size_t off)
+{
+    return rd32_at(fs->be->base, off);
 }
 
 /**
@@ -225,12 +225,23 @@ static uint32_t de_run(tiku_tfs_t *fs, unsigned i) { return rd32(fs, dirent_off(
 static unsigned de_first(tiku_tfs_t *fs, unsigned i) { return TFS_RUN_FIRST(de_run(fs, i)); }
 /** @brief Slot count of dirent @p i's run. */
 static unsigned de_span(tiku_tfs_t *fs, unsigned i) { return TFS_RUN_SPAN(de_run(fs, i)); }
-/**
- * @brief Pointer to the NUL-padded name field of directory entry @p i.
- */
+/** @brief Pointer to the NUL-padded name of directory entry @p i. */
+static const char *de_name_at(const uint8_t *base, unsigned i)
+{
+    const uint8_t *address = base + dirent_off(i) + TFS_DE_NAME;
+#if (TIKU_S31_OWNED_FLASH + 0)
+    _Static_assert(TFS_SB_BYTES % TFS_DE_BYTES == 0 &&
+                   TIKU_TFS_SECT % TFS_DE_BYTES == 0,
+                   "Mapped metadata must fit within a sector");
+    address = tiku_tfs_metadata_view(address, TIKU_TFS_NAME_MAX);
+#endif
+    return (const char *)address;
+}
+
+/** @brief Pointer to the name of entry @p i in the store. */
 static const char *de_name(tiku_tfs_t *fs, unsigned i)
 {
-    return (const char *)(fs->be->base + dirent_off(i) + TFS_DE_NAME);
+    return de_name_at(fs->be->base, i);
 }
 /**
  * @brief Length field of data slot @p s; 0 for an index past the data region.
@@ -516,7 +527,7 @@ static int de_stamp(tiku_tfs_t *fs, unsigned i, const char *name, uint32_t run)
  */
 static int de_superseded(const uint8_t *base, unsigned n, unsigned k)
 {
-    const char *name = (const char *)base + dirent_off(k) + TFS_DE_NAME;
+    const char *name = de_name_at(base, k);
     unsigned j = k;
 
     for (;;) {
@@ -526,7 +537,7 @@ static int de_superseded(const uint8_t *base, unsigned n, unsigned k)
         if (j == k || rd32_at(base, dirent_off(j) + TFS_DE_GATE) != TFS_GATE) {
             return 0;
         }
-        if (strncmp(name, (const char *)base + dirent_off(j) + TFS_DE_NAME,
+        if (strncmp(name, de_name_at(base, j),
                     TIKU_TFS_NAME_MAX) == 0) {
             return 1;
         }
@@ -548,9 +559,7 @@ static uint32_t de_run_at(const uint8_t *base, unsigned i)
 /** @brief Whether entries @p a and @p b of the store at @p base share a name. */
 static int de_same_name(const uint8_t *base, unsigned a, unsigned b)
 {
-    return strncmp((const char *)base + dirent_off(a) + TFS_DE_NAME,
-                   (const char *)base + dirent_off(b) + TFS_DE_NAME,
-                   TIKU_TFS_NAME_MAX) == 0;
+    return strncmp(de_name_at(base, a), de_name_at(base, b), TIKU_TFS_NAME_MAX) == 0;
 }
 
 /**
@@ -814,10 +823,9 @@ int tiku_tfs_format(tiku_tfs_t *fs)
     if (wr32(fs, TFS_SB_MAGIC_W * 4u, 0u)) {
         return TFS_ERR_IO;
     }
-    /* Free every directory entry before stamping the superblock, so a
-     * formatted store starts with an empty directory and a torn format reads
-     * as no store. */
+    /* Clear live directory entries before stamping the superblock. */
     for (i = 0; i < fs->nfiles; i++) {
+        if (TIKU_TFS_SECT > 4u && de_gate(fs, i) != TFS_GATE) continue;
         if (wr32(fs, dirent_off(i) + TFS_DE_GATE, 0u)) {
             return TFS_ERR_IO;
         }
