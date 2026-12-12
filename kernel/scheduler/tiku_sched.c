@@ -310,6 +310,7 @@ void tiku_sched_notify(void)
 #if defined(TIKU_THREADS_ENABLE) && TIKU_THREADS_ENABLE
     /* A spinning worker is displaced only by this wake, timer or no timer. */
     tiku_thread_kernel_wake();
+    tiku_thread_tick();
 #endif
 }
 
