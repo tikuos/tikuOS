@@ -25,7 +25,6 @@ static struct tiku_timer link_timer, start_timer;
 /* 0 no link, 1 joined station, 2 active access point; 3 before the first
  * check, so that check always installs the link. */
 static unsigned link_mode = 3;
-static int start_driver;
 
 /** @brief Switch DHCP roles with the radio's station and AP state. */
 TIKU_PROCESS_THREAD(s31_net_link, ev, data)
@@ -59,10 +58,6 @@ TIKU_PROCESS_THREAD(s31_net_start, ev, data)
     TIKU_PROCESS_BEGIN();
     tiku_timer_set_event(&start_timer, 1);
     TIKU_PROCESS_WAIT_EVENT();
-    if (start_driver && tiku_drv_wifi_esp.init()) {
-        tiku_s31_puts("Wi-Fi unavailable\n");
-        TIKU_PROCESS_EXIT();
-    }
     tiku_process_start(&tiku_kits_net_process, NULL);
     /* The IPv4 process installs SLIP when it first runs; the Wi-Fi link
      * replaces it after that. */
@@ -75,8 +70,7 @@ TIKU_PROCESS_THREAD(s31_net_start, ev, data)
     TIKU_PROCESS_END();
 }
 
-void tiku_boot_s31_net_start(int init_driver)
+void tiku_boot_s31_net_start(void)
 {
-    start_driver = init_driver;
     tiku_process_start(&s31_net_start, NULL);
 }

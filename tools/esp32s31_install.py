@@ -206,7 +206,12 @@ def main(argv=None):
     parser.add_argument("--baud", type=int, default=230400, choices=(115200, 230400, 460800),
                         help="flash transfer rate; the console stays at 115200")
     parser.add_argument("--seconds", type=float, default=20)
+    parser.add_argument("--project", default="tikuos",
+                        help="the project the image's descriptor names: an application's "
+                             "TIKU_APPLICATION_PROJECT, else tikuos")
     args = parser.parse_args(argv)
+    if args.project.startswith("tikuos_s31_"):
+        parser.error("tools/esp32s31_flash.py qualifies the profiles")
     try:
         import esptool
         from esptool.bin_image import LoadFirmwareImage
@@ -221,9 +226,10 @@ def main(argv=None):
     if args.image:
         image = args.image.read_bytes()
         flash.validate_image(LoadFirmwareImage("esp32s31", image), image, firmware=True)
-        if image[80:112].split(b"\0", 1)[0] != b"tikuos":
-            raise ValueError("installs a standard build (project tikuos) only; "
-                             "tools/esp32s31_flash.py qualifies the profiles")
+        named = image[80:112].split(b"\0", 1)[0]
+        if named != args.project.encode():
+            raise ValueError(f"the image names project {named.decode(errors='replace')}, not "
+                             f"{args.project}; tools/esp32s31_flash.py qualifies the profiles")
     table = None
     if args.partition_table:
         table = args.partition_table.read_bytes()

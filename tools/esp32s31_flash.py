@@ -118,14 +118,14 @@ def validate_application_runs(application, runs):
         raise ValueError("application test requires its declared run count")
 
 
-def check_application_boot(data, project):
-    """Require one product boot, successful startup and no recorded fatal/reset."""
+def check_application_boot(data):
+    """Require one standard boot from 0x10000 whose application started, and
+    no fatal, radio-abort or memory failure line.  validate_application_image()
+    checks the project the image's descriptor names."""
     return (data.count(b"ESP-ROM:esp32s31-") == 1 and
             data.count(b"Loaded app from partition at offset 0x10000") == 1 and
-            data.count(b"TIKU S31 SRAM shell v1") == 1 and
-            b"flash_project=" + project + b"\r\n" in data and
-            b"application_started=0x00000001\r\n" in data and
-            b"FATAL" not in data and b"FAIL S31" not in data)
+            re.search(rb"Application started: 1\r?\n", data) is not None and
+            b"FATAL" not in data and b"FAIL S31" not in data and b"memory_result" not in data)
 
 
 OS_PROMPT = b"tikuOS:/> "
@@ -404,7 +404,7 @@ def qualify(esptool, wire, image, backup, log, runs, seconds, state, journal, ps
                 data, _ = (capture_os(wire, seconds, run) if os_test else capture_services(wire, seconds, run) if services else capture_settings(wire, seconds, run) if firmware and settings else capture_firmware(wire, seconds) if firmware else ram.capture(wire, seconds) if psram or memory or display or radio else ram.capture_shell(wire, seconds))
             log.write(f"RUN {run + 1}\n".encode() + (b"" if application is not None else data))
             log.flush()
-            passed = (check_application_boot(data, application.project) and application.passed()) if application is not None else check_os(data, run) if os_test else check_services(data, run) if services else check_settings(data, run) if firmware and settings else check_firmware(data) if firmware else check_boot(data, psram, memory, display, radio, radio_data)
+            passed = (check_application_boot(data) and application.passed()) if application is not None else check_os(data, run) if os_test else check_services(data, run) if services else check_settings(data, run) if firmware and settings else check_firmware(data) if firmware else check_boot(data, psram, memory, display, radio, radio_data)
             if peer:
                 passed = passed and peer.passed()
             if services and passed and run == runs - 1:

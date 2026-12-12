@@ -168,7 +168,7 @@ int main(void) {
 #if defined(PLATFORM_ESP32S31) && TIKU_S31_WIFI_ENABLE && TIKU_KITS_NET_WIFI_ENABLE
   /* The registry has initialised the radio driver; IPv4 follows the
    * radio's station and access-point state from a process. */
-  tiku_boot_s31_net_start(0);
+  tiku_boot_s31_net_start();
 #endif
 
 #if TEST_ENABLE

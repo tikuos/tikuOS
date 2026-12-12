@@ -100,7 +100,7 @@ every return, a failure's included.
 Tests: TikuBench `tests/host/kernel/test_posix_vfs.c` over the real VFS
 core and a fixed tree (`make posix`, `mutations/posix.py`), and the S31
 application `tests/esp32s31/posix_app/` on the kernel's namespace: built
-with `S31_PROFILE=s31-local` and that directory's `posix_app.mk` as the
+as a standard S31 image with that directory's `posix_app.mk` as the
 application manifest, installed in the application span, judged by its
 `check.py` from the console log.
 

@@ -9,8 +9,7 @@ stalled and LP execution is disabled. The kernel-test linker uses 64 KiB of HP S
 including a 4 KiB kernel stack; it rejects persistent and retained sections.
 
 `S31_CPU_MHZ` sets the boot rate: 40 (the default, the crystal), or 80, 160
-or 320 in the standard build and the application profiles with
-`S31_PSRAM_MHZ=40`, `80` or `200`, which run from the 320 MHz CPLL that PSRAM
+or 320 in the standard build with `S31_PSRAM_MHZ=40`, `80` or `200`, which run from the 320 MHz CPLL that PSRAM
 initialization calibrates. A rate below three quarters of the PSRAM rate is
 refused, so 80 MHz takes 40 or 80 MHz PSRAM. Memory initialization applies the
 boot rate; a refused switch stops it.
@@ -124,8 +123,8 @@ make MCU=esp32s31 BOARD=esp32s31_function_coreboard1 TIKU_SHELL_BASIC_ENABLE=1 \
 The Makefile finds the Espressif RISC-V toolchain as for the other ESP32 ports;
 `TOOLCHAIN_DIR=` names it. `ESP_PYTHON` is a Python with `esptool==5.6.0`. The
 image is `build/esp32s31/main/<board>/main.bin`, an application for the
-board's second-stage bootloader at `0x10000`, linked by `radio_flash.ld` as the
-application profiles are. CPU0 boots at `S31_CPU_MHZ` and PSRAM runs at
+board's second-stage bootloader at `0x10000`, linked by `radio_flash.ld` unless
+an application's manifest names another script. CPU0 boots at `S31_CPU_MHZ` and PSRAM runs at
 `S31_PSRAM_MHZ`, 40 and 20 MHz by default. The image
 contains worker threads, the shell on UART0, the VFS, durable `/data` and the
 PSRAM tier; its application descriptor names the project `tikuos`. UART0 runs
@@ -246,8 +245,6 @@ make MCU=esp32s31 BOARD=esp32s31_korvo1 S31_PROFILE=kernel-test \
 | `posix-test` | `compat/posix`'s time calls from a process and a worker while a timer moves the wall clock, with the monotonic interval timed against the host |
 | `trng-test` | LP entropy-source health soak in SRAM, with passive monitoring or bounded random reads |
 | `shell` | SRAM and PSRAM allocation, native shell with `help`, `ps`, `timer`, `queue`, `echo`, `calc`, `htimer` and `clear` |
-| `s31-local` | The application named by `S31_APPLICATION_MANIFEST` with the shell, VFS and BASIC in the TikuOS flash layout, without radio |
-| `s31-connected` | The `s31-local` contents plus Wi-Fi, started after the application |
 | `flash-shell` | The shell with application metadata and two flash mappings for the factory bootloader |
 | `psram-test` | Full-capacity patterns and physical cache-visibility checks with timer interrupts active |
 | `flash-psram-test` | The PSRAM checks through the factory bootloader |
@@ -333,13 +330,15 @@ interrupts and booting through a TikuOS-owned bootloader require separate
 qualification.
 
 `--application-test /path/to/provider.py` selects a local Python qualification
-provider for a firmware application. The module exports
+provider for a standard image with an application, built with
+`S31_FLASH_LAYOUT=factory`. The module exports
 `ApplicationQualification`: `project` is the descriptor name as bytes;
 `capture(wire, seconds, run)` returns console bytes and a secondary result;
 `passed()` reports the latest run; `results` holds JSON-serializable records;
 `console` retains raw bytes, including a failed capture. The runner records the
-provider's source hash and requires matching image and boot project names,
-successful application startup and one boot without a fatal marker.
+provider's source hash and requires the image's project to be the provider's,
+one boot whose application started (`Application started: 1`) and no fatal
+marker.
 
 Application mode protects the general storage reservation and the settings
 tail as well as application sectors. Both reservations must be erased in the
@@ -352,8 +351,8 @@ the runner's already-open UART. Board access requires an explicit request.
 
 The PSRAM backend initializes the Korvo's AP octal 16 MiB device with its
 1.8 V supply. `S31_PSRAM_MHZ` selects a 20, 40, 80 or 200 MHz double-rate
-bus. The display, camera and application profiles select 200 MHz; other
-profiles default to 20 MHz. The 20 MHz setting uses the 40 MHz crystal. The
+bus. The display and camera profiles and a standard build with an application
+select 200 MHz; other builds default to 20 MHz. The 20 MHz setting uses the 40 MHz crystal. The
 40/80 MHz settings calibrate the 320 MHz CPLL and divide it for the mapped
 controller. The 200 MHz setting also calibrates the CPLL for the CPU, then
 powers the MSPI PLL, locks it at 400 MHz through the analog I2C master as
@@ -635,8 +634,9 @@ the poll finds it.
 The channels move 128-byte bursts. At 320 MHz with 80 MHz PSRAM a full
 800×480 frame takes 28 ms on the engine and 46 ms in the CPU loop; starting
 the job, the cache commands among it, takes 0.3 ms. Build
-`TikuBench/tests/esp32s31/ppa_app/ppa_app.mk` as the `s31-local`
-application manifest and judge its console log with
+the standard image with
+`TIKU_APPLICATION_MANIFEST=TikuBench/tests/esp32s31/ppa_app/ppa_app.mk`, install
+it with `make flash` and judge its console log with
 `TikuBench/tests/esp32s31/ppa_app/check.py`: it compares the engine's output
 with the CPU conversion over full frames, odd blocks, single pixels and rows,
 an SRAM input and dirty or cached lines, checks the refusals, and times the
@@ -685,7 +685,7 @@ S31 `hp_sys_clkrst_reg.h`, `interrupt_core0_reg.h`, `gpio_reg.h`,
 The board wiring is described in the
 [Korvo-1 guide](https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32s31/esp32-s31-korvo-1/user_guide.html).
 The S31 radio archives use the same single-float ABI. `phy-test` links the
-PHY archive; `flash-wifi-test`, `s31-connected` and a standard build with
+PHY archive; `flash-wifi-test` and a standard build with
 `TIKU_DRV_WIFI_ESP_ENABLE=1` link the Wi-Fi and PHY archives. The other
 profiles do not link radio archives. A Wi-Fi build maps vendor radio code from
 flash; its idle loop yields to radio workers before sleeping.
@@ -711,8 +711,8 @@ verification, ownership and radio qualification commands.
 
 ## Durable storage and desktop services
 
-The standard build and the `s31-local` and `s31-connected` profiles build
-for the 16 MiB TikuOS flash layout, with its
+The standard build, with or without an application, builds for the 16 MiB
+TikuOS flash layout, with its
 `partition-table.bin`.
 
 | Flash offsets (end excluded) | Use |
@@ -879,8 +879,8 @@ a parked session first. The media card service parks its read sessions when
 after every request.
 
 `TIKU_MEDIA_FS_ENABLE=1` adds the card service to a Korvo-1 standard build;
-the build refuses it on the other boards, which have no card slot. The
-application profiles enable `S31_MEDIA_ENABLE=1` by default; zero omits it. The S31 block adapter validates CID and the
+the build refuses it on the other boards, which have no card slot. An
+application that reads the card sets it in its manifest. The S31 block adapter validates CID and the
 selected extent each time it acquires the card. Completed sector transfers
 feed the watchdog during synchronous media requests; bounded error waits
 do not feed it. The shared media service
@@ -1057,21 +1057,31 @@ See the radio adapter contract for the per-mode qualification limits.
 
 ## Local application manifest
 
-The `s31-local` and `s31-connected` profiles build an application kept
-outside this tree. `S31_APPLICATION_MANIFEST` names its make fragment and has
-no default for these profiles. The manifest sets `APPL_SRCS`, `APPL_CFLAGS`
-and `APPL_LINKER`, the linker script for the image. `APPL_EXTRA_OBJS` adds
-objects built by the manifest's own rules, `APPL_LINK_DEPS` link
-prerequisites and `APPL_CHECK_ELF` a command run on the linked ELF.
-`APPL_CFLAGS` defines
+The standard build takes an application kept outside this tree:
+`TIKU_APPLICATION_MANIFEST` names its make fragment, which the Makefile reads
+before the platform blocks, so the manifest's own settings (`TIKU_POSIX_ENABLE`,
+`TIKU_MEDIA_FS_ENABLE`, `S31_MIC`, `TIKU_TIER_SRAM_MIN`) apply as if given on
+the command line. The manifest sets `APPL_SRCS` and `APPL_CFLAGS`;
+`APPL_LINKER` replaces `radio_flash.ld`, `APPL_EXTRA_OBJS` adds objects built
+by the manifest's own rules, `APPL_LINK_DEPS` link prerequisites and
+`APPL_CHECK_ELF` a command run on the linked ELF. `APPL_CFLAGS` defines
 `TIKU_APPLICATION_HEADER`, the header that declares `tiku_application_start()`
 and `tiku_application_vfs_get()`, and `TIKU_APPLICATION_PROJECT`, the project
-name in the image descriptor. The profiles use 80 MHz PSRAM and the TikuOS
-flash layout. `S31_UI_LTO` is refused outside them and read by the manifest.
+name in the image descriptor, which `make flash` then installs in place of
+`tikuos`. With an application the image may claim 48 GPIO pads, the compiler
+writes stack-usage files, and PSRAM runs at 80 or 200 MHz, 200 unless
+`S31_PSRAM_MHZ` says otherwise. `S31_UI_LTO` is refused without an application
+and read by the manifest. `S31_PROFILE=s31-local` and `s31-connected`, and
+`S31_APPLICATION_MANIFEST`, are refused with the standard-build command.
 
-These profiles select no LCD or touch driver of their own; the manifest adds
-the drivers its application uses. The connected profile starts its
-network process after application startup.
+`main.c` starts the application after the drivers, so with Wi-Fi the radio
+driver is initialised first; the radio stays off until a command or the
+application turns it on. The build selects no LCD or touch driver of its own;
+the manifest adds the drivers its application uses. The TikuBench applications
+in `TikuBench/tests/esp32s31/` (`posix_app`, `ppa_app`, `posix_media`) are
+built this way. On the Function CoreBoard `posix_app` passes its `check.py`
+against the boot before it, and `ppa_app` passes 39 of 39 checks, also beside
+Wi-Fi, whose access point then serves 192.168.4.1.
 
 A manifest may place zero-initialized statics in a section ending at the top
 of PSRAM and define `__tiku_s31_psram_statics_start` at its start; the PSRAM

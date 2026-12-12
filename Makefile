@@ -27,11 +27,6 @@ ifeq ($(MCU),)
 MCU = msp430fr5994          # the target of a bare `make`
 endif
 MCU := $(shell echo $(MCU) | tr '[:upper:]' '[:lower:]')
-ifneq ($(filter s31-local s31-connected,$(S31_PROFILE)),)
-ifneq ($(MCU),esp32s31)
-$(error S31 local application profiles require MCU=esp32s31)
-endif
-endif
 
 # The ESP32-P4's HP cores have a single-precision FPU and run hard-float
 # code; the LP core payload (arch/esp32p4/lpcore) has no FPU and keeps the
@@ -1421,6 +1416,18 @@ else ifeq ($(TIKU_PLATFORM),esp32s31)
 # initialization calibrates when S31_PSRAM_MHZ, its bus rate, is 40, 80 or 200
 # rather than 20.  The CPU runs at no less than three quarters of the PSRAM
 # rate it switches to.
+# An application (TIKU_APPLICATION_MANIFEST, whose APPL_CFLAGS name its
+# TIKU_APPLICATION_HEADER) runs with PSRAM at 80 or 200 MHz, 200 unless set.
+ifneq ($(origin S31_APPLICATION_MANIFEST),undefined)
+$(error The standard build takes an application as TIKU_APPLICATION_MANIFEST=$(S31_APPLICATION_MANIFEST))
+endif
+S31_APPLICATION := $(filter -DTIKU_APPLICATION_HEADER=%,$(APPL_CFLAGS))
+ifneq ($(S31_APPLICATION),)
+S31_PSRAM_MHZ ?= 200
+ifeq ($(filter $(S31_PSRAM_MHZ),80 200),)
+$(error An S31 application runs with S31_PSRAM_MHZ=80 or 200)
+endif
+endif
 S31_CPU_MHZ ?= 40
 S31_PSRAM_MHZ ?= 20
 ifeq ($(filter $(S31_CPU_MHZ),40 80 160 320),)
@@ -1752,7 +1759,8 @@ else ifeq ($(TIKU_PLATFORM),esp32s31)
 # (radio_flash.ld); the ROM scripts name the ROM's functions.
 LDFLAGS = $(ESP32S31_ARCH) -nostdlib
 LDFLAGS += -Wl,--gc-sections,--build-id=none,--no-warn-rwx-segments
-LDFLAGS += -Tarch/esp32s31/radio_flash.ld -Wl,--defsym=S31_FIRMWARE=1
+# An application manifest's APPL_LINKER replaces radio_flash.ld.
+LDFLAGS += -T$(or $(APPL_LINKER),arch/esp32s31/radio_flash.ld) -Wl,--defsym=S31_FIRMWARE=1
 LDFLAGS += $(addprefix -Tdrivers/wifi/esp/s31/vendor/esp32s31.rom,.ld .version.ld .api.ld)
 LDFLAGS += -Wl,-u,tiku_autostart_processes,-Map=$(BUILD_DIR)/main.map
 LDLIBS = -Wl,--start-group -lm -lc -lnosys -lgcc -Wl,--end-group
@@ -4550,8 +4558,11 @@ $(shell mkdir -p $(BUILD_DIR) && \
 TIKU_LDSCRIPTS += $(TIKU_XIP_LD) $(TIKU_XIP_LDS) $(TIKU_PSRAM_LDS)
 endif
 
-$(TARGET): $(OBJS) $(PLATFORM_STAMP) $(NOSYS_FIXED) $(TIKU_LDSCRIPTS) $(APPL_LINK_DEPS)
-	$(CC) $(LDFLAGS) $(EXTRA_LDFLAGS) -o $@ $(OBJS) $(APPL_LIBS) $(LDLIBS)
+# An application manifest may add objects its own rules build
+# (APPL_EXTRA_OBJS) and a command run on the linked ELF (APPL_CHECK_ELF).
+$(TARGET): $(OBJS) $(APPL_EXTRA_OBJS) $(PLATFORM_STAMP) $(NOSYS_FIXED) $(TIKU_LDSCRIPTS) $(APPL_LINK_DEPS)
+	$(CC) $(LDFLAGS) $(EXTRA_LDFLAGS) -o $@ $(OBJS) $(APPL_EXTRA_OBJS) $(APPL_LIBS) $(LDLIBS)
+	$(APPL_CHECK_ELF)
 
 $(BUILD_DIR)/%.o: %.c
 	@mkdir -p $(dir $@)
@@ -5227,8 +5238,12 @@ else ifeq ($(TIKU_PLATFORM),esp32s31)
 # table to that layout (tools/esp32s31_install.py).
 # S31_BACKUP names a 16 MiB backup of the board's flash; its SHA-256 is
 # S31_BACKUP_SHA256 or the one in <name>.sha256 beside it.  ESP_PORT names the
-# board's CP2102N console port when more than one CP2102N is attached.
+# board's CP2102N console port when more than one CP2102N is attached.  An
+# application's image carries its TIKU_APPLICATION_PROJECT, which the
+# installer then requires in place of tikuos.
 S31_BAUD ?= 230400
+S31_PROJECT := $(subst ",,$(subst ',,$(patsubst -DTIKU_APPLICATION_PROJECT=%,%,$(filter \
+    -DTIKU_APPLICATION_PROJECT=%,$(APPL_CFLAGS)))))
 flash: all
 	@test -n "$(S31_BACKUP)" || { \
 	    echo "esp32s31: flash replaces the board's application; name a backup of"; \
@@ -5237,6 +5252,7 @@ flash: all
 	$(ESP_PYTHON) tools/esp32s31_install.py --image $(TARGET_BIN) --backup "$(S31_BACKUP)" \
 	    $(if $(S31_BACKUP_SHA256),--backup-sha256 $(S31_BACKUP_SHA256)) \
 	    $(if $(ESP_PORT),--port "$(ESP_PORT)") --baud $(S31_BAUD) --log $(BUILD_DIR)/flash.log \
+	    $(if $(S31_PROJECT),--project $(S31_PROJECT)) \
 	    $(if $(TARGET_TABLE),--partition-table $(TARGET_TABLE)) \
 	    $(if $(and $(filter-out 0,$(TIKU_SHELL_ENABLE)),$(filter 0,$(HAS_TESTS)),$(filter 115200,$(or $(UART_BAUD),115200))),,--no-monitor)
 

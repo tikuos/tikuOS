@@ -29,7 +29,7 @@ opens the port. The service transfers binary data through console channel
 
 ## S31 UART bridge
 
-The S31 firmware profile with `S31_MEDIA_ENABLE=1` includes the media
+A Korvo-1 standard build with `TIKU_MEDIA_FS_ENABLE=1` includes the media
 service over its CP2102N console. Mount the card from the TikuOS shell,
 close the terminal, then run on the computer:
 
