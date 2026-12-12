@@ -73,15 +73,18 @@ def check_install_boot(data):
             b"memory_result" not in data)
 
 
-def install(esptool, wire, image, backup, baud, seconds, log):
-    """Write image over the board's application at 0x10000, verify it and boot
-    it.  Returns whether the boot reached the shell prompt."""
+def install(esptool, wire, image, backup, baud, seconds, log, monitor=True):
+    """Write image over the board's application at 0x10000, verify it and reset
+    the board.  Returns whether the boot reached the shell prompt, or True
+    without reading the console when monitor is False."""
     esp = flash.connect(esptool, wire, baud)
     check_board(esptool, esp, backup)
     esptool.write_flash(esp, [(0x10000, image)], flash_size="16MB")
     esptool.verify_flash(esp, [(0x10000, image)])
     wire.baudrate = 115200
     esp.hard_reset()
+    if not monitor:
+        return True
     data, _ = ram.capture(wire, seconds, stop_markers=(flash.OS_PROMPT, b"Boot failed", b"FATAL"))
     log.write(data)
     return check_install_boot(data)
@@ -111,6 +114,8 @@ def main(argv=None):
     action.add_argument("--image", type=Path, help="a standard build's main.bin")
     action.add_argument("--restore", action="store_true", help="write the whole backup back")
     parser.add_argument("--log", type=Path, help="file for the console output after reset")
+    parser.add_argument("--no-monitor", action="store_true",
+                        help="reset without requiring the shell prompt (a test image)")
     parser.add_argument("--baud", type=int, default=230400, choices=(115200, 230400, 460800),
                         help="flash transfer rate; the console stays at 115200")
     parser.add_argument("--seconds", type=float, default=20)
@@ -147,7 +152,8 @@ def main(argv=None):
         if args.restore:
             passed = restore(esptool, wire, backup, args.baud, args.seconds, log)
         else:
-            passed = install(esptool, wire, image, backup, args.baud, args.seconds, log)
+            passed = install(esptool, wire, image, backup, args.baud, args.seconds, log,
+                             monitor=not args.no_monitor)
     finally:
         wire.close()
         if args.log:
@@ -157,6 +163,8 @@ def main(argv=None):
         print(f"Restored {args.backup}; " +
               ("the board started its application." if passed else
                f"its application did not report starting{where}."))
+    elif args.no_monitor:
+        print(f"Installed {args.image} ({len(image)} B) at 0x10000 and reset the board.")
     elif passed:
         print(f"Installed {args.image} ({len(image)} B) at 0x10000; the board booted it "
               f"to the shell prompt{where}.")

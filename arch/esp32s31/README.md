@@ -155,7 +155,9 @@ bootloader and partition table (`0x0`-`0x9000`) differ from the board's. It
 installs only an image whose descriptor names the project `tikuos`. It writes
 and verifies the image at `0x10000`, leaves the bootloader, the partition table
 and `/data` as they are, resets the board and requires the boot to reach the
-shell prompt. The port is the only attached CP2102N unless `ESP_PORT=` names
+shell prompt. An image without the shell, with the test runner
+(`HAS_TESTS=1`) or with a console rate other than 115200 is reset and not
+monitored (`--no-monitor`). The port is the only attached CP2102N unless `ESP_PORT=` names
 one; `S31_BAUD` sets the transfer rate (230400 by default). The console output
 after reset is in `build/esp32s31/main/<board>/flash.log`. The backup goes back
 with:
