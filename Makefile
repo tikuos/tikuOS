@@ -1426,13 +1426,22 @@ CFLAGS += -DTIKU_S31_OS=1 -DTIKU_S31_FLASH_BOOT=1
 CFLAGS += -DTIKU_S31_CPU_MHZ=40 -DTIKU_S31_PSRAM_MHZ=20
 CFLAGS += -DTIKU_MEM_NVM_ENABLE=1
 # The SRAM tier is the gap radio_flash.ld leaves between the statics and the
-# stack; TIKU_TIER_SRAM_MIN is its guaranteed minimum, not its size.
-TIKU_TIER_SRAM_MIN ?= 196608
+# stack; TIKU_TIER_SRAM_MIN is its guaranteed minimum, not its size.  The
+# Wi-Fi driver's statics take about 96 KiB of the gap, and BLE about 68 KiB
+# more.
+TIKU_TIER_SRAM_MIN ?= $(if $(filter 1,$(TIKU_DRV_BLE_ESP_ENABLE)),114688,$(if \
+    $(filter 1,$(TIKU_DRV_WIFI_ESP_ENABLE)),163840,196608))
 CFLAGS += -DTIKU_TIER_SRAM_MIN=$(TIKU_TIER_SRAM_MIN) -DTIKU_TIER_SRAM_DERIVED=1
 # The S31 port has no ADC and no GPIO interrupt backend.
 CFLAGS += -DTIKU_SHELL_CMD_IRQ=0 -DTIKU_SHELL_CMD_ADC=0 -DTIKU_BASIC_ADC_ENABLE=0
 CFLAGS += -DTIKU_VFS_TRNG_HEADER='"arch/esp32s31/tiku_trng_arch.h"'
 CFLAGS += -I$(PROJ_DIR)
+# The net kit over Wi-Fi: full Ethernet frames, and TCP buffers in .bss
+# rather than in the 16 KiB durable span.
+ifeq ($(TIKU_KIT_NET_ENABLE),1)
+CFLAGS += -DTIKU_KITS_NET_MTU=1500 -DTIKU_KITS_NET_TCP_BUF_PERSIST=0
+CFLAGS += -DTIKU_KITS_NET_TCP_RX_BUF_SIZE=2048
+endif
 
 else ifeq ($(TIKU_PLATFORM),esp32p4)
 

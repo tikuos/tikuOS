@@ -39,6 +39,9 @@
 #if TIKU_DRV_WIFI_IPC_ENABLE && TIKU_KITS_NET_WIFI_ENABLE
 #include "tikukits/net/wifi/tiku_kits_net_wifi.h"
 #endif
+#if defined(PLATFORM_ESP32S31) && TIKU_S31_WIFI_ENABLE && TIKU_KITS_NET_WIFI_ENABLE
+#include "boot/tiku_boot_s31_net.h"
+#endif
 
 #if TIKU_SHELL_ENABLE
 #include "shell/tiku_shell.h"
@@ -161,6 +164,11 @@ int main(void) {
 
 #if TIKU_DRV_WIFI_IPC_ENABLE && TIKU_KITS_NET_WIFI_ENABLE
   (void)tiku_kits_net_wifi_init();
+#endif
+#if defined(PLATFORM_ESP32S31) && TIKU_S31_WIFI_ENABLE && TIKU_KITS_NET_WIFI_ENABLE
+  /* The registry has initialised the radio driver; IPv4 follows the
+   * radio's station and access-point state from a process. */
+  tiku_boot_s31_net_start(0);
 #endif
 
 #if TEST_ENABLE

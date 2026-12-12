@@ -27,63 +27,8 @@ tiku_boot_stage_e tiku_boot_get_stage(void)
 int tiku_boot_is_complete(void) { return services_ready; }
 #endif
 #if TIKU_S31_WIFI_ENABLE
+#include "tiku_boot_s31_net.h"
 #include <drivers/wifi/esp/tiku_drv_wifi_esp.h>
-#include <tikukits/net/ipv4/tiku_kits_net_ipv4.h>
-#include <tikukits/net/ipv4/tiku_kits_net_dhcp.h>
-#include <tikukits/net/ipv4/tiku_kits_net_dhcps.h>
-#include <tikukits/net/wifi/tiku_kits_net_wifi.h>
-#include <interfaces/wireless/tiku_wireless_ap.h>
-TIKU_PROCESS(s31_wifi_link, "Wi-Fi IP");
-static struct tiku_timer link_timer;
-static unsigned link_mode = 3;
-/** @brief Switch DHCP roles with the native radio's station and AP state. */
-TIKU_PROCESS_THREAD(s31_wifi_link, ev, data)
-{
-    (void)ev; (void)data;
-    TIKU_PROCESS_BEGIN();
-    for (;;) {
-        tiku_timer_set_event(&link_timer, TIKU_CLOCK_SECOND / 8);
-        TIKU_PROCESS_WAIT_EVENT();
-        tiku_wireless_status_t station;
-        tiku_wireless_ap_status_t ap;
-        unsigned mode = 0;
-        if (!tiku_wireless_ap_status(&ap) && ap.active) mode = 2;
-        else if (!tiku_wireless_status(&station) && station.link_state == TIKU_WIRELESS_LINK_JOINED) mode = 1;
-        if (mode != link_mode) {
-            tiku_kits_net_dhcps_stop(); tiku_kits_net_wifi_reset();
-            (void)tiku_kits_net_wifi_init();
-            if (mode == 1 && !tiku_kits_net_dhcp_start(station.mac))
-                tiku_process_start(&tiku_kits_net_dhcp_process, NULL);
-            link_mode = mode;
-        }
-        if (mode == 2 && !tiku_kits_net_dhcps_start()) tiku_kits_net_dhcps_poll();
-    }
-    TIKU_PROCESS_END();
-}
-#ifdef TIKU_APPLICATION_HEADER
-TIKU_PROCESS(s31_wifi_start, "Wi-Fi startup");
-static struct tiku_timer startup_timer;
-/** @brief Start network services without holding the application/console boot path. */
-TIKU_PROCESS_THREAD(s31_wifi_start, ev, data)
-{
-    (void)ev; (void)data;
-    TIKU_PROCESS_BEGIN();
-    tiku_timer_set_event(&startup_timer, 1);
-    TIKU_PROCESS_WAIT_EVENT();
-    if (tiku_drv_wifi_esp.init()) {
-        tiku_s31_puts("Wi-Fi unavailable\n");
-        TIKU_PROCESS_EXIT();
-    }
-    tiku_process_start(&tiku_kits_net_process, NULL);
-    while (!tiku_kits_net_ipv4_get_link()) {
-        tiku_timer_set_event(&startup_timer, 1);
-        TIKU_PROCESS_WAIT_EVENT();
-    }
-    if (tiku_kits_net_wifi_init()) tiku_s31_puts("Wi-Fi IP unavailable\n");
-    else tiku_process_start(&s31_wifi_link, NULL);
-    TIKU_PROCESS_END();
-}
-#endif
 #endif
 #ifdef TIKU_APPLICATION_HEADER
 #include TIKU_APPLICATION_HEADER
@@ -134,13 +79,10 @@ int main(void)
 #endif
 #if TIKU_S31_WIFI_ENABLE
 #ifdef TIKU_APPLICATION_HEADER
-    tiku_process_start(&s31_wifi_start, NULL);
+    tiku_boot_s31_net_start(1);
 #else
     if (tiku_drv_wifi_esp.init()) tiku_s31_fatal("Wi-Fi init");
-    tiku_process_start(&tiku_kits_net_process, NULL);
-    while (!tiku_kits_net_ipv4_get_link()) (void)tiku_sched_run_once();
-    if (tiku_kits_net_wifi_init()) tiku_s31_fatal("Wi-Fi IP init");
-    tiku_process_start(&s31_wifi_link, NULL);
+    tiku_boot_s31_net_start(0);
 #endif
 #endif
     tiku_sched_start(&tiku_shell_process, NULL);

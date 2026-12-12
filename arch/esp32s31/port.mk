@@ -34,20 +34,14 @@ ifneq ($(S31_APPLICATION),)
 ifeq ($(origin S31_APPLICATION_MANIFEST),undefined)
 $(error $(S31_PROFILE) requires S31_APPLICATION_MANIFEST, the make fragment of the application to build)
 endif
-ifeq ($(S31_BLE_ENABLE),1)
-$(error Application profiles do not select BLE)
-endif
 ifneq ($(filter-out 80 200,$(S31_PSRAM_MHZ)),)
 $(error Application profiles require S31_PSRAM_MHZ=80 or 200)
 endif
 else ifeq ($(S31_UI_LTO),1)
 $(error S31_UI_LTO requires an application profile)
 endif
-S31_RADIO_COEX ?= 0
-ifeq ($(S31_RADIO_COEX),1)
-ifneq ($(S31_BLE_ENABLE),1)
-$(error S31_RADIO_COEX=1 requires S31_BLE_ENABLE=1)
-endif
+ifneq ($(filter 1,$(S31_BLE_ENABLE) $(S31_RADIO_COEX)),)
+$(error S31 BLE is in the standard build: make MCU=esp32s31 TIKU_DRV_WIFI_ESP_ENABLE=1 TIKU_DRV_BLE_ESP_ENABLE=1 (drivers/wifi/esp/s31/README.md))
 endif
 S31_PSRAM_MHZ ?= $(if $(filter display-test flash-display-test camera-test s31-local s31-connected,$(S31_PROFILE)),200,20)
 S31_CPU_MHZ ?= 40
@@ -109,9 +103,6 @@ S31_SHELL_COMMANDS := HELP PS TIMER QUEUE ECHO CALC HTIMER CLEAR
 ifneq ($(filter firmware s31-local s31-connected,$(S31_PROFILE)),)
 ifneq ($(filter firmware s31-connected,$(S31_PROFILE)),)
 S31_SHELL_COMMANDS += WIFI IP PING
-ifeq ($(S31_BLE_ENABLE),1)
-S31_SHELL_COMMANDS += BT
-endif
 endif
 include arch/esp32s31/services.mk
 endif
@@ -277,7 +268,8 @@ S31_FLAGS += -DTIKU_S31_WIFI_ENABLE=1 -DTIKU_DRV_WIFI_ESP_ENABLE=1 -DTIKU_ESP_PR
     -DTIKU_KITS_NET_DHCP_ENABLE=1 -DTIKU_KITS_NET_TCP_ENABLE=1 -DTIKU_KITS_NET_MTU=1500 \
     -DTIKU_KITS_NET_TCP_BUF_PERSIST=0 -DTIKU_KITS_NET_TCP_RX_BUF_SIZE=2048
 S31_LDFLAGS += -Wl,--defsym=S31_FIRMWARE=1
-S31_SRCS += arch/esp32s31/tiku_settings_arch.c arch/esp32s31/tiku_settings_io.c drivers/wifi/esp/s31/wifi_s31_profile.c \
+S31_SRCS += boot/tiku_boot_s31_net.c \
+    arch/esp32s31/tiku_settings_arch.c arch/esp32s31/tiku_settings_io.c drivers/wifi/esp/s31/wifi_s31_profile.c \
     tikukits/crypto/gcm/tiku_kits_crypto_gcm.c tikukits/crypto/pbkdf2/tiku_kits_crypto_pbkdf2_sha256.c \
     drivers/wifi/esp/esp_ap.c drivers/wifi/esp/esp_sae.c \
     shell/commands/tiku_shell_cmd_wifi.c shell/commands/tiku_shell_cmd_ip.c \
@@ -292,9 +284,6 @@ endif
 include drivers/wifi/esp/sae/sources.mk
 S31_SRCS += $(ESP_SAE_SRCS)
 $(addprefix $(S31_DIR)/,$(ESP_SAE_SRCS:.c=.o)): S31_FLAGS += $(ESP_SAE_FLAGS) -Wno-unused-parameter
-endif
-ifeq ($(S31_BLE_ENABLE),1)
-include drivers/wifi/esp/s31/ble.mk
 endif
 ifneq ($(S31_APPLICATION),)
 ifeq ($(strip $(APPL_LINKER)),)

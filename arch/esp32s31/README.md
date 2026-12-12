@@ -134,8 +134,13 @@ starts UART0; the boot sequence's memory stage registers the region table
 `tiku_s31_memory_init()` and prints `memory_result` when it fails. Interrupts
 are unmasked when boot completes. Every idle mode but `off` enters WFI. The
 build refuses `TIKU_THREADS_ENABLE=0` and consoles other than the UART. The
-shell has no `irq` or `adc` command, and `/dev` has no LED or ADC node. Wi-Fi
-is in the `firmware` profile only.
+shell has no `irq` or `adc` command, and `/dev` has no LED or ADC node.
+`TIKU_DRV_WIFI_ESP_ENABLE=1` adds the native Wi-Fi driver with its access
+point and saved profile, and IPv4 over it with the net kit;
+`TIKU_DRV_BLE_ESP_ENABLE=1` adds the BLE controller beside it
+([native radio adapter](../../drivers/wifi/esp/s31/README.md)). The Wi-Fi
+driver supplies `_sbrk()`, `abort()` and `__assert_func()`, which
+`tiku_libc_heap.c` supplies without it.
 
 `make flash` installs the image as the board's application in place of the
 factory application, through `tools/esp32s31_install.py`. It requires a backup
@@ -989,8 +994,8 @@ management frames or qualify every PMF exchange and attack scenario.
 
 ## Optional native BLE
 
-The normal firmware accepts `S31_BLE_ENABLE=1` with the pinned external
-SDK and Bluetooth controller assets described in the
+A Wi-Fi standard build accepts `TIKU_DRV_BLE_ESP_ENABLE=1` with the pinned
+external SDK and Bluetooth controller assets described in the
 [radio adapter contract](../../drivers/wifi/esp/s31/README.md#ble-controller-and-host).
 This enables the `bt` shell commands, central/peripheral GATT access,
 1M/2M/Coded PHYs and LE Secure Connections. The default build gives the PHY
