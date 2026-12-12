@@ -153,19 +153,39 @@ make flash MCU=esp32s31 BOARD=esp32s31_function_coreboard1 \
     S31_BACKUP=/path/to/factory-flash.bin ESP_PYTHON=/path/to/venv/bin/python
 ```
 
+The image uses the TikuOS flash layout
+([Durable storage](#durable-storage-and-desktop-services)) unless
+`S31_FLASH_LAYOUT=factory` keeps the factory partition table; the build writes
+the layout's `partition-table.bin` beside `main.bin`.
+
 The installer refuses a backup that is not 16 MiB, whose SHA-256 differs from
-`S31_BACKUP_SHA256` or from the `.sha256` file beside it, whose partition table
-has no factory application at `0x10000` large enough for the image, or whose
-bootloader and partition table (`0x0`-`0x9000`) differ from the board's. It
-installs only an image whose descriptor names the project `tikuos`. It writes
-and verifies the image at `0x10000`, leaves the bootloader, the partition table
-and `/data` as they are, resets the board and requires the boot to reach the
-shell prompt. An image without the shell, with the test runner
+`S31_BACKUP_SHA256` or from the `.sha256` file beside it, or whose partition
+table has no factory application at `0x10000`. The board's bootloader must be
+the backup's, as it is or with its header naming 16 MiB, and its partition
+table the backup's or the TikuOS layout's. It installs only an image whose
+descriptor names the project `tikuos`, in the application partition of the
+image's layout. On a board already in that layout it writes and verifies the
+image at `0x10000`, leaves `/data` as it is, resets the board and requires the
+boot to reach the shell prompt.
+
+A TikuOS-layout image on a board with the factory table first moves the board
+to the TikuOS layout. The installer reads the board's NVS and PHY data, store,
+durable mirrors and radio records into a copy of the backup, which it keeps
+beside the backup as `<backup>.migration` until the move completes, and
+`tools/esp32s31_layout.py` repacks the store. It then writes the bootloader with
+its header naming 16 MiB (the Function CoreBoard's bootloader names 2 MB and
+refuses partitions past it), the store, the image and, last, the partition
+table. A repacked store is accepted from the shell after the first boot
+(`layout recover nvm.tier=<bytes> --accept-layout`) and the board reboots, so
+the move needs a shell image. While `<backup>.migration` exists, an install
+runs the whole move again from it. On the Function CoreBoard the move kept the
+files and the device name; reading the store took 83 s at 230400, and writing
+the layout with both boots 73 s. An image without the shell, with the test runner
 (`HAS_TESTS=1`) or with a console rate other than 115200 is reset and not
 monitored (`--no-monitor`). The port is the only attached CP2102N unless `ESP_PORT=` names
 one; `S31_BAUD` sets the transfer rate (230400 by default). The console output
-after reset is in `build/esp32s31/main/<board>/flash.log`. The backup goes back
-with:
+after reset is in `build/esp32s31/main/<board>/flash.log`. The backup, with
+its factory bootloader and partition table, goes back with:
 
 ```sh
 python tools/esp32s31_install.py --restore --backup /path/to/factory-flash.bin
@@ -671,12 +691,13 @@ verification, ownership and radio qualification commands.
 
 ## Durable storage and desktop services
 
-The `firmware`, `s31-local` and `s31-connected` profiles build
-`kernel.bin` and `partition-table.bin` for the 16 MiB TikuOS flash layout.
+The standard build and the `firmware`, `s31-local` and `s31-connected`
+profiles build for the 16 MiB TikuOS flash layout, with its
+`partition-table.bin`.
 
 | Flash offsets (end excluded) | Use |
 | --- | --- |
-| `0x000000..0x008000` | Factory bootloader area |
+| `0x000000..0x008000` | Factory bootloader, its header naming 16 MiB |
 | `0x008000..0x009000` | Partition table |
 | `0x009000..0x00f000` | NVS |
 | `0x00f000..0x010000` | PHY data |
@@ -694,21 +715,21 @@ header; where that is smaller (the Function CoreBoard's bootloader records
 2 MB), startup raises it to the capacity the chip's JEDEC ID reports, and
 refuses storage below 16 MiB.
 
-`S31_FLASH_LAYOUT=factory` builds for the factory partition table and
-the qualification runner, as does the standard build through `main.c`.
-Its region starts at `0xe40000`, the mirrors start at `0xff0000`, and
-`0x1b8000` bytes of PSRAM shadow both.
+`S31_FLASH_LAYOUT=factory` builds for the factory partition table, which the
+qualification runner requires. Its region starts at `0xe40000`, the mirrors
+start at `0xff0000`, and `0x1b8000` bytes of PSRAM shadow both.
 
-To prepare the new layout from a complete dump of a Korvo with the
-factory partition table, run:
+`make flash` moves a board to the TikuOS layout (see the standard build
+above). To prepare the layout from a complete dump of a Korvo-1 or a Function
+CoreBoard-1 with its factory partition table, run:
 
 ```sh
-python3 tools/esp32s31_layout.py migrate --backup korvo-flash.bin \
-    --app build/esp32s31/firmware/kernel.bin --output tikuos-flash.bin
+python3 tools/esp32s31_layout.py migrate --backup board-flash.bin \
+    --app build/esp32s31/main/<board>/main.bin --output tikuos-flash.bin
 ```
 
-The image preserves the source bootloader, NVS, PHY data and radio
-profiles. A populated TikuOS store is repacked with its files and NVM
+The image preserves the source NVS, PHY data and radio profiles, and its
+bootloader with the header naming 16 MiB. A populated TikuOS store is repacked with its files and NVM
 tier at the previous tier boundary. The tool replays any validated
 pending sector undo in the dump and carries over the current
 durable-SRAM mirror. For a populated store it prints the

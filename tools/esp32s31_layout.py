@@ -5,7 +5,7 @@
 #
 # Authors: Ambuj Varshney <ambuj@tiku-os.org>
 #
-# esp32s31_layout.py - Build the partition table and migrate Korvo flash dumps.
+# esp32s31_layout.py - Build the partition table and migrate factory-layout flash dumps.
 #
 # SPDX-License-Identifier: Apache-2.0
 
@@ -19,6 +19,7 @@ import tempfile
 import zlib
 
 FLASH = 0x1000000
+BOOTLOADER = 0x2000
 TABLE = 0x8000
 SECTOR = 0x1000
 APP = 0x10000
@@ -39,9 +40,11 @@ BASE_PARTS = (
     (1, 2, 0x9000, 0x6000, b"nvs", 0),
     (1, 1, 0xF000, SECTOR, b"phy_init", 0),
 )
-FACTORY_PARTS = BASE_PARTS + (
-    (0, 0, APP, 0x800000, b"factory", 0),
-    (1, 0x82, 0x810000, 0x600000, b"coffee_pjpg", 0),
+# The factory partition tables of the Korvo-1 and the Function CoreBoard-1.
+FACTORY_TABLES = (
+    BASE_PARTS + ((0, 0, APP, 0x800000, b"factory", 0),
+                  (1, 0x82, 0x810000, 0x600000, b"coffee_pjpg", 0)),
+    BASE_PARTS + ((0, 0, APP, 0x100000, b"factory", 0),),
 )
 TIKU_PARTS = BASE_PARTS + (
     (0, 0, APP, STORAGE - APP, b"tikuos", 0),
@@ -76,8 +79,33 @@ def validate_backup(backup):
         parts.append((kind, subtype, start, size, label.rstrip(b"\0"), flags))
     else:
         raise ValueError("unterminated source partition table")
-    if tuple(parts) != FACTORY_PARTS:
-        raise ValueError("expected the Korvo factory partition table")
+    if tuple(parts) not in FACTORY_TABLES:
+        raise ValueError("expected the factory partition table of a Korvo-1 or a Function CoreBoard-1")
+
+
+def bootloader_16mb(boot):
+    """Return the flash below the partition table with the bootloader image at
+    BOOTLOADER naming 16 MiB of flash in its header, its appended SHA-256
+    recomputed.  The bootloader refuses partitions past the size it names."""
+    boot = bytearray(boot)
+    image = boot[BOOTLOADER:TABLE]
+    if image[0] != 0xE9:
+        raise ValueError("no bootloader image at 0x2000")
+    end = 24
+    for _ in range(image[1]):
+        if end + 8 > len(image):
+            raise ValueError("bootloader segments exceed the bootloader area")
+        end += 8 + struct.unpack_from("<I", image, end + 4)[0]
+    end += 16 - end % 16  # the checksum byte ends the image on a 16-byte boundary
+    hashed = image[23] == 1
+    if end + 32 * hashed > len(image) or \
+            (hashed and image[end:end + 32] != hashlib.sha256(image[:end]).digest()):
+        raise ValueError("bootloader image checksum mismatch")
+    image[3] = 0x40 | (image[3] & 0x0F)
+    if hashed:
+        image[end:end + 32] = hashlib.sha256(image[:end]).digest()
+    boot[BOOTLOADER:TABLE] = image
+    return bytes(boot)
 
 
 def validate_app(app):
@@ -152,7 +180,7 @@ def migrate(backup, app, compiler):
     region = bytearray(backup[OLD_STORAGE:OLD_MIRROR])
     mirror = active_mirror(backup[OLD_MIRROR:OLD_MIRROR + 2 * MIRROR_SIZE])
     image = bytearray(erased(FLASH))
-    image[:TABLE] = backup[:TABLE]
+    image[:TABLE] = bootloader_16mb(backup[:TABLE])
     image[TABLE:TABLE + SECTOR] = partition_table()
     image[TABLE + SECTOR:APP] = backup[TABLE + SECTOR:APP]
     image[APP:APP + len(app)] = app

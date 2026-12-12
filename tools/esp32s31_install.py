@@ -17,10 +17,16 @@ import re
 import sys
 
 import esp32s31_flash as flash
+import esp32s31_layout as layout
 import esp32s31_ram as ram
 
 BOOT_SPAN = 0x9000
 CP2102N = (0x10C4, 0xEA60)
+# The spans of a factory-layout board that hold its state: NVS and PHY data,
+# the NVM tier and /data with their durable mirrors, and the radio records.
+LIVE_SPANS = ((layout.TABLE + layout.SECTOR, layout.APP),
+              (layout.OLD_STORAGE, layout.OLD_MIRROR + 2 * layout.MIRROR_SIZE),
+              (layout.RADIO, layout.FLASH))
 
 
 def backup_digest(path, digest=None):
@@ -58,10 +64,52 @@ def select_port(port, ports):
 
 
 def check_board(esptool, esp, backup):
-    """Require the board's bootloader and partition table to equal the backup's."""
-    if esptool.read_flash(esp, 0, BOOT_SPAN, no_progress=True) != backup[:BOOT_SPAN]:
+    """Require the board's bootloader to be the backup's, as it is or naming
+    16 MiB, and its partition table to be the backup's or the TikuOS layout's;
+    return the board's flash up to the end of the table."""
+    boot = esptool.read_flash(esp, 0, BOOT_SPAN, no_progress=True)
+    bootloaders = [backup[:layout.TABLE]]
+    try:
+        bootloaders.append(layout.bootloader_16mb(backup[:layout.TABLE]))
+    except ValueError:
+        pass
+    if boot[:layout.TABLE] not in bootloaders or \
+            boot[layout.TABLE:] not in (backup[layout.TABLE:BOOT_SPAN], layout.partition_table()):
         raise ValueError("the board's bootloader or partition table differs from the backup's; "
                          "the backup is not this board's")
+    return boot
+
+
+def migration_source(esptool, esp, backup, path):
+    """Return the backup with the board's state spans in it, saved at path
+    until the migration completes; a source saved by an interrupted
+    migration is used again, as the board's spans may be partly rewritten."""
+    if path.exists():
+        source = path.read_bytes()
+        if len(source) != layout.FLASH or source[:BOOT_SPAN] != backup[:BOOT_SPAN]:
+            raise ValueError(f"{path} is not a migration source for this backup")
+        return source
+    source = bytearray(backup)
+    for start, end in LIVE_SPANS:
+        source[start:end] = esptool.read_flash(esp, start, end - start, no_progress=True)
+    path.write_bytes(source)
+    return bytes(source)
+
+
+def recover_store(wire, tier, seconds, log):
+    """Accept the repacked store at tier from the shell, then reboot to the
+    prompt; returns whether both steps completed."""
+    wire.write(f"layout recover nvm.tier={tier} --accept-layout\r\n".encode())
+    data, _ = ram.capture(wire, seconds, stop_markers=(b"; reboot to activate\r\n",
+                                                       b"layout recover: "))
+    data += ram.capture(wire, 1)[0]
+    log.write(data)
+    if b"layout recover: ok; reboot to activate" not in data:
+        return False
+    wire.write(b"reboot\r\n")
+    data, _ = ram.capture(wire, seconds, stop_markers=(flash.OS_PROMPT, b"Boot failed", b"FATAL"))
+    log.write(data)
+    return check_install_boot(data)
 
 
 def check_install_boot(data):
@@ -73,21 +121,58 @@ def check_install_boot(data):
             b"memory_result" not in data)
 
 
-def install(esptool, wire, image, backup, baud, seconds, log, monitor=True):
+def install(esptool, wire, image, backup, baud, seconds, log, monitor=True, table=None,
+            migration=None, host_cc="cc"):
     """Write image over the board's application at 0x10000, verify it and reset
     the board.  Returns whether the boot reached the shell prompt, or True
-    without reading the console when monitor is False."""
+    without reading the console when monitor is False.
+
+    table is the TikuOS layout's partition table for a tikuos-layout image, or
+    None for a factory-layout one.  A tikuos-layout image on a board with the
+    factory table first moves the board's state to that layout, through the
+    source saved at migration, and accepts a repacked store from the shell;
+    while that source exists, the move has not completed and runs again."""
     esp = flash.connect(esptool, wire, baud)
-    check_board(esptool, esp, backup)
-    esptool.write_flash(esp, [(0x10000, image)], flash_size="16MB")
-    esptool.verify_flash(esp, [(0x10000, image)])
+    boot = check_board(esptool, esp, backup)
+    current = boot[layout.TABLE:]
+    writes, tier, moving = [(0x10000, image)], None, False
+    if table is None:
+        if current != backup[layout.TABLE:BOOT_SPAN]:
+            raise ValueError("the board has the TikuOS layout; a factory-layout image needs "
+                             "--restore first")
+    elif (migration is not None and migration.exists()) or current != table:
+        print(f"Moving the board to the TikuOS layout; its state is saved in {migration} "
+              "until the move completes.")
+        source = migration_source(esptool, esp, backup, migration)
+        moved, tier, files = layout.migrate(source, image, host_cc)
+        print("The store is blank." if tier is None else
+              f"Repacked {files} files; the NVM tier stays at {tier}.")
+        if tier is not None and not monitor:
+            raise ValueError("the board's /data must be accepted from the shell after the move; "
+                             "install a shell image first")
+        # The bootloader goes first, naming 16 MiB, which the factory table also
+        # fits; the table goes last.
+        writes = [(layout.BOOTLOADER, bytes(moved[layout.BOOTLOADER:layout.TABLE])),
+                  (layout.STORAGE, bytes(moved[layout.STORAGE:layout.RADIO])), (0x10000, image),
+                  (layout.TABLE, table)]
+        moving = True
+    elif boot[:layout.TABLE] != layout.bootloader_16mb(backup[:layout.TABLE]):
+        bootloader = layout.bootloader_16mb(backup[:layout.TABLE])
+        writes.insert(0, (layout.BOOTLOADER, bootloader[layout.BOOTLOADER:]))
+    for address, data in writes:
+        esptool.write_flash(esp, [(address, data)], flash_size="16MB")
+        esptool.verify_flash(esp, [(address, data)])
     wire.baudrate = 115200
     esp.hard_reset()
     if not monitor:
-        return True
-    data, _ = ram.capture(wire, seconds, stop_markers=(flash.OS_PROMPT, b"Boot failed", b"FATAL"))
-    log.write(data)
-    return check_install_boot(data)
+        passed = True
+    else:
+        data, _ = ram.capture(wire, seconds, stop_markers=(flash.OS_PROMPT, b"Boot failed", b"FATAL"))
+        log.write(data)
+        passed = check_install_boot(data) and (tier is None or recover_store(wire, tier, seconds, log))
+    if passed and moving:
+        migration.unlink()
+    return passed
 
 
 def restore(esptool, wire, backup, baud, seconds, log):
@@ -114,6 +199,8 @@ def main(argv=None):
     action.add_argument("--image", type=Path, help="a standard build's main.bin")
     action.add_argument("--restore", action="store_true", help="write the whole backup back")
     parser.add_argument("--log", type=Path, help="file for the console output after reset")
+    parser.add_argument("--partition-table", type=Path,
+                        help="the TikuOS layout's table, for a tikuos-layout image")
     parser.add_argument("--no-monitor", action="store_true",
                         help="reset without requiring the shell prompt (a test image)")
     parser.add_argument("--baud", type=int, default=230400, choices=(115200, 230400, 460800),
@@ -137,9 +224,17 @@ def main(argv=None):
         if image[80:112].split(b"\0", 1)[0] != b"tikuos":
             raise ValueError("installs a standard build (project tikuos) only; "
                              "tools/esp32s31_flash.py qualifies the profiles")
+    table = None
+    if args.partition_table:
+        table = args.partition_table.read_bytes()
+        if table != layout.partition_table():
+            raise ValueError(f"{args.partition_table} is not the TikuOS layout's partition table")
+        layout.validate_app(image)
     backup = args.backup.read_bytes()
+    # A tikuos-layout image goes in the TikuOS layout's application partition,
+    # a factory-layout one in the backup's.
     flash.validate_backup(backup, backup_digest(args.backup, args.backup_sha256),
-                          (len(image) + 4095) & ~4095)
+                          0 if table else (len(image) + 4095) & ~4095)
     ports = list(list_ports.comports())
     port, identity = select_port(args.port, ports)
     ram.validate_port(port, identity, ports)
@@ -153,7 +248,8 @@ def main(argv=None):
             passed = restore(esptool, wire, backup, args.baud, args.seconds, log)
         else:
             passed = install(esptool, wire, image, backup, args.baud, args.seconds, log,
-                             monitor=not args.no_monitor)
+                             monitor=not args.no_monitor, table=table,
+                             migration=args.backup.with_name(args.backup.name + ".migration"))
     finally:
         wire.close()
         if args.log:

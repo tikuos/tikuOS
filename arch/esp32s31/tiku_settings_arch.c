@@ -33,7 +33,7 @@ static int enter(void)
     return 0;
 }
 /** @brief Require the reservation to lie inside the flash and outside every declared
- *  flash partition. */
+ *  flash partition but the TikuOS layout's tiku_radio, which declares it. */
 static int reservation(void)
 {
     if (tiku_s31_flash_extent() || tiku_s31_settings_io(0, 0x8000, scratch, sizeof scratch))
@@ -44,7 +44,10 @@ static int reservation(void)
         if (magic == 0xffffu || magic == 0xebebu) return partitions ? 0 : -1;
         if (magic != 0x50aau) return -1;
         uint32_t start = scratch[i + 1], size = scratch[i + 2];
-        if (!size || start > SETTINGS_BASE || size > SETTINGS_BASE - start) return -1;
+        /* tiku_radio: type 0x40, subtype 0x01, exactly these two sectors. */
+        int radio = (scratch[i] >> 16) == 0x0140u && start == SETTINGS_BASE &&
+                    size == 2u * SECTOR_BYTES;
+        if (!radio && (!size || start > SETTINGS_BASE || size > SETTINGS_BASE - start)) return -1;
         partitions++;
     }
     return -1;

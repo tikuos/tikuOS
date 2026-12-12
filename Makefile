@@ -1436,6 +1436,19 @@ CFLAGS += -DTIKU_TIER_SRAM_MIN=$(TIKU_TIER_SRAM_MIN) -DTIKU_TIER_SRAM_DERIVED=1
 CFLAGS += -DTIKU_SHELL_CMD_IRQ=0 -DTIKU_SHELL_CMD_ADC=0 -DTIKU_BASIC_ADC_ENABLE=0
 CFLAGS += -DTIKU_VFS_TRNG_HEADER='"arch/esp32s31/tiku_trng_arch.h"'
 CFLAGS += -I$(PROJ_DIR)
+# S31_FLASH_LAYOUT: tikuos (tools/esp32s31_layout.py) gives the application
+# 4,032 KiB at 0x10000, and the NVM tier and /data the 12,248 KiB from
+# 0x400000, read through the flash cache; factory keeps the board's partition
+# table, with the tier and /data in the 1,728 KiB from 0xe40000.  make flash
+# moves a board with the factory table to the tikuos layout.
+S31_FLASH_LAYOUT ?= tikuos
+ifeq ($(filter $(S31_FLASH_LAYOUT),tikuos factory),)
+$(error S31_FLASH_LAYOUT must be tikuos or factory)
+endif
+ifeq ($(S31_FLASH_LAYOUT),tikuos)
+CFLAGS += -DTIKU_S31_OWNED_FLASH=1 -DTIKU_TFS_MAX_SLOTS=4096
+TARGET_TABLE = $(BUILD_DIR)/partition-table.bin
+endif
 # The net kit over Wi-Fi: full Ethernet frames, and TCP buffers in .bss
 # rather than in the 16 KiB durable span.
 ifeq ($(TIKU_KIT_NET_ENABLE),1)
@@ -4442,7 +4455,7 @@ TARGET_BIN = main.bin
 all: $(TARGET) $(TARGET_BIN) size
 else ifeq ($(TIKU_PLATFORM),esp32s31)
 TARGET_BIN = $(BUILD_DIR)/main.bin
-all: $(TARGET) $(TARGET_BIN) size
+all: $(TARGET) $(TARGET_BIN) $(TARGET_TABLE) size
 else ifeq ($(TIKU_PLATFORM),esp32p4)
 TARGET_BIN = $(BUILD_DIR)/main.bin
 TARGET_XIP = $(BUILD_DIR)/xip.bin
@@ -4644,6 +4657,11 @@ ifeq ($(TIKU_PLATFORM),esp32s31)
 ESP_PYTHON ?= python3
 $(TARGET_BIN): $(TARGET)
 	$(ESP_PYTHON) -m esptool --chip esp32s31 elf2image --flash-size 16MB -o $@ $<
+ifneq ($(TARGET_TABLE),)
+# The TikuOS layout's partition table, written beside the image by make flash.
+$(TARGET_TABLE): tools/esp32s31_layout.py $(TARGET_BIN)
+	$(ESP_PYTHON) $< table --app $(TARGET_BIN) --output $@
+endif
 endif
 
 # C5 images have a validated SRAM boot part and an optional paired XIP part.
@@ -5185,7 +5203,9 @@ else ifeq ($(TIKU_PLATFORM),esp32s31)
 # flash installs main.bin as the board's application at 0x10000 in place of the
 # factory application, keeps /data and boots the image to the shell prompt; an
 # image without the shell, with the test runner or with a console rate other
-# than 115200 (the bootloader's) is reset and not monitored.
+# than 115200 (the bootloader's) is reset and not monitored.  A tikuos-layout
+# image on a board with the factory table first moves /data and the partition
+# table to that layout (tools/esp32s31_install.py).
 # S31_BACKUP names a 16 MiB backup of the board's flash; its SHA-256 is
 # S31_BACKUP_SHA256 or the one in <name>.sha256 beside it.  ESP_PORT names the
 # board's CP2102N console port when more than one CP2102N is attached.
@@ -5198,6 +5218,7 @@ flash: all
 	$(ESP_PYTHON) tools/esp32s31_install.py --image $(TARGET_BIN) --backup "$(S31_BACKUP)" \
 	    $(if $(S31_BACKUP_SHA256),--backup-sha256 $(S31_BACKUP_SHA256)) \
 	    $(if $(ESP_PORT),--port "$(ESP_PORT)") --baud $(S31_BAUD) --log $(BUILD_DIR)/flash.log \
+	    $(if $(TARGET_TABLE),--partition-table $(TARGET_TABLE)) \
 	    $(if $(and $(filter-out 0,$(TIKU_SHELL_ENABLE)),$(filter 0,$(HAS_TESTS)),$(filter 115200,$(or $(UART_BAUD),115200))),,--no-monitor)
 
 run: flash
