@@ -234,6 +234,37 @@ void tiku_thread_wake_one(tiku_waitq_t *q);
 void tiku_thread_wake_all(tiku_waitq_t *q);
 
 /*---------------------------------------------------------------------------*/
+/* LOCKS                                                                     */
+/*---------------------------------------------------------------------------*/
+
+/**
+ * @brief A lock held by the kernel thread or one worker, which may take it
+ *        again while holding it.  Zero-initialised is free.
+ */
+typedef struct {
+    tiku_waitq_t waiters;       /**< Callers waiting for it */
+    volatile uint8_t holder;    /**< Holder's wait-queue bit; 0 when free */
+    uint8_t depth;              /**< Takes the holder has not given back */
+} tiku_thread_lock_t;
+
+/**
+ * @brief Take @p l, waiting while another caller holds it.
+ *
+ * A worker waits off the CPU.  The kernel thread waits as tiku_thread_wait()
+ * does, so a preempted worker that holds @p l runs on and gives it back.
+ *
+ * @note Not from an ISR or inside an atomic section.  Hold @p l only over
+ *       work that does not wait, and take it at most 255 times at once.
+ */
+void tiku_thread_lock(tiku_thread_lock_t *l);
+
+/**
+ * @brief Give back one take of @p l; the last one wakes every waiter.
+ * @return 0, or -1 when the caller does not hold @p l
+ */
+int tiku_thread_unlock(tiku_thread_lock_t *l);
+
+/*---------------------------------------------------------------------------*/
 /* CALLS INTO THE KERNEL                                                     */
 /*---------------------------------------------------------------------------*/
 

@@ -732,6 +732,51 @@ void tiku_thread_wake_all(tiku_waitq_t *q)
 }
 
 /*---------------------------------------------------------------------------*/
+/* LOCKS                                                                     */
+/*---------------------------------------------------------------------------*/
+
+/** @brief The caller's wait-queue bit.  @note Inside an atomic section. */
+static uint8_t self_bit(void)
+{
+    tiku_thread_t *self = s_current[tiku_cpu_core_id()];
+
+    return (self == (tiku_thread_t *)0) ? TIKU_WAITQ_KERNEL
+                                        : (uint8_t)(1u << self->slot);
+}
+
+void tiku_thread_lock(tiku_thread_lock_t *l)
+{
+    uint8_t me;
+
+    tiku_atomic_enter();
+    me = self_bit();
+    while (l->holder != 0u && l->holder != me) {
+        (void)tiku_thread_wait(&l->waiters, 0u);
+    }
+    l->holder = me;
+    l->depth++;
+    tiku_atomic_exit();
+}
+
+int tiku_thread_unlock(tiku_thread_lock_t *l)
+{
+    int rc = -1;
+
+    tiku_atomic_enter();
+    if (l->holder != 0u && l->holder == self_bit()) {
+        rc = 0;
+        if (--l->depth == 0u) {
+            l->holder = 0u;
+            if (l->waiters.waiters != 0u) {
+                waitq_release(&l->waiters, l->waiters.waiters);
+            }
+        }
+    }
+    tiku_atomic_exit();
+    return rc;
+}
+
+/*---------------------------------------------------------------------------*/
 /* CALLS INTO THE KERNEL                                                     */
 /*---------------------------------------------------------------------------*/
 
