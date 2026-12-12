@@ -121,12 +121,20 @@ The Makefile finds the Espressif RISC-V toolchain as for the other ESP32 ports;
 image is `build/esp32s31/main/<board>/main.bin`, an application for the
 board's second-stage bootloader at `0x10000`, linked by `radio_flash.ld` as the
 `firmware` profile is. CPU0 runs at 40 MHz and PSRAM at 20 MHz. The image
-contains worker threads, the shell on UART0 at 115200, the VFS, durable `/data`
-and the PSRAM tier; its application descriptor names the project `tikuos`.
-`tiku_cpu_boot_init()` takes CPU0 over from the bootloader and starts UART0;
-the boot sequence's memory stage runs `tiku_s31_memory_init()` and prints
-`memory_result` when it fails. The build refuses `TIKU_THREADS_ENABLE=0` and
-consoles other than the UART. The shell has no `irq` or `adc` command. Wi-Fi
+contains worker threads, the shell on UART0, the VFS, durable `/data` and the
+PSRAM tier; its application descriptor names the project `tikuos`. UART0 runs
+at 115200 unless `UART_BAUD=` names another rate; the divisor comes from the
+40 MHz crystal, and the bootloader's own lines stay at 115200. `TIKU_PRINTF`
+writes to UART0, which carries the test runner's markers. The SRAM tier is the
+gap `radio_flash.ld` leaves between the statics and the stack;
+`TIKU_TIER_SRAM_MIN` (192 KiB by default) is its floor, and a link that leaves
+less fails. `tiku_cpu_boot_init()` takes CPU0 over from the bootloader and
+starts UART0; the boot sequence's memory stage registers the region table
+(the image window as SRAM, the durable image as NVM), runs
+`tiku_s31_memory_init()` and prints `memory_result` when it fails. Interrupts
+are unmasked when boot completes. Every idle mode but `off` enters WFI. The
+build refuses `TIKU_THREADS_ENABLE=0` and consoles other than the UART. The
+shell has no `irq` or `adc` command, and `/dev` has no LED or ADC node. Wi-Fi
 is in the `firmware` profile only.
 
 `make flash` installs the image as the board's application in place of the
@@ -166,6 +174,17 @@ file the previous one wrote; `make flash` installed the image, booted it to the
 prompt and kept a `/data` file across a second install; `--restore` wrote the
 backup back in 1 min 53 s at 230400 and the factory application started. The
 Korvo-1 image builds and has not been booted.
+
+TikuBench names the boards `esp32s31_function_coreboard1` and
+`esp32s31_korvo1`; its `--flash` installs each image through `make flash`, with
+`S31_BACKUP` taken from the environment (`TikuBench/docs/RUNNER.md`). On the
+Function CoreBoard: the kernel sweep 1682 of 1686 assertions, the four
+failures from one boot whose entropy start-up failed
+(`memory_result=0xfffffff8`) and whose category, uart-stress, passed 8 of 8
+alone; shell 117 of 117; BASIC 275 of 275; shell-c-cmds 24 of 24; vfs-c-core
+71 of 71; vfs-c-tree 152 of 152; vfs-c-watch 103 of 103; filestore 16 of 16;
+nvm-meter 10 of 10. That entropy failure occurred once in about 660 boots and
+did not recur in 490 boots with the start-up's checks reported.
 
 ## Build profiles
 

@@ -119,12 +119,23 @@
 #define TIKU_PRINTF(...) tiku_uart_printf(__VA_ARGS__)
 
 /*---------------------------------------------------------------------------*/
-/* ESP32-C5                                                                  */
+/* ESP32-S31                                                                 */
 /*---------------------------------------------------------------------------*/
 
 #elif defined(PLATFORM_ESP32S31)
+/* Console over UART0, the CP2102N bridge, in the standard build (main.c);
+ * the S31_PROFILE images print their own report lines. */
 #include <arch/esp32s31/tiku_uart_arch.h>
+#if defined(TIKU_S31_OS)
+#define TIKU_PRINTF(...) tiku_uart_printf(__VA_ARGS__)
+#else
 #define TIKU_PRINTF(...)
+#endif
+
+/*---------------------------------------------------------------------------*/
+/* ESP32-P4 AND ESP32-C5                                                     */
+/*---------------------------------------------------------------------------*/
+
 #elif defined(PLATFORM_ESP32P4)
 /* Console over the native USB Serial/JTAG port; UART0 is a second port. */
 #include <arch/esp32p4/tiku_debug_arch.h>

@@ -159,7 +159,8 @@ tiku_cpu_full_init(unsigned int cpu_freq)
 
 #if defined(PLATFORM_AMBIQ) || defined(PLATFORM_RP2350) || \
     defined(PLATFORM_NORDIC) || defined(PLATFORM_STM32N6) || \
-    defined(PLATFORM_RA8P1) || defined(PLATFORM_ESP32C61) || defined(PLATFORM_ESP32C5) || defined(PLATFORM_ESP32P4)
+    defined(PLATFORM_RA8P1) || defined(PLATFORM_ESP32C61) || defined(PLATFORM_ESP32C5) || \
+    defined(PLATFORM_ESP32P4) || defined(PLATFORM_ESP32S31)
     /* Interrupts stay masked from reset to here (cpsid i in each Cortex-M
      * tiku_crt_early.c, mstatus.MIE clear on the RISC-V ports), so no ISR
      * runs against half-built kernel state.  Everything an ISR touches exists
@@ -241,8 +242,13 @@ tiku_boot_init_memory(void)
 #elif defined(PLATFORM_ESP32S31)
     /* tiku_s31_memory_init() does the work of tiku_mem_init() and
      * tiku_tier_init() below: PSRAM, flash storage with the durable mirrors,
-     * the MPU, moved persist cells and the tier allocator. */
+     * the MPU, moved persist cells and the tier allocator.  The region
+     * registry goes first, as there: persist and arena registrations check
+     * their buffers against it. */
     {
+        tiku_mem_arch_size_t count;
+        const tiku_mem_region_t *table = tiku_region_arch_get_table(&count);
+        tiku_region_init(table, count);
         int result = tiku_s31_memory_init();
         if (result != 0) tiku_s31_report("memory_result", (uint32_t)result);
         return result == 0 ? TIKU_BOOT_SUCCESS : TIKU_BOOT_ERROR;

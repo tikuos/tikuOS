@@ -17,8 +17,11 @@
 
 #define TIKU_BOARD_NAME "ESP32-S31-Function-CoreBoard-1"
 
-/* UART0, to the board's CP2102N USB-to-UART bridge. */
+/* UART0, to the board's CP2102N USB-to-UART bridge; UART_BAUD= on the make
+ * line sets its rate. */
+#ifndef TIKU_BOARD_UART_BAUD
 #define TIKU_BOARD_UART_BAUD 115200UL
+#endif
 #define TIKU_BOARD_UART_TX_PIN 58u
 #define TIKU_BOARD_UART_RX_PIN 59u
 

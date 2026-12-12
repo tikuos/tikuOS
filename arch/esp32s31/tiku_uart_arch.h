@@ -12,10 +12,13 @@
 #ifndef TIKU_ESP32S31_UART_ARCH_H_
 #define TIKU_ESP32S31_UART_ARCH_H_
 #include <stdint.h>
-/** @brief Initialize GPIO58/59 UART0 at 115200, 8N1, using the 40 MHz crystal. */
+/** @brief Initialize GPIO58/59 UART0 at TIKU_BOARD_UART_BAUD, 8N1, from the 40 MHz crystal. */
 void tiku_uart_init(void);
 /** @brief Send one byte with a bounded FIFO wait; discard it on timeout. */
 void tiku_uart_putc(char byte);
+/** @brief Format up to 255 bytes with vsnprintf() and send them, each newline
+ * preceded by a carriage return; longer output is truncated. */
+void tiku_uart_printf(const char *format, ...) __attribute__((format(printf, 1, 2)));
 /** @brief Return nonzero when the 1023-byte receive queue has data. */
 uint8_t tiku_uart_rx_ready(void);
 /** @brief Return the next queued byte, or minus one when the queue is empty. */

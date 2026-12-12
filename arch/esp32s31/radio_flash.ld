@@ -104,6 +104,10 @@ SECTIONS
     __tier_sram_end = __stack - (DEFINED(S31_FIRMWARE) ? 16384 : 4096);
     __tiku_stack_bottom = __tier_sram_end;
     __tiku_stack_guard_start = __tier_sram_end;
+    /* A build through main.c passes TIKU_TIER_SRAM_MIN as __tier_sram_floor. */
+    __s31_tier_floor = DEFINED(__tier_sram_floor) ? __tier_sram_floor : 0;
+    ASSERT(__tier_sram_start <= __tier_sram_end, "SRAM tier: statics overran the span (start past end)")
+    ASSERT(__tier_sram_end - __tier_sram_start >= __s31_tier_floor, "SRAM tier fell below its floor -- a static buffer grew into the span; shrink it or lower TIKU_TIER_SRAM_MIN")
     ASSERT(__retained_end <= __stack - (DEFINED(S31_FIRMWARE) ? 16384 : 4096), "S31 diagnostic overlaps stack")
     .forbidden (NOLOAD) : {
         *(.persistent .persistent.* .retained .retained.*)

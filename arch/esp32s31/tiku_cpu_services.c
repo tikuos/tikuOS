@@ -94,13 +94,12 @@ void tiku_cpu_freq_boot_set(unsigned long hz)
 }
 unsigned int tiku_cpu_idle_mode_wakes(tiku_cpu_idle_mode_t m)
 {
-    return m == TIKU_CPU_IDLE_LIGHT
-               ? TIKU_WAKE_SYSTICK | TIKU_WAKE_HTIMER | TIKU_WAKE_UART_RX
-               : 0;
+    (void)m;
+    return TIKU_WAKE_SYSTICK | TIKU_WAKE_HTIMER | TIKU_WAKE_UART_RX;
 }
 const char *tiku_cpu_idle_mode_name(tiku_cpu_idle_mode_t m)
 {
-    return m == TIKU_CPU_IDLE_OFF ? "off" : m == TIKU_CPU_IDLE_LIGHT ? "WFI" : "unsupported";
+    return m == TIKU_CPU_IDLE_OFF ? "off" : "WFI";
 }
 const char *tiku_cpu_idle_mode_desc(tiku_cpu_idle_mode_t m)
 {

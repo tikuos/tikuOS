@@ -10,6 +10,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 #include "tiku_runtime_arch.h"
+#include "tiku_device_select.h"
 #include "tiku_timer_arch.h"
 #include "tiku_uart_arch.h"
 #include "tiku_watchdog_arch.h"
@@ -20,7 +21,9 @@
 #include <kernel/timers/tiku_crit.h>
 #include <kernel/scheduler/tiku_sched.h>
 #include <kernel/threads/tiku_thread.h>
+#include <stdarg.h>
 #include <stddef.h>
+#include <stdio.h>
 #include <reent.h>
 #include <string.h>
 
@@ -32,6 +35,12 @@
 #define ALARM_IRQ 18u
 #define SWITCH_IRQ 3u
 #define UART_IRQ 19u
+/* UART0 counts the 40 MHz crystal: CLKDIV holds the divisor in sixteenths, the
+ * whole part in bits 11:0 and the fraction in bits 23:20. */
+#define UART_DIV16 (TIKU_DEVICE_XOSC_HZ * 16UL / TIKU_BOARD_UART_BAUD)
+#if (UART_DIV16 >> 4) < 1 || (UART_DIV16 >> 4) > 4095
+#error "TIKU_BOARD_UART_BAUD is outside UART0's divisor range"
+#endif
 #define COUNTER_MASK ((1ULL << 52) - 1u)
 
 volatile uint8_t tiku_s31_in_trap;
@@ -83,6 +92,17 @@ void tiku_s31_puts(const char *s)
         if (*s == '\n') tiku_uart_putc('\r');
         tiku_uart_putc(*s++);
     }
+}
+
+void tiku_uart_printf(const char *format, ...)
+{
+    char text[256];
+    va_list args;
+    if (format == NULL) return;
+    va_start(args, format);
+    (void)vsnprintf(text, sizeof(text), format, args);
+    va_end(args);
+    tiku_s31_puts(text);
 }
 
 void tiku_s31_report(const char *name, uint32_t value)
@@ -279,12 +299,13 @@ static void idle(void) { __asm__ volatile ("wfi" ::: "memory"); }
 
 tiku_cpu_idle_enter_t tiku_cpu_idle_hook(tiku_cpu_idle_mode_t mode)
 {
-    return mode == TIKU_CPU_IDLE_LIGHT ? idle : NULL;
+    return mode == TIKU_CPU_IDLE_OFF ? NULL : idle;
 }
 
 int tiku_cpu_idle_mode_wakes_on_tick(tiku_cpu_idle_mode_t mode)
 {
-    return mode == TIKU_CPU_IDLE_LIGHT;
+    (void)mode;
+    return 1;
 }
 
 /** @brief Enable the local software interrupt used by the worker scheduler. */
@@ -489,7 +510,7 @@ void tiku_uart_init(void)
     uint32_t state = irq_save();
     REG(CLOCK + 0x88u) = 0x83u;
     REG(0x2038a00cu) = 0;
-    REG(0x2038a014u) = 347u | (3u << 20);
+    REG(0x2038a014u) = (uint32_t)((UART_DIV16 >> 4) | ((UART_DIV16 & 15u) << 20));
     REG(0x2038a020u) = 0x1cu;
     REG(0x2038a024u) = (REG(0x2038a024u) & ~255u) | 1u;
     REG(0x2038a098u) = 1;
