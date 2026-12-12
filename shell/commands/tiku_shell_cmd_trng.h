@@ -7,8 +7,7 @@
  *
  * tiku_shell_cmd_trng.h - "trng" command: dump entropy-source bytes as hex.
  *
- * A diagnostic for the random source behind the TLS handshake: a hardware
- * TRNG, or on MSP430 and RA8P1 a software source conditioned with SHA-256.
+ * A diagnostic for the random source behind the TLS handshake.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -21,8 +20,7 @@
 /**
  * @brief "trng" command handler — dump entropy-source bytes as hex.
  *
- * Reads the platform's hardware TRNG, or on MSP430 and RA8P1 a software
- * entropy source conditioned with SHA-256, and prints the bytes as lowercase
+ * Reads the platform's random source and prints the bytes as lowercase
  * hex on a single line.
  *
  * @param argc  Argument count

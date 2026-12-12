@@ -42,6 +42,7 @@
 #define RA8P1_PRCR_KEY          0xA500U
 #define RA8P1_PRCR_PRC0         (1U << 0)   /* clock generation circuit    */
 #define RA8P1_PRCR_PRC1         (1U << 1)   /* low-power modes, incl. VSCR */
+#define RA8P1_PRCR_PRC4         (1U << 4)   /* security and privilege      */
 
 /*
  * Voltage scaling (UM 11.7).  VSCR_1 is 0.95 V and permits the full 1 GHz;
@@ -963,6 +964,8 @@
 
 #define RA8P1_MSTPCRC           (RA8P1_MSTP_BASE + 0x08UL)  /* UM 11.2.8 */
 #define RA8P1_MSTPC_CAC         (1UL << 0)
+#define RA8P1_MSTPC_RSIP        (1UL << 31)   /* RSIP-E50D, UM 11.2.8 */
+#define RA8P1_PSCU_DLMMON       0x40204038UL  /* lifecycle, UM 52.8.13 */
 
 /*---------------------------------------------------------------------------*/
 /* IWDT (UM 29, INDEPENDENT WATCHDOG TIMER)                                  */

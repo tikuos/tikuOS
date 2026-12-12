@@ -18,6 +18,7 @@
 #include <arch/ra8p1/tiku_device_select.h>
 #include "tiku_ra8p1_regs.h"
 #include "tiku_fault_arch.h"
+#include "tiku_trng_arch.h"
 
 /* Shorthand for filling the external-IRQ span with the default handler. */
 #define DFL     ra8p1_default_handler
@@ -145,6 +146,9 @@ void tiku_ra8p1_startup(void)
         *b = 0UL;
     }
 
+    /* RSIP open requires CPUCLK0 = ICLK (UM 53.3.4). Both clocks
+     * still use MOCO without a divider here. */
+    tiku_trng_arch_init();
     (void)main();
 
     while (1) {

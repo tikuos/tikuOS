@@ -19,10 +19,10 @@
 /** @brief Result codes; negative values are failures. */
 #define TIKU_TRNG_OK             0
 #define TIKU_TRNG_ERR_INVALID   -1   /**< NULL buffer or zero length       */
-#define TIKU_TRNG_ERR_TIMEOUT   -2   /**< CAC stalled or ratio never moved */
-#define TIKU_TRNG_ERR_NOT_READY -3   /**< not returned on this port        */
+#define TIKU_TRNG_ERR_TIMEOUT   -2   /**< RSIP or CAC wait expired         */
+#define TIKU_TRNG_ERR_NOT_READY -3   /**< RSIP busy or unavailable         */
 
-/** @brief Prepare the entropy source; safe to call more than once. */
+/** @brief Seed RSIP at startup with CPUCLK0 equal to ICLK. Idempotent. */
 void tiku_trng_arch_init(void);
 
 /**
@@ -34,7 +34,9 @@ void tiku_trng_arch_init(void);
 int tiku_trng_arch_read_u32(uint32_t *out);
 
 /**
- * @brief Fill a buffer with conditioned random bytes.
+ * @brief Fill a buffer from the RSIP-E50D random generator.
+ *
+ * A generator error during a read clears the entire destination.
  *
  * @param buf  Destination
  * @param len  Bytes wanted
@@ -43,10 +45,7 @@ int tiku_trng_arch_read_u32(uint32_t *out);
 int tiku_trng_arch_read_bytes(uint8_t *buf, size_t len);
 
 /**
- * @brief Raw CAC ratio counts, unconditioned, for testing the source.
- *
- * SHA-256 of a constant looks random, so only the raw counts show whether
- * the two oscillators vary against each other.
+ * @brief Measure MOCO against LOCO for oscillator diagnostics.
  *
  * @param out    Destination counts
  * @param n      How many to take

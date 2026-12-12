@@ -1359,9 +1359,7 @@ CFLAGS += $(RA8P1_LIBC_SPECS) --specs=nosys.specs
 CFLAGS += -D$(DEVICE_DEFINE)=1
 CFLAGS += -D$(TIKU_BOARD_DEFINE)=1
 CFLAGS += -DPLATFORM_RA8P1=1
-# The software entropy source (tiku_trng_arch.c) conditions its samples with
-# the crypto kit's SHA-256, so this platform always enables the kit.  The
-# part's hardware generator is reachable only through a vendor library.
+# The RA8P1 BASIC and application profiles use the crypto kit.
 TIKU_KIT_CRYPTO_ENABLE := 1
 CFLAGS += -I$(PROJ_DIR)
 CFLAGS += -ffunction-sections -fdata-sections
@@ -4282,6 +4280,13 @@ CFLAGS += $(EXP_CFLAGS)
 LDFLAGS += $(EXP_LDFLAGS)
 SRCS   += $(APPL_SRCS)
 CFLAGS += $(APPL_CFLAGS)
+ifeq ($(TIKU_PLATFORM),ra8p1)
+# RSIP-E50D self-test, seeding and random generation. The timeout exit
+# saves integer registers on builds that start with the FPU disabled.
+SRCS += $(wildcard third_party/renesas-rsip/*.c)
+$(BUILD_DIR)/third_party/renesas-rsip/%.o: CFLAGS += -include arch/ra8p1/tiku_rsip_wait.h -mgeneral-regs-only
+$(BUILD_DIR)/arch/ra8p1/tiku_trng_arch.o: CFLAGS += -mgeneral-regs-only
+endif
 # $(sort) also removes duplicates.  Some files are added by two blocks
 # (tikukits/crypto/p256 by the Nordic block for the stack's software
 # pairing and by the crypto kit; tiku_i2c_arch.c twice on RA8P1), and an
