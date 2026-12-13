@@ -34,4 +34,9 @@ uint8_t tiku_mpu_arch_nvm_region_ro(void);
 uint32_t tiku_mpu_arch_violation_count(void);
 /** @brief The address of the last such fault, 0 before the first. */
 uint32_t tiku_mpu_arch_last_fault_addr(void);
+#if defined(TIKU_CPU_CORES) && TIKU_CPU_CORES > 1
+/** @brief On an additional core: arm the PMP NULL guard and the durable span
+ *         as tiku_mpu_arch_init_segments() armed them on core 0. */
+void tiku_p4_mpu_core_init(void);
+#endif
 #endif

@@ -7,9 +7,9 @@
  *
  * tiku_crt_early.S - P4 RAM entry and non-nested machine trap frame.
  *
- * CPU0 zeroes .bss, parks the other cores outside the diagnostic and runs
- * main; other harts wait in WFI.  The trap entry checks the interrupted SP,
- * saves the FPU and PIE state a context dirtied, then dispatches or faults.
+ * CPU0 zeroes .bss, parks the other cores outside the diagnostic and runs main
+ * (CPU1 starts at tiku_p4_core1_entry).  Traps check the interrupted SP, save
+ * the FPU and PIE state a context dirtied, then dispatch or fault per core.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -43,6 +43,33 @@
 #include "pie/tiku_pie.inc"
 #endif
 
+    /* Vector state off; the FPU on, its registers untouched, rounding to
+     * nearest; the PIE on, its state initial.  Threads start the same way
+     * (tiku_thread_arch_frame_init).  Uses t0 and a1. */
+    .macro units_init
+    li t0, 0x6600
+    csrc mstatus, t0
+    li t0, TIKU_P4_MSTATUS_FS_INITIAL
+    csrs mstatus, t0
+    csrw fcsr, zero
+    /* The fcsr write marked the state dirty; back to initial. */
+    li t0, TIKU_P4_MSTATUS_FS
+    csrc mstatus, t0
+    li t0, TIKU_P4_MSTATUS_FS_INITIAL
+    csrs mstatus, t0
+    li t0, 1
+    csrw TIKU_P4_PIE_STATE_CSR, t0
+    li a1, 0
+    esp_movx_w_cfg a1
+    csrw TIKU_P4_PIE_STATE_CSR, t0
+#if TIKU_P4_HWLOOP_ENABLE
+    csrw TIKU_P4_HWLOOP_STATE_CSR, t0
+    csrw TIKU_P4_HWLOOP_COUNT0_CSR, zero
+    csrw TIKU_P4_HWLOOP_COUNT1_CSR, zero
+    csrw TIKU_P4_HWLOOP_STATE_CSR, t0
+#endif
+    .endm
+
     .section .text.entry,"ax",@progbits
     .global tiku_esp32p4_reset_handler
     .type tiku_esp32p4_reset_handler,@function
@@ -73,30 +100,15 @@ tiku_esp32p4_reset_handler:
     addi t0, t0, 4
     j 1b
 2:
-    /* Vector state off; the FPU on, its registers untouched, rounding to
-     * nearest.  Threads start the same way (tiku_thread_arch_frame_init). */
-    li t0, 0x6600
-    csrc mstatus, t0
-    li t0, TIKU_P4_MSTATUS_FS_INITIAL
-    csrs mstatus, t0
-    csrw fcsr, zero
-    /* The fcsr write marked the state dirty; back to initial. */
-    li t0, TIKU_P4_MSTATUS_FS
-    csrc mstatus, t0
-    li t0, TIKU_P4_MSTATUS_FS_INITIAL
-    csrs mstatus, t0
-    /* The PIE on, its state initial.  Threads start the same way. */
-    li t0, 1
-    csrw TIKU_P4_PIE_STATE_CSR, t0
-    li a1, 0
-    esp_movx_w_cfg a1
-    csrw TIKU_P4_PIE_STATE_CSR, t0
-#if TIKU_P4_HWLOOP_ENABLE
-    csrw TIKU_P4_HWLOOP_STATE_CSR, t0
-    csrw TIKU_P4_HWLOOP_COUNT0_CSR, zero
-    csrw TIKU_P4_HWLOOP_COUNT1_CSR, zero
-    csrw TIKU_P4_HWLOOP_STATE_CSR, t0
+#if defined(TIKU_CPU_CORES) && TIKU_CPU_CORES > 1
+    /* The scratch area is in .bss: its stack tops follow the zeroing. */
+    la t0, tiku_p4_trap_scratch
+    la t1, tiku_p4_isr_stack_end
+    sw t1, 20(t0)
+    la t1, tiku_p4_fault_stack_end
+    sw t1, 24(t0)
 #endif
+    units_init
 #if defined(TIKU_P4_KERNEL_TEST) || defined(TIKU_P4_FIRMWARE)
     call tiku_esp32p4_boot_park_cores
     call tiku_p4_cache_boot_init
@@ -114,13 +126,44 @@ tiku_esp32p4_reset_handler:
     j .Lpark
     .size tiku_esp32p4_reset_handler, .-tiku_esp32p4_reset_handler
 
+#if defined(TIKU_CPU_CORES) && TIKU_CPU_CORES > 1
+    /* CPU1's entry, which tiku_cpu_core_start() hands the ROM: its own trap
+     * scratch, trap and fault stacks, the same units as CPU0, then its idle
+     * loop on its own stack. */
+    .section .text.core1_entry,"ax",@progbits
+    .global tiku_p4_core1_entry
+    .type tiku_p4_core1_entry,@function
+tiku_p4_core1_entry:
+    csrci mstatus, 8
+    .option push
+    .option norelax
+    la gp, __global_pointer$
+    .option pop
+    la t0, tiku_p4_trap_scratch1
+    sw zero, 16(t0)
+    la t1, tiku_p4_isr_stack1_end
+    sw t1, 20(t0)
+    la t1, tiku_p4_fault_stack1_end
+    sw t1, 24(t0)
+    csrw mscratch, t0
+    la t0, tiku_esp32p4_diagnostic_trap
+    ori t0, t0, 3
+    csrw mtvec, t0
+    units_init
+    la sp, tiku_p4_core1_stack_end
+    fence.i
+    tail tiku_p4_core1_main
+    .size tiku_p4_core1_entry, .-tiku_p4_core1_entry
+#endif
+
     .section .text.trap,"ax",@progbits
     .balign 64
     .global tiku_esp32p4_diagnostic_trap
     .type tiku_esp32p4_diagnostic_trap,@function
 tiku_esp32p4_diagnostic_trap:
     csrci mstatus, 8
-    /* mscratch addresses saved t0/t1/t2/SP and phase: foreground, IRQ, fault.
+    /* mscratch addresses saved t0/t1/t2/SP and phase: foreground, IRQ, fault;
+     * with more than one core, then the core's trap and fault stack tops.
      * The interrupted stack is not writable until its range is checked.
      */
     csrrw t0, mscratch, t0
@@ -261,7 +304,12 @@ tiku_esp32p4_diagnostic_trap:
     .option push
     .option norelax
     la gp, __global_pointer$
+#if defined(TIKU_CPU_CORES) && TIKU_CPU_CORES > 1
+    csrr sp, mscratch
+    lw sp, 20(sp)
+#else
     la sp, tiku_p4_isr_stack_end
+#endif
     .option pop
     call tiku_p4_trap_dispatch
     mv sp, a0
@@ -408,7 +456,11 @@ tiku_esp32p4_diagnostic_trap:
     .option push
     .option norelax
     la gp, __global_pointer$
+#if defined(TIKU_CPU_CORES) && TIKU_CPU_CORES > 1
+    lw sp, 24(t0)
+#else
     la sp, tiku_p4_fault_stack_end
+#endif
     .option pop
     call tiku_p4_fault_capture
     j .Lpark
@@ -440,3 +492,28 @@ tiku_p4_fault_stack:
     .skip 2048
     .global tiku_p4_fault_stack_end
 tiku_p4_fault_stack_end:
+
+#if defined(TIKU_CPU_CORES) && TIKU_CPU_CORES > 1
+    /* CPU1: trap scratch (the layout above), trap, fault and idle stacks. */
+    .section .bss.core1_stacks,"aw",@nobits
+    .balign 16
+    .global tiku_p4_trap_scratch1
+tiku_p4_trap_scratch1:
+    .skip 32
+    .balign 16
+    .global tiku_p4_isr_stack1
+tiku_p4_isr_stack1:
+    .skip 2048
+    .global tiku_p4_isr_stack1_end
+tiku_p4_isr_stack1_end:
+    .global tiku_p4_fault_stack1
+tiku_p4_fault_stack1:
+    .skip 1024
+    .global tiku_p4_fault_stack1_end
+tiku_p4_fault_stack1_end:
+    .global tiku_p4_core1_stack
+tiku_p4_core1_stack:
+    .skip 2048
+    .global tiku_p4_core1_stack_end
+tiku_p4_core1_stack_end:
+#endif

@@ -15,6 +15,7 @@
 #ifndef TIKU_ESP32P4_THREAD_ARCH_H_
 #define TIKU_ESP32P4_THREAD_ARCH_H_
 #include <stdint.h>
+#include <hal/tiku_cpu_cores.h>
 /** @brief Claim CPU0 software interrupt 0 for worker context switches. */
 void tiku_thread_arch_boot(void);
 /** @brief Pend a switch; callable with machine interrupts masked. */
@@ -30,4 +31,14 @@ void tiku_p4_reent_init(uint8_t slot);
 void tiku_p4_reent_enter(void);
 /** @brief Select the C-library state of the context about to resume. */
 void tiku_p4_reent_leave(void);
+#if TIKU_CPU_CORES > 1
+/** @brief Core @p core's switch request: writing 1 raises "from CPU" source
+ *         79 + @p core, writing 0 takes it back. */
+#define TIKU_P4_CORE_REQUEST(core) (0x500e5010UL + 4u * (core))
+/**
+ * @brief On an additional core: its C-library states and its switch line.
+ * @return 0, or -1 on core 0 or when the line cannot be claimed
+ */
+int tiku_p4_switch_core_init(void);
+#endif
 #endif

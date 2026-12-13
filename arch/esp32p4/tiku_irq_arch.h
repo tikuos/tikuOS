@@ -103,6 +103,15 @@ int tiku_p4_irq_attach_switch(unsigned line, unsigned source,
 /** @brief Dispatch an IRQ and return the context frame selected for resumption.
  */
 uint32_t *tiku_p4_irq_dispatch_frame(uint32_t id, uint32_t *frame);
+#if defined(TIKU_CPU_CORES) && TIKU_CPU_CORES > 1
+/**
+ * @brief On an additional core: clear its CLIC lines and matrix map and route
+ *        @p source to switch line @p line, which core 0 claimed.
+ * @return 0, or -1 on core 0 or for a line that is not the switch line
+ * @note Leaves the calling core's interrupts masked.
+ */
+int tiku_p4_irq_core_init(unsigned line, unsigned source);
+#endif
 
 #endif
 #endif

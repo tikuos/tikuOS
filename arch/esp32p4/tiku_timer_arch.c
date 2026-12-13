@@ -23,9 +23,18 @@
 #include <kernel/scheduler/tiku_sched.h>
 #include <hal/tiku_crit_hal.h>
 #include <hal/tiku_wake_hal.h>
+#include <hal/tiku_cpu_cores.h>
 
 static uint64_t epoch;
 static unsigned long seconds_offset;
+#if TIKU_CPU_CORES > 1
+/* A worker on another core reads the epoch pair core 0 writes. */
+#define PAIR_ENTER(state) ((void)(state), tiku_atomic_enter())
+#define PAIR_EXIT(state) tiku_atomic_exit()
+#else
+#define PAIR_ENTER(state) ((state) = TIKU_P4_IRQ_SAVE())
+#define PAIR_EXIT(state) TIKU_P4_IRQ_RESTORE(state)
+#endif
 static uint32_t saved_enables;
 
 /** @brief Read the counter or halt on a bounded snapshot failure. */
@@ -57,19 +66,24 @@ uint64_t tiku_clock_arch_usec(void)
 
 unsigned long tiku_clock_arch_seconds(void)
 {
-    uint32_t state = TIKU_P4_IRQ_SAVE();
-    unsigned long seconds = seconds_offset +
+    uint32_t state = 0;
+    unsigned long seconds;
+
+    PAIR_ENTER(state);
+    seconds = seconds_offset +
         (unsigned long)(((now() - epoch) & TIKU_P4_SYSTIMER_MASK) / 16000000u);
-    TIKU_P4_IRQ_RESTORE(state);
+    PAIR_EXIT(state);
     return seconds;
 }
 
 void tiku_clock_arch_set_seconds(unsigned long seconds)
 {
-    uint32_t state = TIKU_P4_IRQ_SAVE();
+    uint32_t state = 0;
+
+    PAIR_ENTER(state);
     epoch = now();
     seconds_offset = seconds;
-    TIKU_P4_IRQ_RESTORE(state);
+    PAIR_EXIT(state);
 }
 
 void tiku_clock_arch_delay(unsigned int us)

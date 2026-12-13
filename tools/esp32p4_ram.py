@@ -46,6 +46,7 @@ SCRATCH_WRITE_MARKER = b"TIKU-P4-SCRATCH-WRITE-v1:00ff8000:00001000"
 STORAGE_TEST_MARKER = b"TIKU-P4-STORAGE-TEST-v1:00400000:00bf8000"
 PSRAM_TEST_MARKER = b"TIKU-P4-PSRAM-TEST-v1:32MiB:200MHz"
 FIRMWARE_MARKER = b"TIKU-P4-FIRMWARE-v1:00400000:00bf8000"
+CORES_MARKER = b"TIKU-P4-CORES-v1:2"
 
 
 def has_firmware(image):
@@ -377,9 +378,44 @@ KERNEL_CHECKS = (
     "both stack guard corruptions detected", "all SRAM capacity restored",
     "timer IRQ and console health",
 )
+# A TIKU_CPU_CORES=2 kernel test: workers run on CPU1, so CPU0's interrupts
+# never meet one, and the core checks follow the worker section.
+CORES_CHECKS = (
+    "CPU1 online, kernel on CPU0", "AMO add across cores",
+    "LR/SC add across cores", "interrupt mask alone loses updates",
+    "atomic section holds across cores", "CPU1 duties start",
+    "CPU1 duties joined", "events posted from CPU1",
+    "CPU1 call runs on the kernel thread", "CPU1 PMP NULL guard armed",
+    "CPU1 floating point", "timer snapshots from both cores",
+    "CPU1 cycle accounting", "CPU1 sees only its own trap flag",
+    "CPU1 wakes a waiting kernel at once", "placed spinners start",
+    "CPU1 offline: workers continue on CPU0",
+    "CPU1 online again: workers back on CPU1", "back-to-back online changes",
+    "placed spinners joined",
+    "worker slots released after cores",
+)
 
 
-def validate_kernel_capture(data):
+def kernel_checks(cores):
+    """Return the ordered check names of a one- or two-core kernel test."""
+    if cores == 1:
+        return KERNEL_CHECKS
+    checks = list(KERNEL_CHECKS)
+    checks[checks.index("interrupt exercised worker libc state")] = (
+        "interrupts stay on CPU0 off the workers")
+    at = checks.index("worker slot release") + 1
+    return tuple(checks[:at]) + CORES_CHECKS + tuple(checks[at:])
+
+
+def image_cores(image):
+    """Return 2 for a kernel test built with TIKU_CPU_CORES=2, else 1."""
+    count = sum(payload.count(CORES_MARKER) for _, payload in image["segments"])
+    if count > 1:
+        raise ValueError("P4 core marker repeated")
+    return 2 if count else 1
+
+
+def validate_kernel_capture(data, cores=1):
     """Require the ordered RAM-kernel assertions and advancing timer IRQs."""
     grammar = (rb"P4K (?:BEGIN [0-9a-f]{8}|(?:PASS|FAIL) [0-9a-f]{8} [^\r\n]+|"
                rb"END total=[0-9a-f]{8} fail=[0-9a-f]{8} run=[0-9a-f]{8}|"
@@ -394,7 +430,7 @@ def validate_kernel_capture(data):
     rows = [tuple(int(v, 16) for v in row) for row in re.findall(
         rb"P4K LIVE ticks=([0-9a-f]{8}) irqs=([0-9a-f]{8})\r?\n", data)]
     expected = [(f"{i:08x}".encode(), name.encode())
-                for i, name in enumerate(KERNEL_CHECKS, 1)]
+                for i, name in enumerate(kernel_checks(cores), 1)]
     if (len(begins) != 1 or len(ends) != 1 or checks != expected or
             any(marker in data for marker in (b"FAIL", b"TRAP", b"ESP-ROM:")) or
             len(rows) < 3 or any(b[0] <= a[0] or b[1] <= a[1]
@@ -430,7 +466,9 @@ def capture(wire, seconds, log, kernel_test=False):
             if log is not None:
                 log.write(chunk)
                 log.flush()
-    return validate_kernel_capture(data) if kernel_test else validate_capture(data)
+    if kernel_test:
+        return validate_kernel_capture(data, int(kernel_test))
+    return validate_capture(data)
 
 
 FAULT_FIELDS = ("version", "sequence", "cause", "pc", "value", "sp", "status",
@@ -720,6 +758,10 @@ def main():
             raise ValueError("storage-write image requires tools/esp32p4_storage_test.py")
         if args.psram_check:
             require_psram_image(meta)
+        if args.kernel_test:
+            args.kernel_test = image_cores(meta)
+            if args.kernel_test > 1 and (args.psram_check or args.flash_check):
+                raise ValueError("the two-core kernel test takes no flash or PSRAM check")
         with args.elf.open("rb") as stream:
             elf = stream.read(4 * 1024 * 1024 + 1)
         if len(elf) > 4 * 1024 * 1024:

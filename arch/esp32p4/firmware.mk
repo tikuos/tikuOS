@@ -51,6 +51,10 @@ SRCS += kernel/vfs/tree/tiku_vfs_tree_psram_p4.c
 ifeq ($(TIKU_THREADS_ENABLE),1)
 SRCS += kernel/threads/tiku_thread.c arch/esp32p4/tiku_thread_arch.c
 endif
+# Flash, cache and sleep need CPU1 paused before it may run workers here.
+ifneq ($(filter-out 1,$(TIKU_CPU_CORES)),)
+$(error The P4 firmware runs on CPU0 only: TIKU_CPU_CORES=2 is the RAM kernel test's)
+endif
 
 # The LP core payload (arch/esp32p4/lpcore/), opt-in: built with this
 # toolchain, linked into the XIP window and copied into LP SRAM at launch.
