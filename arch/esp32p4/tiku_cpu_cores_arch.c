@@ -87,6 +87,32 @@ int tiku_cpu_core_start(uint8_t core)
     return s_init_result;
 }
 
+int tiku_cpu_core_quiet(uint8_t core)
+{
+    uint8_t state = __atomic_load_n(&s_state, __ATOMIC_ACQUIRE);
+
+    return core != 1u || state == CORE_OFF || state == CORE_PARKED;
+}
+
+volatile uint8_t tiku_p4_halt_request;
+
+void tiku_p4_cores_stall_others(void)
+{
+    uint32_t value;
+
+    if (tiku_cpu_core_id() != 0u) {
+        /* A stall of CPU0 outlasts the reset a USB host gives the chip:
+         * CPU0 halts itself at its switch interrupt instead. */
+        __atomic_store_n(&tiku_p4_halt_request, 1u, __ATOMIC_RELEASE);
+        tiku_cpu_core_signal(0u);
+        return;
+    }
+    /* Code 0x86 stalls CPU1 (bits 23:16); its next start releases it. */
+    value = TIKU_P4_REG_READ(PMU_CPU_SW_STALL);
+    TIKU_P4_REG_WRITE(PMU_CPU_SW_STALL,
+                      (value & ~(0xFFu << 16)) | (0x86u << 16));
+}
+
 void tiku_cpu_core_stop(uint8_t core)
 {
     if (core != 1u || s_state == CORE_OFF) return;

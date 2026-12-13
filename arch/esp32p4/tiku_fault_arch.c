@@ -16,6 +16,9 @@
 #include "tiku_fault_arch.h"
 #include "tiku_esp32p4_regs.h"
 #include "kernel/memory/tiku_mem.h"
+#if defined(TIKU_CPU_CORES) && TIKU_CPU_CORES > 1
+#include "tiku_thread_arch.h"
+#endif
 
 #define FAULT_MAGIC 0x50344654u
 #define FAULT_VERSION 1u
@@ -135,7 +138,11 @@ void tiku_p4_fault_capture(uint32_t cause, uint32_t pc, uint32_t value,
                            uint32_t ra, uint32_t flags)
 {
     tiku_p4_fault_record_t record;
-    uint32_t sequence = tiku_p4_fault_last(&record) ? record.sequence : 0;
+    uint32_t sequence;
+#if defined(TIKU_CPU_CORES) && TIKU_CPU_CORES > 1
+    tiku_p4_cores_stall_others();          /* the report is this core's */
+#endif
+    sequence = tiku_p4_fault_last(&record) ? record.sequence : 0;
     record.magic = FAULT_MAGIC;
     record.version = FAULT_VERSION;
     record.sequence = sequence == UINT32_MAX ? sequence : sequence + 1;

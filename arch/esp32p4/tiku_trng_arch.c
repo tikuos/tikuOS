@@ -17,6 +17,8 @@
 #include "tiku_esp32p4_regs.h"
 #include "tiku_irq_arch.h"
 #include "tiku_systimer_arch.h"
+#include <hal/tiku_cpu.h>
+#include <hal/tiku_cpu_cores.h>
 #if TIKU_LPCORE_ENABLE
 #include "tiku_lpcore_arch.h"
 #define SAR_TAKE() tiku_p4_lpcore_sar_take()
@@ -103,6 +105,15 @@ void tiku_trng_arch_init(void)
     TIKU_P4_REG_WRITE(TIKU_P4_SOC_CLK2, TIKU_P4_REG_READ(TIKU_P4_SOC_CLK2) & ~32u);
     TIKU_P4_IRQ_RESTORE(state);
 }
+#if TIKU_CPU_CORES > 1
+/* A worker on another core may claim the SAR too: one core at a time. */
+#define CLAIM_ENTER(state) ((void)(state), tiku_atomic_enter())
+#define CLAIM_EXIT(state) tiku_atomic_exit()
+#else
+#define CLAIM_ENTER(state) ((state) = TIKU_P4_IRQ_SAVE())
+#define CLAIM_EXIT(state) TIKU_P4_IRQ_RESTORE(state)
+#endif
+
 int tiku_trng_arch_read_bytes(uint8_t *out, size_t length)
 {
     static const struct { uintptr_t address; uint32_t mask; } registers[] = {
@@ -114,17 +125,17 @@ int tiku_trng_arch_read_bytes(uint8_t *out, size_t length)
     };
     enum { REG_COUNT = sizeof registers / sizeof registers[0] };
     static const unsigned analog_regs[] = {0, 1, 9};
-    uint32_t saved[REG_COUNT], bytes[3], value, state;
+    uint32_t saved[REG_COUNT], bytes[3], value, state = 0;
     unsigned i, captured = 0;
     size_t at;
     int rc = TIKU_TRNG_ERR_TIMEOUT;
     if (!out || !length || length > 256) return TIKU_TRNG_ERR_INVALID;
     for (at = 0; at < length; at++) out[at] = 0;
     if (tiku_p4_in_isr()) return TIKU_TRNG_ERR_NOT_READY;
-    state = TIKU_P4_IRQ_SAVE();
+    CLAIM_ENTER(state);
     if ((TIKU_P4_REG_READ(TIKU_P4_SOC_CLK2) & 32u) ||
         (TIKU_P4_REG_READ(ADC_CLK_DIV) & 1u) || analog_idle()) {
-        TIKU_P4_IRQ_RESTORE(state);
+        CLAIM_EXIT(state);
         return TIKU_TRNG_ERR_NOT_READY;
     }
     SAR_TAKE();                            /* the LP agent's ADC jobs pause */
@@ -158,9 +169,9 @@ int tiku_trng_arch_read_bytes(uint8_t *out, size_t length)
     TIKU_P4_REG_WRITE(LP_ADC_MUX, saved[9] | (1u << 31));
     TIKU_P4_REG_WRITE(ADC_CTRL2, (100u << 12) | (1u << 11) | (1u << 24));
     /* The SAR clock gates exclude other ADC readers during conversion. */
-    TIKU_P4_IRQ_RESTORE(state);
+    CLAIM_EXIT(state);
     rc = collect(out, length);
-    state = TIKU_P4_IRQ_SAVE();
+    CLAIM_ENTER(state);
 done:
     if (TIKU_P4_REG_READ(ADC_CLK_DIV) & 1u) TIKU_P4_REG_WRITE(ADC_CTRL2, 0);
     for (i = 0; i < captured; i++)
@@ -174,7 +185,7 @@ done:
     SAR_GIVE();
     if (rc != TIKU_TRNG_OK)
         for (at = 0; at < length; at++) out[at] = 0;
-    TIKU_P4_IRQ_RESTORE(state);
+    CLAIM_EXIT(state);
     return rc;
 }
 int tiku_trng_arch_read_u32(uint32_t *out)

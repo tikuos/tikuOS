@@ -150,6 +150,10 @@ void tiku_thread_pin_kernel(tiku_thread_t *t);
 /** @brief Cores taking workers now: core 0 and the online cores after it. */
 uint8_t tiku_thread_cores_online(void);
 
+/** @brief 1 while @p core runs a worker or one is ready that may run there;
+ *         0 while nothing waits for it. */
+int tiku_thread_core_busy(uint8_t core);
+
 /**
  * @brief Take cores 0 to @p n - 1 into use and stop the rest.
  *

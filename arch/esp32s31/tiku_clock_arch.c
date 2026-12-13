@@ -13,6 +13,7 @@
 #include "tiku_clock_arch.h"
 #include <stddef.h>
 #include <stdint.h>
+#include <hal/tiku_cpu_cores.h>
 
 /* Register access, interrupt masking and the ROM's rate update; a host
  * model defines its own before including this file. */
@@ -132,6 +133,7 @@ int tiku_s31_clock_set(unsigned mhz)
 
     if (!tiku_s31_clock_offers(mhz)) return -1;
     if (mhz == clock_mhz) return 0;
+    tiku_cpu_cores_pause();
     state = TIKU_S31_IRQ_SAVE();
     /* The console sends what it holds first, as ESP-IDF waits for it. */
     for (i = 0; i < 20u * WAIT &&
@@ -146,6 +148,7 @@ int tiku_s31_clock_set(unsigned mhz)
     }
     TIKU_S31_ROM_CPU_MHZ(clock_mhz);
     TIKU_S31_IRQ_RESTORE(state);
+    tiku_cpu_cores_resume();
     return ok ? 0 : -1;
 }
 

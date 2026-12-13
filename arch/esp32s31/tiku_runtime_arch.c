@@ -139,6 +139,9 @@ void tiku_s31_report(const char *name, uint32_t value)
 void tiku_s31_fatal(const char *reason)
 {
     (void)irq_save();
+#if TIKU_CPU_CORES > 1
+    tiku_s31_cores_stall_others();         /* the report is this core's */
+#endif
     tiku_s31_puts("FAIL S31 ");
     tiku_s31_puts(reason);
     tiku_s31_puts("\n");
@@ -258,6 +261,12 @@ static uint32_t *dispatch(uint32_t *frame)
         REG(0x2038a010u) = 29u;
         return frame;
     }
+#if TIKU_CPU_CORES > 1
+    if ((id == SWITCH_IRQ || id == SIGNAL_IRQ) &&
+        __atomic_load_n(&tiku_s31_halt_request, __ATOMIC_ACQUIRE)) {
+        for (;;) __asm__ volatile ("wfi");         /* CPU1 has failed */
+    }
+#endif
     if (id == SWITCH_IRQ) {
         REG(CLIC(SWITCH_IRQ)) &= ~1u;
         return tiku_thread_switch(frame);

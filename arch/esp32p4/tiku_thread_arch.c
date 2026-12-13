@@ -49,6 +49,9 @@ static uint32_t *switch_context(uint32_t *frame)
 {
 #if TIKU_CPU_CORES > 1
     uint32_t request = TIKU_P4_CORE_REQUEST(tiku_cpu_core_id());
+    if (__atomic_load_n(&tiku_p4_halt_request, __ATOMIC_ACQUIRE)) {
+        for (;;) __asm__ volatile("wfi");          /* CPU1 has faulted */
+    }
     TIKU_P4_REG_WRITE(request, 0);
     (void)TIKU_P4_REG_READ(request);
 #else

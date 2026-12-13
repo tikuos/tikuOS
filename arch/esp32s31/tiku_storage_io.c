@@ -15,6 +15,7 @@
 #include <kernel/memory/tiku_nvm_meter.h>
 #include <kernel/cpu/tiku_watchdog.h>
 #include <kernel/threads/tiku_thread.h>
+#include <hal/tiku_cpu_cores.h>
 extern int esp_rom_spiflash_read(uint32_t address, uint32_t *buffer, int32_t length);
 extern int esp_rom_spiflash_write(uint32_t address, const uint32_t *buffer, int32_t length);
 extern int esp_rom_spiflash_erase_sector(uint32_t sector);
@@ -30,10 +31,12 @@ typedef struct {
     uint32_t data;
 } flash_state_t;
 
-/** @brief Mask interrupts and reserve both caches for flash register access. */
+/** @brief Hold the other cores, mask interrupts and reserve both caches for
+ *         flash register access. */
 static inline flash_state_t suspend_caches(void)
 {
     uint32_t irq;
+    tiku_cpu_cores_pause();
     __asm__ volatile("csrrc %0,mstatus,%1" : "=r"(irq) : "r"(8u) : "memory");
     uint32_t instruction = Cache_Suspend_L1_CORE0_ICache();
     uint32_t data = Cache_Suspend_L1_DCache();
@@ -47,6 +50,7 @@ static inline void resume_caches(flash_state_t saved)
     Cache_Resume_L1_DCache(saved.data);
     Cache_Resume_L1_CORE0_ICache(saved.instruction);
     __asm__ volatile("csrw mstatus,%0" :: "r"(irq) : "memory");
+    tiku_cpu_cores_resume();
 }
 
 #if (TIKU_S31_OWNED_FLASH + 0)

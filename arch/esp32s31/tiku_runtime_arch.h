@@ -39,6 +39,11 @@ static inline uint8_t tiku_s31_hart(void)
  *        (the local software interrupt and the other cores' signal).
  */
 void tiku_s31_switch_core_init(void);
+/** @brief Stop the other core for a fatal report: CPU1 by a hardware stall,
+ *         CPU0 by tiku_s31_halt_request, which its switch lines obey. */
+void tiku_s31_cores_stall_others(void);
+/** @brief Nonzero once CPU1 has failed: CPU0 halts at its next switch. */
+extern volatile uint8_t tiku_s31_halt_request;
 #else
 /** @brief Nonzero during the non-nested trap dispatcher. */
 extern volatile uint8_t tiku_s31_in_trap;

@@ -26,6 +26,10 @@
 #include "tiku_systimer_arch.h"
 #include "tiku_debug_arch.h"
 #include "tiku_watchdog_arch.h"
+#include <hal/tiku_cpu_cores.h>
+#if TIKU_CPU_CORES > 1
+#include <kernel/threads/tiku_thread.h>
+#endif
 #include <services/console/tiku_usb_serial_jtag.h>
 #if TIKU_LPCORE_ENABLE
 #include "tiku_lpagent_arch.h"
@@ -469,6 +473,7 @@ void tiku_p4_deep_sleep(uint64_t us)
     sar = tiku_lpagent_uses_sar();
 #endif
     console_drain(50U);
+    tiku_cpu_cores_pause();                /* this sleep ends in a reset */
     (void)TIKU_P4_IRQ_SAVE();
 
     /* Off the CPLL first: it powers down with the HP domain. */
@@ -526,6 +531,7 @@ uint32_t tiku_p4_light_sleep(uint64_t us)
     unsigned mhz = (unsigned)(tiku_cpu_mclk_hz() / 1000000UL);
     uint64_t t0;
 
+    tiku_cpu_cores_pause();
     s = TIKU_P4_IRQ_SAVE();
 
     /* The PMU moves the system clock to the crystal asleep and leaves it
@@ -575,6 +581,7 @@ uint32_t tiku_p4_light_sleep(uint64_t us)
     tiku_watchdog_arch_resume(1);
     (void)tiku_p4_clock_set_mhz(mhz);
     TIKU_P4_IRQ_RESTORE(s);
+    tiku_cpu_cores_resume();
     return cause;
 }
 
@@ -595,6 +602,10 @@ void tiku_p4_light_idle(void)
      * LIGHT_IDLE_MIN_US, idle in wfi. */
     if (now == 0ULL || tiku_serial_jtag_rx_ready() ||
         tiku_serial_jtag_pending() != 0U ||
+#if TIKU_CPU_CORES > 1
+        /* A sleep would hold CPU1's work: it runs while CPU1 has some. */
+        tiku_thread_core_busy(1u) ||
+#endif
         due < now + LIGHT_IDLE_MIN_US * 16ULL) {
         __asm__ volatile("wfi" ::: "memory");
         return;

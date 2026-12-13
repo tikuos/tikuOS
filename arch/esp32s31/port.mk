@@ -238,8 +238,8 @@ include compat/posix/posix.mk
 S31_SRCS += $(POSIX_SRCS)
 S31_FLAGS += $(POSIX_FLAGS)
 endif
-# TIKU_CPU_CORES=2 gives CPU1 to worker threads.  Storage, PSRAM and the
-# radio need CPU1 paused, which this build has not got: kernel-test only.
+# TIKU_CPU_CORES=2 gives CPU1 to worker threads in the kernel test; the other
+# RAM profiles stay on CPU0.
 TIKU_CPU_CORES ?= 1
 ifeq ($(TIKU_CPU_CORES),2)
 ifneq ($(S31_PROFILE),kernel-test)

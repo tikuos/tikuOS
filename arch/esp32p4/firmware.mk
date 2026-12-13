@@ -51,9 +51,16 @@ SRCS += kernel/vfs/tree/tiku_vfs_tree_psram_p4.c
 ifeq ($(TIKU_THREADS_ENABLE),1)
 SRCS += kernel/threads/tiku_thread.c arch/esp32p4/tiku_thread_arch.c
 endif
-# Flash, cache and sleep need CPU1 paused before it may run workers here.
-ifneq ($(filter-out 1,$(TIKU_CPU_CORES)),)
-$(error The P4 firmware runs on CPU0 only: TIKU_CPU_CORES=2 is the RAM kernel test's)
+# TIKU_CPU_CORES=2 gives CPU1 to worker threads; flash, map, clock and sleep
+# changes hold it still (tiku_cpu_cores_pause()).
+ifeq ($(TIKU_CPU_CORES),2)
+ifneq ($(TIKU_THREADS_ENABLE),1)
+$(error TIKU_CPU_CORES=2 needs TIKU_THREADS_ENABLE=1)
+endif
+CFLAGS += -DTIKU_CPU_CORES=2
+SRCS += hal/tiku_cpu_cores.c arch/esp32p4/tiku_cpu_cores_arch.c
+else ifneq ($(filter-out 1,$(TIKU_CPU_CORES)),)
+$(error TIKU_CPU_CORES must be 1 or 2 on the ESP32-P4)
 endif
 
 # The LP core payload (arch/esp32p4/lpcore/), opt-in: built with this

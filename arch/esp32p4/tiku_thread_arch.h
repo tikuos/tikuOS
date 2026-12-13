@@ -40,5 +40,10 @@ void tiku_p4_reent_leave(void);
  * @return 0, or -1 on core 0 or when the line cannot be claimed
  */
 int tiku_p4_switch_core_init(void);
+/** @brief Stop the other core for a fault report: CPU1 by a hardware stall,
+ *         CPU0 by tiku_p4_halt_request, which its switch interrupt obeys. */
+void tiku_p4_cores_stall_others(void);
+/** @brief Nonzero once CPU1 has faulted: CPU0 halts at its next switch. */
+extern volatile uint8_t tiku_p4_halt_request;
 #endif
 #endif

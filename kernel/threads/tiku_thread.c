@@ -229,12 +229,23 @@ int tiku_thread_in_kernel(void)
  */
 uint32_t *tiku_thread_switch(uint32_t *old_sp)
 {
+#if TIKU_CPU_CORES > 1
+    /* A pause holds an additional core here; the held time is no one's. */
+    uint32_t held = tiku_thread_arch_cycles();
+    tiku_cpu_core_hold();
+    held = tiku_thread_arch_cycles() - held;
+#endif
     uint8_t core = tiku_cpu_core_id();
     uint32_t now = tiku_thread_arch_cycles();
     unsigned long long tenure = (uint32_t)(now - s_tenure_start[core]);
     tiku_thread_t *next = (tiku_thread_t *)0;
     uint8_t i;
 
+#if TIKU_CPU_CORES > 1
+    if (held <= tenure) {
+        tenure -= held;
+    }
+#endif
     SHARED_ENTER();
     /* Account + park the outgoing context. */
     if (s_current[core] == (tiku_thread_t *)0) {
@@ -1002,6 +1013,23 @@ static int core_runs_worker(uint8_t core)
     runs = s_current[core] != (tiku_thread_t *)0;
     tiku_atomic_exit();
     return runs;
+}
+
+int tiku_thread_core_busy(uint8_t core)
+{
+    int busy;
+    uint8_t i;
+
+    if (core >= TIKU_CPU_CORES) {
+        return 0;
+    }
+    tiku_atomic_enter();
+    busy = s_current[core] != (tiku_thread_t *)0;
+    for (i = 0; !busy && i < TIKU_THREADS_MAX; i++) {
+        busy = worker_runnable(s_threads[i]) && worker_fits(s_threads[i], core);
+    }
+    tiku_atomic_exit();
+    return busy;
 }
 
 /**

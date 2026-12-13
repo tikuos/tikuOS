@@ -391,7 +391,8 @@ CORES_CHECKS = (
     "CPU1 wakes a waiting kernel at once", "placed spinners start",
     "CPU1 offline: workers continue on CPU0",
     "CPU1 online again: workers back on CPU1", "back-to-back online changes",
-    "placed spinners joined",
+    "a pause holds CPU1's workers", "placed spinners joined",
+    "a pause holds CPU1 waiting for the lock",
     "worker slots released after cores",
 )
 
@@ -484,7 +485,8 @@ def fault_bytes(record):
                        0, 0, 0, record["crc"])
 
 
-def validate_fault(data, cause=3, flags=0, kernel_test=False, prefix=b"TRAP"):
+def validate_fault(data, cause=3, flags=0, kernel_test=False, prefix=b"TRAP",
+                   hart=0):
     """Require one complete, checksummed record with the expected exception context."""
     pattern = prefix + b"".join(b" " + name.encode() + rb"=0x([0-9a-f]{8})"
                                 for name in FAULT_FIELDS) + rb"\r?\n"
@@ -499,7 +501,7 @@ def validate_fault(data, cause=3, flags=0, kernel_test=False, prefix=b"TRAP"):
                 (RAM_START + 144 <= sp < limit or stack_top - 4096 + 144 <= sp <= stack_top))
     if (record["cause"] & 0x80000FFF != cause or not RAM_START <= pc < limit or
             pc % 2 or record["flags"] != flags or not valid_sp or
-            record["hart"] != 0 or record["version"] != 1 or not record["sequence"] or
+            record["hart"] != hart or record["version"] != 1 or not record["sequence"] or
             record["status"] & 8 or record["crc"] != zlib.crc32(fault_bytes(record)[4:60]) or
             b"FAIL:" in data or b"ESP-ROM:" in data):
         raise ValueError("unexpected fault context, checksum or reset")
@@ -528,12 +530,16 @@ def capture_command(wire, log, command, seconds=2):
 
 
 def check_faults(wire, log, esptool, image, seconds, kernel_test):
-    """Inject five exceptions, verify retained bytes in ROM, then reload and query."""
+    """Inject five exceptions, and on a two-core image a breakpoint on CPU1,
+    verify retained bytes in ROM, then reload and query."""
     capture_command(wire, log, b"d")
     validate_fault_clear(capture_command(wire, log, b"D"))
-    for sequence, (command, cause, flags) in enumerate(FAULT_CASES, 1):
+    cases = [(command, cause, flags, 0) for command, cause, flags in FAULT_CASES]
+    if kernel_test == 2:
+        cases.append((b"c", 3, 0, 1))
+    for sequence, (command, cause, flags, hart) in enumerate(cases, 1):
         record = validate_fault(capture_command(wire, log, command),
-                                cause, flags, kernel_test)
+                                cause, flags, kernel_test, hart=hart)
         if record["sequence"] != sequence:
             raise ValueError("fault record sequence did not advance")
         esp = connect_rom(esptool, wire)
@@ -545,7 +551,7 @@ def check_faults(wire, log, esptool, image, seconds, kernel_test):
         esptool.load_ram(esp, image)
         capture(wire, seconds, log, kernel_test)
         replay = validate_fault(capture_command(wire, log, b"d"), cause, flags,
-                                kernel_test, b"P4FAULT")
+                                kernel_test, b"P4FAULT", hart)
         if replay != record:
             raise ValueError("fault record changed across RAM reload")
         line = f"PASS: fault {command.decode()} retained across ROM reset and RAM reload\n"
@@ -724,7 +730,7 @@ def main():
     parser.add_argument("--seconds", type=float, default=5)
     parser.add_argument("--reopen", type=int, default=2)
     parser.add_argument("--fault-check", action="store_true",
-                        help="inject five faults; reset/reload RAM and verify retained records")
+                        help="inject five faults (six with one on CPU1 in a two-core image); reset/reload RAM and verify retained records")
     parser.add_argument("--no-reset", action="store_true",
                         help="connect to an already waiting ROM loader without resetting")
     parser.add_argument("--watchdog-check", action="store_true",

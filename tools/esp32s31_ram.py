@@ -89,8 +89,8 @@ CORES_MARKER = b"TIKU-S31-CORES-v1:2"
 
 def check_kernel_result(data, elapsed, cores=1):
     """Require completed worker and kernel assertions with a two-second run;
-    a two-core image adds 16 checks of CPU1 against the kernel on CPU0."""
-    count = b"checks=0x00000022\r\n" if cores == 2 else b"checks=0x00000012\r\n"
+    a two-core image adds 18 checks of CPU1 against the kernel on CPU0."""
+    count = b"checks=0x00000024\r\n" if cores == 2 else b"checks=0x00000012\r\n"
     required = (b"TIKU S31 kernel test v1\r\n", b"failures=0x00000000\r\n",
                 count, b"worker_a=0x00000040\r\n",
                 b"worker_b=0x00000040\r\n", b"PASS S31 kernel test\r\n")

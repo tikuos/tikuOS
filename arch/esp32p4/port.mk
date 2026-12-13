@@ -187,8 +187,8 @@ P4_LIBS := -Wl,--start-group -lc -lnosys -lgcc -Wl,--end-group
 P4_CAPTURE_ARGS := --kernel-test
 P4_LINKER := arch/esp32p4/devices/esp32p4_kernel_ram.ld
 endif
-# TIKU_CPU_CORES=2 gives CPU1 to worker threads.  Flash, XIP, PSRAM and
-# storage need CPU1 paused, which this build has not got: kernel-test only.
+# TIKU_CPU_CORES=2 gives CPU1 to worker threads in the plain kernel test; the
+# flash, XIP, PSRAM and storage qualification images stay on CPU0.
 TIKU_CPU_CORES ?= 1
 ifeq ($(TIKU_CPU_CORES),2)
 ifneq ($(P4_PROFILE):$(P4_FLASH_WRITE_TEST):$(P4_XIP_TEST):$(P4_PSRAM_TEST):$(P4_STORAGE_TEST),kernel-test:0:0:0:0)

@@ -16,6 +16,7 @@
 #include "tiku_pmu_arch.h"
 #include "tiku_irq_arch.h"
 #include "tiku_esp32p4_regs.h"
+#include <hal/tiku_cpu_cores.h>
 
 static int pll_ready;
 
@@ -50,6 +51,7 @@ int tiku_p4_clock_set_mhz(unsigned mhz)
     if (mhz != 40u && mhz != TIKU_P4_CPLL_MHZ / 4u &&
         mhz != TIKU_P4_CPLL_MHZ / 2u && mhz != TIKU_P4_CPLL_MHZ) return -1;
     if (mhz != 40u && !pll_ready) return -1;
+    tiku_cpu_cores_pause();
     /* The follower slows before the CPU does and then takes the clock the
      * CPU ended on, which is the crystal after a failed switch. */
     if (clock_follower && mhz < current_mhz()) clock_follower(mhz);
@@ -85,5 +87,6 @@ int tiku_p4_clock_set_mhz(unsigned mhz)
 done:
     TIKU_P4_IRQ_RESTORE(state);
     if (clock_follower) clock_follower(current_mhz());
+    tiku_cpu_cores_resume();
     return result;
 }
