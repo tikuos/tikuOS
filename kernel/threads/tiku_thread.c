@@ -91,6 +91,17 @@ static uint32_t s_tenure_start[TIKU_CPU_CORES];
 /** @brief Stack-canary violations seen at switch time. */
 static volatile uint16_t s_canary_faults;
 
+/* Another core's switch changes the workers' states and counters, so on a
+ * multi-core build the switch and every read of them outside an atomic
+ * section take one; on one core they take none. */
+#if TIKU_CPU_CORES > 1
+#define SHARED_ENTER() tiku_atomic_enter()
+#define SHARED_EXIT()  tiku_atomic_exit()
+#else
+#define SHARED_ENTER() ((void)0)
+#define SHARED_EXIT()  ((void)0)
+#endif
+
 #if TIKU_CPU_CORES > 1
 /** @brief Cores taking workers: 0 to s_online - 1, each running. */
 static volatile uint8_t s_online = 1u;
@@ -180,6 +191,17 @@ static void wake_due(void)
     }
 }
 
+/** @brief @p t's state, read under the lock on a multi-core build. */
+static tiku_thread_state_t state_of(const tiku_thread_t *t)
+{
+    tiku_thread_state_t s;
+
+    SHARED_ENTER();
+    s = t->state;
+    SHARED_EXIT();
+    return s;
+}
+
 /*---------------------------------------------------------------------------*/
 /* THE SWITCH                                                                */
 /*---------------------------------------------------------------------------*/
@@ -213,6 +235,7 @@ uint32_t *tiku_thread_switch(uint32_t *old_sp)
     tiku_thread_t *next = (tiku_thread_t *)0;
     uint8_t i;
 
+    SHARED_ENTER();
     /* Account + park the outgoing context. */
     if (s_current[core] == (tiku_thread_t *)0) {
         s_home_cycles[core] += tenure;
@@ -257,12 +280,14 @@ uint32_t *tiku_thread_switch(uint32_t *old_sp)
         /* Core 0: the kernel, by priority or as the idle-capable fallback.
          * An additional core: its idle loop. */
         s_current[core] = (tiku_thread_t *)0;
+        SHARED_EXIT();
         return s_home_sp[core];
     }
 
     next->state = TIKU_THREAD_RUNNING;
     next->switches++;
     s_current[core] = next;
+    SHARED_EXIT();
     return next->sp;
 }
 
@@ -396,7 +421,7 @@ int tiku_thread_join(tiku_thread_t *t)
     tiku_cpu_idle_enter_t wfi = tiku_cpu_idle_hook(TIKU_CPU_IDLE_LIGHT);
 #endif
 
-    if (t == (tiku_thread_t *)0 || t->state == TIKU_THREAD_UNUSED) {
+    if (t == (tiku_thread_t *)0 || state_of(t) == TIKU_THREAD_UNUSED) {
         return -1;
     }
     /* Kernel-context wait: repeatedly hand the CPU to the workers.
@@ -404,7 +429,7 @@ int tiku_thread_join(tiku_thread_t *t)
      * this loop re-checks at tick granularity.  A worker waiting on a
      * call is served here: the scheduler's dispatch does not run until
      * this returns. */
-    while (t->state != TIKU_THREAD_DONE) {
+    while (state_of(t) != TIKU_THREAD_DONE) {
         (void)tiku_thread_call_service();
         tiku_atomic_enter();
         if (tiku_thread_worker_ready()) {
@@ -416,7 +441,7 @@ int tiku_thread_join(tiku_thread_t *t)
          * interrupt ends the idle wait. */
         else if (t->state != TIKU_THREAD_DONE && !tiku_thread_call_pending() &&
                  wfi != (tiku_cpu_idle_enter_t)0) {
-            wfi();
+            tiku_atomic_idle(wfi);
         }
 #endif
         tiku_atomic_exit();
@@ -431,12 +456,22 @@ int tiku_thread_join(tiku_thread_t *t)
 
 unsigned long long tiku_thread_cycles(const tiku_thread_t *t)
 {
-    return (t != (const tiku_thread_t *)0) ? t->cycles : s_home_cycles[0];
+    unsigned long long c;
+
+    SHARED_ENTER();
+    c = (t != (const tiku_thread_t *)0) ? t->cycles : s_home_cycles[0];
+    SHARED_EXIT();
+    return c;
 }
 
 uint16_t tiku_thread_switches(const tiku_thread_t *t)
 {
-    return (t != (const tiku_thread_t *)0) ? t->switches : 0u;
+    uint16_t n;
+
+    SHARED_ENTER();
+    n = (t != (const tiku_thread_t *)0) ? t->switches : 0u;
+    SHARED_EXIT();
+    return n;
 }
 
 int tiku_thread_worker_ready(void)
@@ -447,11 +482,14 @@ int tiku_thread_worker_ready(void)
     tiku_atomic_enter();
     wake_due();
     tiku_atomic_exit();
+    SHARED_ENTER();
     for (i = 0; i < TIKU_THREADS_MAX; i++) {
         if (worker_runnable(s_threads[i]) && worker_fits(s_threads[i], core)) {
+            SHARED_EXIT();
             return 1;
         }
     }
+    SHARED_EXIT();
     return 0;
 }
 
@@ -493,6 +531,7 @@ int tiku_thread_next_deadline(unsigned long *at)
     int found = 0;
     uint8_t i;
 
+    SHARED_ENTER();
     for (i = 0; i < TIKU_THREADS_MAX; i++) {
         tiku_thread_t *t = s_threads[i];
 
@@ -506,6 +545,7 @@ int tiku_thread_next_deadline(unsigned long *at)
             }
         }
     }
+    SHARED_EXIT();
     if (found && TIKU_CLOCK_LT((tiku_clock_time_t)*at, now)) {
         *at = now;                      /* already due: no sleep at all */
     }
@@ -526,14 +566,15 @@ tiku_thread_t *tiku_thread_get(uint8_t i)
 
 tiku_thread_state_t tiku_thread_state(const tiku_thread_t *t)
 {
-    return (t != (const tiku_thread_t *)0) ? t->state : TIKU_THREAD_DONE;
+    return (t != (const tiku_thread_t *)0) ? state_of(t) : TIKU_THREAD_DONE;
 }
 
 int tiku_thread_is_done(const tiku_thread_t *t)
 {
     /* A NULL/never-started worker reads as done so an await can't hang. */
-    return (t == (const tiku_thread_t *)0) || (t->state == TIKU_THREAD_DONE) ||
-           (t->state == TIKU_THREAD_UNUSED);
+    return (t == (const tiku_thread_t *)0) ||
+           (state_of(t) == TIKU_THREAD_DONE) ||
+           (state_of(t) == TIKU_THREAD_UNUSED);
 }
 
 int tiku_thread_await(tiku_thread_t *t, struct tiku_process *p)
@@ -665,7 +706,7 @@ int tiku_thread_wait(tiku_waitq_t *q, unsigned long ticks)
             if (tiku_thread_worker_ready()) {
                 tiku_thread_kernel_block();
             } else if (wfi != (tiku_cpu_idle_enter_t)0) {
-                wfi();
+                tiku_atomic_idle(wfi);
             }
             tiku_atomic_exit();
             tiku_atomic_enter();
@@ -851,7 +892,12 @@ uint8_t tiku_thread_call_service(void)
 
 int tiku_thread_call_pending(void)
 {
-    return s_calls != (thread_call_t *)0;
+    int pending;
+
+    SHARED_ENTER();
+    pending = s_calls != (thread_call_t *)0;
+    SHARED_EXIT();
+    return pending;
 }
 
 /*---------------------------------------------------------------------------*/
@@ -873,19 +919,24 @@ void tiku_thread_kernel_block(void)
 void tiku_thread_kernel_wake(void)
 {
 #if TIKU_CPU_CORES > 1
+    tiku_atomic_enter();
     if (s_started && tiku_cpu_core_id() != 0u) {
-        /* Core 0 may be waiting in the kernel already ready, in a wait or a
-         * join that only an interrupt ends. */
+        /* Even when ready: core 0 may be in a wait or a join that only an
+         * interrupt ends. */
         s_kernel_ready = 1;
         tiku_cpu_core_signal(0u);
-        return;
+    } else if (s_started && !s_kernel_ready) {
+        s_kernel_ready = 1;
+        tiku_thread_arch_pend();
     }
-#endif
+    tiku_atomic_exit();
+#else
     if (!s_started || s_kernel_ready) {
         return;
     }
     s_kernel_ready = 1;
     tiku_thread_arch_pend();
+#endif
 }
 
 #if TIKU_CPU_CORES > 1
@@ -894,12 +945,14 @@ void tiku_thread_tick(void)
 {
     uint8_t c;
 
+    tiku_atomic_enter();
     wake_due();
     for (c = 1u; c < s_online; c++) {
         if (s_current[c] != (tiku_thread_t *)0) {
             tiku_cpu_core_signal(c);
         }
     }
+    tiku_atomic_exit();
 }
 
 /*---------------------------------------------------------------------------*/
@@ -940,6 +993,17 @@ uint8_t tiku_thread_cores_online(void)
     return s_online;
 }
 
+/** @brief Does @p core run a worker? */
+static int core_runs_worker(uint8_t core)
+{
+    int runs;
+
+    tiku_atomic_enter();
+    runs = s_current[core] != (tiku_thread_t *)0;
+    tiku_atomic_exit();
+    return runs;
+}
+
 /**
  * @brief Start or stop additional cores until cores 0 to @p n - 1 are online.
  *
@@ -973,7 +1037,7 @@ static int cores_apply(uint8_t n)
         s_online = c;
         tiku_atomic_exit();
         tiku_cpu_core_signal(c);
-        while (s_current[c] != (tiku_thread_t *)0) {
+        while (core_runs_worker(c)) {
         }
         tiku_cpu_core_stop(c);
     }

@@ -8,7 +8,8 @@
  * tiku_cpu_cores.h - the identical main cores a port gives to worker threads.
  *
  * Core 0 runs the kernel thread and every interrupt; an additional core runs
- * worker threads only (kernel/threads/tiku_thread.h places them).
+ * worker threads only (kernel/threads/tiku_thread.h places them).  Atomic
+ * sections there take one lock between the cores (hal/tiku_cpu_cores.c).
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -17,12 +18,14 @@
 #define TIKU_CPU_CORES_H_
 
 #include <stdint.h>
+#include <hal/tiku_cpu.h>                  /* tiku_cpu_idle_enter_t */
 
 /**
  * @brief Main cores built in: core 0 and the additional cores after it.
  *
- * With 1 the calls below are inline constants and no multi-core code is
- * built; a port that defines more implements the four calls.
+ * With 1 the calls below are inline and no multi-core code is built; a port
+ * that defines more implements the seven calls declared for it and builds
+ * hal/tiku_cpu_cores.c.
  */
 #ifndef TIKU_CPU_CORES
 #define TIKU_CPU_CORES 1
@@ -52,15 +55,46 @@ void tiku_cpu_core_signal(uint8_t core);
 int tiku_cpu_core_start(uint8_t core);
 
 /**
- * @brief Stop additional core @p core, which is in its idle loop.
+ * @brief Stop additional core @p core, which runs no worker.
+ *
+ * Returns once the core is stopped in its idle loop, outside any atomic
+ * section; a switch it is taking finishes first.
+ *
  * @note Core 0, kernel thread only; tiku_cpu_core_start() releases it again.
  */
 void tiku_cpu_core_stop(uint8_t core);
+
+/**
+ * @brief Mask the calling core's interrupts.
+ * @return The state tiku_cpu_core_irq_restore() puts back
+ * @note The port's half of the atomic section in hal/tiku_cpu_cores.c.
+ */
+uint32_t tiku_cpu_core_irq_save(void);
+
+/** @brief Put back the interrupt state tiku_cpu_core_irq_save() returned. */
+void tiku_cpu_core_irq_restore(uint32_t state);
+
+/** @brief Report @p reason and halt the calling core; does not return. */
+void tiku_cpu_core_fatal(const char *reason) __attribute__((noreturn));
+
+/**
+ * @brief Run idle entry @p enter with the lock between the cores given up.
+ *
+ * Interrupts stay masked, so @p enter returns at the calling core's next
+ * pending interrupt, a signal from another core included; the lock is taken
+ * again before this returns.
+ *
+ * @note Inside exactly one tiku_atomic_enter() of the calling core.
+ */
+void tiku_atomic_idle(tiku_cpu_idle_enter_t enter);
 
 #else
 
 /** @brief Index of the calling core: always 0 on a one-core build. */
 static inline uint8_t tiku_cpu_core_id(void) { return 0u; }
+
+/** @brief Run idle entry @p enter inside the caller's atomic section. */
+static inline void tiku_atomic_idle(tiku_cpu_idle_enter_t enter) { enter(); }
 
 #endif
 

@@ -25,6 +25,7 @@
 #include "kernel/memory/tiku_reclaim_internal.h"
 #include "../timers/tiku_htimer.h"
 #include <hal/tiku_cpu.h>
+#include <hal/tiku_cpu_cores.h>           /* idle without the cores' lock */
 #include <kernel/cpu/tiku_hang.h>          /* check-in watchdog heartbeat */
 #include <kernel/memory/tiku_nvm_sync.h>   /* interval sync points */
 #if defined(TIKU_THREADS_ENABLE) && TIKU_THREADS_ENABLE
@@ -239,7 +240,7 @@ void tiku_sched_loop(void)
 
                 idle_count++;
                 if (idle_hook != (tiku_sched_idle_hook_t)0) {
-                    idle_hook();
+                    tiku_atomic_idle(idle_hook);
                 }
                 if (stretched) {
                     tiku_clock_tickless_end();
