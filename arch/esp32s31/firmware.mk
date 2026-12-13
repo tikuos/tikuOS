@@ -14,6 +14,10 @@ SRCS += $(addprefix arch/esp32s31/,tiku_runtime_arch.c tiku_clock_arch.c \
     tiku_mpu_arch.c tiku_storage_arch.c tiku_storage_io.c tiku_trng_arch.c tiku_region_arch.c \
     tiku_image_desc.c tiku_thread_sample.c tiku_i2c_arch.c tiku_spi_arch.c)
 SRCS += kernel/threads/tiku_thread.c
+# Storage, PSRAM and the radio need CPU1 paused before it may run workers.
+ifneq ($(filter-out 1,$(TIKU_CPU_CORES)),)
+$(error The S31 standard build runs on CPU0 only: TIKU_CPU_CORES=2 is the RAM kernel test's)
+endif
 SRCS += kernel/vfs/tree/tiku_vfs_tree_random.c
 # TIKU_MEDIA_FS_ENABLE=1 adds the media filesystem on the Korvo-1's SD card
 # over SPI2 (tiku_sdcard_arch.c); the other boards have no card slot.

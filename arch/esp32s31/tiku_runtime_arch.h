@@ -22,8 +22,27 @@
 #endif
 #ifndef __ASSEMBLER__
 #include <stdint.h>
+#if defined(TIKU_CPU_CORES) && TIKU_CPU_CORES > 1
+/** @brief Each core's flag: nonzero during its non-nested trap dispatcher. */
+extern volatile uint8_t tiku_s31_in_trap_core[TIKU_CPU_CORES];
+/** @brief The calling core's index (mhartid). */
+static inline uint8_t tiku_s31_hart(void)
+{
+    uint32_t hart;
+    __asm__ volatile ("csrr %0, mhartid" : "=r" (hart));
+    return (uint8_t)hart;
+}
+/** @brief Nonzero during the calling core's non-nested trap dispatcher. */
+#define tiku_s31_in_trap (tiku_s31_in_trap_core[tiku_s31_hart()])
+/**
+ * @brief On an additional core: its C-library states and its switch lines
+ *        (the local software interrupt and the other cores' signal).
+ */
+void tiku_s31_switch_core_init(void);
+#else
 /** @brief Nonzero during the non-nested trap dispatcher. */
 extern volatile uint8_t tiku_s31_in_trap;
+#endif
 /** @brief Initialize or reclaim the C-library state for a worker slot. */
 void tiku_s31_reent_init(uint8_t slot);
 /** @brief Initialize CPU0 clocks, interrupt routing and the system timer. */

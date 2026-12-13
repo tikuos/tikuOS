@@ -57,7 +57,7 @@ endif
 CROSS_COMPILE ?= riscv32-esp-elf-
 PYTHON ?= python3
 S31_CC := $(CROSS_COMPILE)gcc
-S31_DIR := build/esp32s31/$(if $(filter esp32s31_korvo1,$(BOARD)),,$(BOARD)/)$(S31_PROFILE)
+S31_DIR := build/esp32s31/$(if $(filter esp32s31_korvo1,$(BOARD)),,$(BOARD)/)$(S31_PROFILE)$(if $(filter 2,$(TIKU_CPU_CORES)),-2core)
 S31_ARCH := -march=rv32imafc_zicsr_zifencei -mabi=ilp32f
 S31_FLAGS := $(S31_ARCH) -Os -g3 -Wall -Wextra -Werror \
     -Wno-missing-field-initializers -ffreestanding -fno-builtin \
@@ -237,6 +237,18 @@ ifeq ($(TIKU_POSIX_ENABLE),1)
 include compat/posix/posix.mk
 S31_SRCS += $(POSIX_SRCS)
 S31_FLAGS += $(POSIX_FLAGS)
+endif
+# TIKU_CPU_CORES=2 gives CPU1 to worker threads.  Storage, PSRAM and the
+# radio need CPU1 paused, which this build has not got: kernel-test only.
+TIKU_CPU_CORES ?= 1
+ifeq ($(TIKU_CPU_CORES),2)
+ifneq ($(S31_PROFILE),kernel-test)
+$(error TIKU_CPU_CORES=2 needs S31_PROFILE=kernel-test)
+endif
+S31_FLAGS += -DTIKU_CPU_CORES=2
+S31_SRCS += hal/tiku_cpu_cores.c arch/esp32s31/tiku_cpu_cores_arch.c
+else ifneq ($(TIKU_CPU_CORES),1)
+$(error TIKU_CPU_CORES must be 1 or 2 on the ESP32-S31)
 endif
 S31_SRCS := $(sort $(S31_SRCS))
 S31_ASM := arch/esp32s31/tiku_crt_arch.S

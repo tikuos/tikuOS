@@ -84,11 +84,18 @@ def check_result(data, elapsed):
             and elapsed is not None and 0.9 < elapsed < 1.1)
 
 
-def check_kernel_result(data, elapsed):
-    """Require completed worker and kernel assertions with a two-second run."""
+CORES_MARKER = b"TIKU-S31-CORES-v1:2"
+
+
+def check_kernel_result(data, elapsed, cores=1):
+    """Require completed worker and kernel assertions with a two-second run;
+    a two-core image adds 16 checks of CPU1 against the kernel on CPU0."""
+    count = b"checks=0x00000022\r\n" if cores == 2 else b"checks=0x00000012\r\n"
     required = (b"TIKU S31 kernel test v1\r\n", b"failures=0x00000000\r\n",
-                b"checks=0x00000012\r\n", b"worker_a=0x00000040\r\n",
+                count, b"worker_a=0x00000040\r\n",
                 b"worker_b=0x00000040\r\n", b"PASS S31 kernel test\r\n")
+    if cores == 2:
+        required += (CORES_MARKER + b"\r\n",)
     return (all(marker in data for marker in required) and b"FAIL" not in data
             and elapsed is not None and 1.8 < elapsed < 2.2)
 
@@ -512,6 +519,9 @@ def main():
         raise ValueError("requires esptool==5.6.0")
     data = args.image.read_bytes()
     validate_image(LoadFirmwareImage("esp32s31", data), radio=args.radio_os_test or args.phy_test or args.media_test)
+    cores = 2 if data.count(CORES_MARKER) == 1 else 1
+    if data.count(CORES_MARKER) > 1 or (cores == 2 and not args.kernel_test):
+        raise ValueError("the two-core marker belongs to one kernel-test image")
     if args.media_test:
         mode = (b"S31_MEDIA_READ_ONLY", b"S31_MEDIA_CREATE", b"S31_MEDIA_VERIFY_DELETE")[args.media_phase]
         if mode not in data:
@@ -568,7 +578,8 @@ def main():
                            check_shell_result if args.shell_test else
                            check_board_result if args.board_test else
                            check_posix_result if args.posix_test else
-                           check_kernel_result if args.kernel_test else check_result)
+                           (lambda received, elapsed: check_kernel_result(received, elapsed, cores))
+                           if args.kernel_test else check_result)
                 passed = (check_media_result(received,args.media_phase) if args.media_test else
                           check_display_result(received, elapsed, args.display_soak_seconds)
                           if args.display_test else

@@ -7,6 +7,9 @@
  *
  * tiku_runtime_arch.c - S31 crystal clocks, CLIC, workers and kernel timers.
  *
+ * With more than one core hal/tiku_cpu_cores.c holds the atomic sections, and
+ * a core's switch also runs on the other cores' "from CPU" signal.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
 #include "tiku_runtime_arch.h"
@@ -15,6 +18,7 @@
 #include "tiku_uart_arch.h"
 #include "tiku_watchdog_arch.h"
 #include <hal/tiku_cpu.h>
+#include <hal/tiku_cpu_cores.h>
 #include <hal/tiku_crit_hal.h>
 #include <hal/tiku_wake_hal.h>
 #include <kernel/timers/tiku_htimer.h>
@@ -35,6 +39,13 @@
 #define ALARM_IRQ 18u
 #define SWITCH_IRQ 3u
 #define UART_IRQ 19u
+#if TIKU_CPU_CORES > 1
+/* Another core's signal: "from CPU" source 65 + n, raised by bit 0 of the
+ * register below, is routed to this line of core n. */
+#define SIGNAL_IRQ 16u
+#define FROM_CPU(core) (0x20586010u + 4u * (core))
+#define CORE_MAP(core, source) (0x20585000u + 0x800u * (core) + 4u * (source))
+#endif
 /* UART0 counts the 40 MHz crystal: CLKDIV holds the divisor in sixteenths, the
  * whole part in bits 11:0 and the fraction in bits 23:20. */
 #define UART_DIV16 (TIKU_DEVICE_XOSC_HZ * 16UL / TIKU_BOARD_UART_BAUD)
@@ -43,14 +54,25 @@
 #endif
 #define COUNTER_MASK ((1ULL << 52) - 1u)
 
+#if TIKU_CPU_CORES > 1
+volatile uint8_t tiku_s31_in_trap_core[TIKU_CPU_CORES];
+/* Core c > 0 at index c - 1: its selected state, its interrupt state and its
+ * idle loop's state.  Core 0 selects through _impure_ptr. */
+static struct _reent *other_now[TIKU_CPU_CORES - 1];
+static struct _reent other_interrupt[TIKU_CPU_CORES - 1];
+static struct _reent other_idle[TIKU_CPU_CORES - 1];
+#else
 volatile uint8_t tiku_s31_in_trap;
+#endif
 static struct _reent workers[TIKU_THREADS_MAX], interrupt_reent;
 static struct _reent *kernel_reent;
 static uint8_t reent_ready[TIKU_THREADS_MAX];
 static uint8_t rx_ring[1024];
 static volatile uint16_t rx_head, rx_tail, rx_overruns;
+#if !(TIKU_CPU_CORES > 1)
 static unsigned nesting;
 static uint32_t outer_state;
+#endif
 static volatile uint32_t ticks, timer_irqs;
 static uint64_t deadline, seconds_epoch, tick_epoch;
 static unsigned long seconds_base;
@@ -123,15 +145,26 @@ void tiku_s31_fatal(const char *reason)
     for (;;) __asm__ volatile ("wfi");
 }
 
+#if TIKU_CPU_CORES > 1
+/* The UPDATE-then-VALID handshake and the epoch pair are shared by the
+ * cores: one core at a time. */
+#define SHARED_ENTER(state) ((void)(state), tiku_atomic_enter())
+#define SHARED_EXIT(state) tiku_atomic_exit()
+#else
+#define SHARED_ENTER(state) ((state) = irq_save())
+#define SHARED_EXIT(state) irq_restore(state)
+#endif
+
 uint64_t tiku_s31_time(void)
 {
-    uint32_t state = irq_save();
+    uint32_t state = 0;
+    SHARED_ENTER(state);
     REG(TIMER + 4u) = 1u << 30;
     for (unsigned i = 0; i < 4096u; i++) {
         if (REG(TIMER + 4u) & (1u << 29)) {
             uint32_t lo = REG(TIMER + 0x44u);
             uint32_t hi = REG(TIMER + 0x40u) & 0xfffffu;
-            irq_restore(state);
+            SHARED_EXIT(state);
             return ((uint64_t)hi << 32) | lo;
         }
     }
@@ -229,6 +262,17 @@ static uint32_t *dispatch(uint32_t *frame)
         REG(CLIC(SWITCH_IRQ)) &= ~1u;
         return tiku_thread_switch(frame);
     }
+#if TIKU_CPU_CORES > 1
+    if (id == SIGNAL_IRQ) {
+        REG(FROM_CPU(tiku_s31_hart())) = 0;
+        (void)REG(FROM_CPU(tiku_s31_hart()));
+        return tiku_thread_switch(frame);
+    }
+    if (tiku_s31_hart() != 0u) {
+        tiku_s31_report("irq", id);
+        tiku_s31_fatal("interrupt on a worker core");
+    }
+#endif
     if (id == TICK_IRQ) {
         REG(TIMER + 0x6cu) = 1;
         timer_irqs++;
@@ -257,6 +301,26 @@ static uint32_t *dispatch(uint32_t *frame)
     tiku_s31_fatal("unclaimed interrupt");
 }
 
+#if TIKU_CPU_CORES > 1
+uint32_t *tiku_s31_trap(uint32_t *frame)
+{
+    uint8_t core = tiku_s31_hart();
+
+    tiku_s31_in_trap_core[core] = 1;
+    if (core != 0u) other_now[core - 1u] = &other_interrupt[core - 1u];
+    else _impure_ptr = &interrupt_reent;
+    frame = dispatch(frame);
+    tiku_thread_t *thread = tiku_thread_self();
+    if (core != 0u) {
+        other_now[core - 1u] = thread == NULL ? &other_idle[core - 1u]
+                                              : &workers[thread->slot];
+    } else {
+        _impure_ptr = thread == NULL ? kernel_reent : &workers[thread->slot];
+    }
+    tiku_s31_in_trap_core[core] = 0;
+    return frame;
+}
+#else
 uint32_t *tiku_s31_trap(uint32_t *frame)
 {
     tiku_s31_in_trap = 1;
@@ -267,6 +331,7 @@ uint32_t *tiku_s31_trap(uint32_t *frame)
     tiku_s31_in_trap = 0;
     return frame;
 }
+#endif
 
 void tiku_s31_reent_init(uint8_t slot)
 {
@@ -276,6 +341,53 @@ void tiku_s31_reent_init(uint8_t slot)
     reent_ready[slot] = 1;
 }
 
+#if TIKU_CPU_CORES > 1
+/** @brief Return the C-library state the calling core selected. */
+struct _reent *__getreent(void)
+{
+    uint8_t core = tiku_s31_hart();
+
+    return core == 0u ? _impure_ptr : other_now[core - 1u];
+}
+
+/* Atomic sections are hal/tiku_cpu_cores.c's; these are its port calls. */
+uint32_t tiku_cpu_core_irq_save(void) { return irq_save(); }
+void tiku_cpu_core_irq_restore(uint32_t state)
+{
+    if (state & 8u) irq_restore(8u);
+    else (void)irq_save();
+}
+void tiku_cpu_core_fatal(const char *reason) { tiku_s31_fatal(reason); }
+uint8_t tiku_cpu_core_id(void) { return tiku_s31_hart(); }
+
+void tiku_cpu_core_signal(uint8_t core)
+{
+    if (core == tiku_s31_hart()) {
+        REG(CLIC(SWITCH_IRQ)) |= 1u;
+    } else {
+        REG(FROM_CPU(core)) = 1u;
+        (void)REG(FROM_CPU(core));
+    }
+}
+
+void tiku_s31_switch_core_init(void)
+{
+    uint8_t core = tiku_s31_hart();
+
+    if (core == 0u || core >= TIKU_CPU_CORES) tiku_s31_fatal("worker core");
+    _REENT_INIT_PTR(&other_interrupt[core - 1u]);
+    _REENT_INIT_PTR(&other_idle[core - 1u]);
+    other_now[core - 1u] = &other_idle[core - 1u];
+    for (unsigned i = 0; i < 48; i++) REG(CLIC(i)) &= ~256u;
+    REG(0x10800000u) = (REG(0x10800000u) & ~30u) | 6u;
+    REG(0x10800008u) = 0;
+    for (unsigned i = 0; i < 169u; i++) REG(CORE_MAP(core, i)) = 0;
+    REG(FROM_CPU(core)) = 0;
+    REG(CORE_MAP(core, 65u + core)) = SIGNAL_IRQ;
+    REG(CLIC(SIGNAL_IRQ)) = 0x3fc00100u;
+    REG(CLIC(SWITCH_IRQ)) = 0x3fc20100u;
+}
+#else
 /** @brief Return the C-library state selected for the running context. */
 struct _reent *__getreent(void) { return _impure_ptr; }
 
@@ -290,6 +402,7 @@ void tiku_atomic_exit(void)
     if (!nesting) tiku_s31_fatal("atomic underflow");
     if (--nesting == 0) irq_restore(outer_state);
 }
+#endif
 
 void tiku_cpu_irq_enable(void) { irq_restore(8); }
 void tiku_cpu_irq_disable(void) { (void)irq_save(); }
@@ -308,8 +421,20 @@ int tiku_cpu_idle_mode_wakes_on_tick(tiku_cpu_idle_mode_t mode)
     return 1;
 }
 
+#if TIKU_CPU_CORES > 1
+/** @brief Enable the local software interrupt used by the worker scheduler
+ *         and route the other cores' signal to core 0. */
+void tiku_thread_arch_boot(void)
+{
+    REG(FROM_CPU(0u)) = 0;
+    REG(CORE_MAP(0u, 65u)) = SIGNAL_IRQ;
+    REG(CLIC(SIGNAL_IRQ)) = 0x3fc00100u;
+    REG(CLIC(SWITCH_IRQ)) = 0x3fc20100u;
+}
+#else
 /** @brief Enable the local software interrupt used by the worker scheduler. */
 void tiku_thread_arch_boot(void) { REG(CLIC(SWITCH_IRQ)) = 0x3fc20100u; }
+#endif
 /** @brief Request a worker switch when machine interrupts are enabled. */
 void tiku_thread_arch_pend(void) { REG(CLIC(SWITCH_IRQ)) |= 1u; }
 /** @brief Read the wrapping CPU cycle counter. */
@@ -433,18 +558,20 @@ uint64_t tiku_clock_arch_usec(void)
 }
 unsigned long tiku_clock_arch_seconds(void)
 {
-    uint32_t state = irq_save();
+    uint32_t state = 0;
+    SHARED_ENTER(state);
     unsigned long value = seconds_base +
         (unsigned long)(((tiku_s31_time() - seconds_epoch) & COUNTER_MASK) / 16000000u);
-    irq_restore(state);
+    SHARED_EXIT(state);
     return value;
 }
 void tiku_clock_arch_set_seconds(unsigned long seconds)
 {
-    uint32_t state = irq_save();
+    uint32_t state = 0;
+    SHARED_ENTER(state);
     seconds_epoch = tiku_s31_time();
     seconds_base = seconds;
-    irq_restore(state);
+    SHARED_EXIT(state);
 }
 void tiku_clock_arch_delay(unsigned int us)
 {
