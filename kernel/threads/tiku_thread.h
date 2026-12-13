@@ -150,9 +150,45 @@ void tiku_thread_pin_kernel(tiku_thread_t *t);
 /** @brief Cores taking workers now: core 0 and the online cores after it. */
 uint8_t tiku_thread_cores_online(void);
 
+/** @brief The count tiku_thread_cores_set_online() last set (all cores until
+ *         then); the cores reach it once the first worker has started. */
+uint8_t tiku_thread_cores_chosen(void);
+
 /** @brief 1 while @p core runs a worker or one is ready that may run there;
  *         0 while nothing waits for it. */
 int tiku_thread_core_busy(uint8_t core);
+
+/** @brief What a core does now. */
+typedef enum {
+    TIKU_THREAD_CORE_OFF  = 0,   /**< Offline: stopped or never started  */
+    TIKU_THREAD_CORE_IDLE = 1,   /**< Online, in its idle loop or kernel */
+    TIKU_THREAD_CORE_RUN  = 2    /**< Online, running a worker           */
+} tiku_thread_core_state_t;
+
+/** @brief @p core's state; OFF for a core that does not exist. */
+tiku_thread_core_state_t tiku_thread_core_state(uint8_t core);
+
+/** @brief Cycles @p core has spent running workers, as their switches
+ *         charged them. */
+unsigned long long tiku_thread_core_cycles(uint8_t core);
+
+/** @brief The core running @p t, or -1 while it is off every core. */
+int tiku_thread_core_of(const tiku_thread_t *t);
+
+/**
+ * @brief Take the online count saved by tiku_thread_online_save(), if a
+ *        whole one was, as the count the first worker start brings online.
+ * @note At boot, before the first tiku_thread_start(); builds that keep
+ *       durable data only (kernel/threads/tiku_thread_online.c).
+ */
+void tiku_thread_online_boot(void);
+
+/**
+ * @brief tiku_thread_cores_set_online(@p n), then keep @p n for the next boot.
+ * @return 0, or -1 when the count is refused or not saved
+ * @note Kernel thread only.
+ */
+int tiku_thread_online_save(uint8_t n);
 
 /**
  * @brief Take cores 0 to @p n - 1 into use and stop the rest.

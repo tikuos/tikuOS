@@ -674,7 +674,8 @@ static TIKU_RETAINED tiku_vfs_node_t
  * @brief Read handler for /proc/threads: one line per occupied worker slot.
  *
  * Each line is "<slot> <state> <cycles> <switches>", state being one of
- * unused|ready|run|done|blocked; "none" when no slot is occupied.
+ * unused|ready|run|done|blocked, and with more than one core " <core>", the
+ * core running it or "-"; "none" when no slot is occupied.
  */
 static int proc_threads_read(char *buf, size_t max)
 {
@@ -693,10 +694,25 @@ static int proc_threads_read(char *buf, size_t max)
             continue;
         }
         s = (unsigned)tiku_thread_state(t);
+#if TIKU_CPU_CORES > 1
+        {
+            int core = tiku_thread_core_of(t);
+            char on[4] = "-";
+
+            if (core >= 0) {
+                (void)snprintf(on, sizeof on, "%d", core);
+            }
+            n += snprintf(buf + n, room, "%u %s %llu %u %s\n", (unsigned)i,
+                          (s < sizeof st / sizeof st[0]) ? st[s] : "unknown",
+                          (unsigned long long)tiku_thread_cycles(t),
+                          (unsigned)tiku_thread_switches(t), on);
+        }
+#else
         n += snprintf(buf + n, room, "%u %s %llu %u\n", (unsigned)i,
                       (s < sizeof st / sizeof st[0]) ? st[s] : "unknown",
                       (unsigned long long)tiku_thread_cycles(t),
                       (unsigned)tiku_thread_switches(t));
+#endif
     }
     if (n == 0) {
         n = snprintf(buf, max, "none\n");

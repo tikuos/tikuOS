@@ -87,6 +87,10 @@ static unsigned long long s_home_cycles[TIKU_CPU_CORES];
 /** @brief Each core's cycle-counter snapshot at its last switch.  The counter
  *  is the core's own. */
 static uint32_t s_tenure_start[TIKU_CPU_CORES];
+#if TIKU_CPU_CORES > 1
+/** @brief Cycles each core has charged to the workers it ran. */
+static unsigned long long s_work_cycles[TIKU_CPU_CORES];
+#endif
 
 /** @brief Stack-canary violations seen at switch time. */
 static volatile uint16_t s_canary_faults;
@@ -253,6 +257,9 @@ uint32_t *tiku_thread_switch(uint32_t *old_sp)
         s_home_sp[core] = old_sp;
     } else {
         s_current[core]->cycles += tenure;
+#if TIKU_CPU_CORES > 1
+        s_work_cycles[core] += tenure;
+#endif
         s_current[core]->sp = old_sp;
         if (s_current[core]->state == TIKU_THREAD_RUNNING) {
             s_current[core]->state = TIKU_THREAD_READY;
@@ -1004,6 +1011,11 @@ uint8_t tiku_thread_cores_online(void)
     return s_online;
 }
 
+uint8_t tiku_thread_cores_chosen(void)
+{
+    return s_online_target;
+}
+
 /** @brief Does @p core run a worker? */
 static int core_runs_worker(uint8_t core)
 {
@@ -1030,6 +1042,49 @@ int tiku_thread_core_busy(uint8_t core)
     }
     tiku_atomic_exit();
     return busy;
+}
+
+tiku_thread_core_state_t tiku_thread_core_state(uint8_t core)
+{
+    tiku_thread_core_state_t state = TIKU_THREAD_CORE_OFF;
+
+    if (core >= TIKU_CPU_CORES) {
+        return state;
+    }
+    tiku_atomic_enter();
+    if (core == 0u || core < s_online) {
+        state = s_current[core] != (tiku_thread_t *)0 ? TIKU_THREAD_CORE_RUN
+                                                      : TIKU_THREAD_CORE_IDLE;
+    }
+    tiku_atomic_exit();
+    return state;
+}
+
+unsigned long long tiku_thread_core_cycles(uint8_t core)
+{
+    unsigned long long c = 0ull;
+
+    if (core < TIKU_CPU_CORES) {
+        tiku_atomic_enter();
+        c = s_work_cycles[core];
+        tiku_atomic_exit();
+    }
+    return c;
+}
+
+int tiku_thread_core_of(const tiku_thread_t *t)
+{
+    int found = -1;
+    uint8_t c;
+
+    tiku_atomic_enter();
+    for (c = 0u; t != (const tiku_thread_t *)0 && c < TIKU_CPU_CORES; c++) {
+        if (s_current[c] == t) {
+            found = (int)c;
+        }
+    }
+    tiku_atomic_exit();
+    return found;
 }
 
 /**

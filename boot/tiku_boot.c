@@ -41,6 +41,10 @@
 #include "kernel/memory/tiku_mem.h"
 #include "kernel/timers/tiku_clock.h"
 #include "kernel/scheduler/tiku_sched.h"
+#include <hal/tiku_cpu_cores.h>
+#if TIKU_CPU_CORES > 1 && (TIKU_THREADS_ENABLE + 0)
+#include "kernel/threads/tiku_thread.h"
+#endif
 #if TIKU_IPC_ENABLE
 #include "tiku_boot_ipc.h"
 #endif
@@ -133,6 +137,10 @@ tiku_cpu_full_init(unsigned int cpu_freq)
      * the clock and peripherals start.  On Nordic the call does nothing: that
      * port picks its rate earlier, from RRAM. */
     tiku_cpu_freq_boot_apply();
+#if TIKU_CPU_CORES > 1 && (TIKU_THREADS_ENABLE + 0)
+    /* The online core count /sys/cpu/online saved, before a worker starts. */
+    tiku_thread_online_boot();
+#endif
 
     /* Peripheral initialization stage */
     current_boot_stage = TIKU_BOOT_STAGE_PERIPHERALS;

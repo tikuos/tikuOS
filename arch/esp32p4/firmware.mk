@@ -58,7 +58,8 @@ ifneq ($(TIKU_THREADS_ENABLE),1)
 $(error TIKU_CPU_CORES=2 needs TIKU_THREADS_ENABLE=1)
 endif
 CFLAGS += -DTIKU_CPU_CORES=2
-SRCS += hal/tiku_cpu_cores.c arch/esp32p4/tiku_cpu_cores_arch.c
+SRCS += hal/tiku_cpu_cores.c arch/esp32p4/tiku_cpu_cores_arch.c \
+    kernel/threads/tiku_thread_online.c
 else ifneq ($(filter-out 1,$(TIKU_CPU_CORES)),)
 $(error TIKU_CPU_CORES must be 1 or 2 on the ESP32-P4)
 endif

@@ -74,6 +74,13 @@
 #include "tiku_vfs_tree_usb.h"
 #endif
 #include "tiku_vfs_tree_watch.h"
+#include <hal/tiku_cpu_cores.h>
+#if TIKU_CPU_CORES > 1 && (TIKU_THREADS_ENABLE + 0)
+#include <kernel/threads/tiku_thread.h>   /* /sys/cpu/online, core1/ */
+#define SYS_CPU_CORES 1
+#else
+#define SYS_CPU_CORES 0
+#endif
 #include "tiku.h"
 #include <kernel/timers/tiku_clock.h>
 #include <kernel/cpu/tiku_common.h>
@@ -844,6 +851,52 @@ static int cpu_mode_read(char *buf, size_t max)
     return snprintf(buf, max, "%s\n", tiku_cpu_freq_change_mode());
 }
 
+#if SYS_CPU_CORES
+/** @brief Read handler for /sys/cpu/cores: the main cores built in. */
+static int cpu_cores_read(char *buf, size_t max)
+{
+    return snprintf(buf, max, "%u\n", (unsigned)TIKU_CPU_CORES);
+}
+
+/** @brief Read handler for /sys/cpu/online: the cores chosen for workers,
+ *         in use from the first worker start. */
+static int cpu_online_read(char *buf, size_t max)
+{
+    return snprintf(buf, max, "%u\n", (unsigned)tiku_thread_cores_chosen());
+}
+
+/** @brief Take one core count 1..cores into use and keep it for the next
+ *         boot. */
+static int cpu_online_write(const char *buf, size_t len)
+{
+    if (len && buf[len - 1] == '\n') len--;
+    if (len != 1 || buf[0] < '1' || buf[0] > (char)('0' + TIKU_CPU_CORES)) {
+        return -1;
+    }
+    return tiku_thread_online_save((uint8_t)(buf[0] - '0'));
+}
+
+/** @brief Read handler for /sys/cpu/core1/state: off, idle or run. */
+static int cpu_core1_state_read(char *buf, size_t max)
+{
+    static const char *const names[] = { "off", "idle", "run" };
+
+    return snprintf(buf, max, "%s\n", names[tiku_thread_core_state(1u)]);
+}
+
+/** @brief Read handler for /sys/cpu/core1/cycles: cycles spent on workers. */
+static int cpu_core1_cycles_read(char *buf, size_t max)
+{
+    return snprintf(buf, max, "%llu\n", tiku_thread_core_cycles(1u));
+}
+
+/** /sys/cpu/core1 directory table */
+static const tiku_vfs_node_t sys_cpu_core1_children[] = {
+    { "state",  TIKU_VFS_FILE, cpu_core1_state_read,  NULL, NULL, 0 },
+    { "cycles", TIKU_VFS_FILE, cpu_core1_cycles_read, NULL, NULL, 0 },
+};
+#endif
+
 #if defined(PLATFORM_NORDIC) || defined(PLATFORM_RP2350) || \
     defined(PLATFORM_AMBIQ) || defined(PLATFORM_MSP430) || \
     defined(PLATFORM_STM32N6) || defined(PLATFORM_RA8P1) || \
@@ -1251,6 +1304,13 @@ static const tiku_vfs_node_t sys_cpu_children[] = {
     { "freq_target", TIKU_VFS_FILE, cpu_target_read, CPU_TARGET_WRITE,
       NULL, 0, &desc_freq, NULL, TIKU_VFS_CAP_SYS },
     { "freq_change_mode", TIKU_VFS_FILE, cpu_mode_read, NULL, NULL, 0 },
+#if SYS_CPU_CORES
+    { "cores", TIKU_VFS_FILE, cpu_cores_read, NULL, NULL, 0 },
+    { "online", TIKU_VFS_FILE, cpu_online_read, cpu_online_write, NULL, 0,
+      NULL, NULL, TIKU_VFS_CAP_SYS },
+    { "core1", TIKU_VFS_DIR, NULL, NULL, sys_cpu_core1_children,
+      sizeof sys_cpu_core1_children / sizeof sys_cpu_core1_children[0] },
+#endif
 };
 
 /** /sys/sched directory table */

@@ -18,7 +18,8 @@ SRCS += kernel/threads/tiku_thread.c
 # changes hold it still (tiku_cpu_cores_pause()).
 ifeq ($(TIKU_CPU_CORES),2)
 CFLAGS += -DTIKU_CPU_CORES=2
-SRCS += hal/tiku_cpu_cores.c arch/esp32s31/tiku_cpu_cores_arch.c
+SRCS += hal/tiku_cpu_cores.c arch/esp32s31/tiku_cpu_cores_arch.c \
+    kernel/threads/tiku_thread_online.c
 else ifneq ($(filter-out 1,$(TIKU_CPU_CORES)),)
 $(error TIKU_CPU_CORES must be 1 or 2 on the ESP32-S31)
 endif
