@@ -51,8 +51,10 @@ SRCS += kernel/vfs/tree/tiku_vfs_tree_psram_p4.c
 ifeq ($(TIKU_THREADS_ENABLE),1)
 SRCS += kernel/threads/tiku_thread.c arch/esp32p4/tiku_thread_arch.c
 endif
-# TIKU_CPU_CORES=2 gives CPU1 to worker threads; flash, map, clock and sleep
-# changes hold it still (tiku_cpu_cores_pause()).
+# CPU1 runs worker threads (TIKU_CPU_CORES=2, the default with threads);
+# flash, map, clock and sleep changes hold it still (tiku_cpu_cores_pause()).
+# TIKU_CPU_CORES=1 builds the CPU0-only image.
+TIKU_CPU_CORES ?= $(if $(filter 1,$(TIKU_THREADS_ENABLE)),2,1)
 ifeq ($(TIKU_CPU_CORES),2)
 ifneq ($(TIKU_THREADS_ENABLE),1)
 $(error TIKU_CPU_CORES=2 needs TIKU_THREADS_ENABLE=1)

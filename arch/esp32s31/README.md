@@ -1,11 +1,12 @@
 # ESP32-S31 native port
 
-The port runs native TikuOS on CPU0 of the ESP32-S31, silicon revision 0.0,
+The port runs native TikuOS on the ESP32-S31, silicon revision 0.0,
 on two boards: the ESP32-S31-Korvo-1 (`BOARD=esp32s31_korvo1`, the default)
 and the ESP32-S31-Function-CoreBoard-1 (`BOARD=esp32s31_function_coreboard1`,
 [below](#esp32-s31-function-coreboard-1)). It builds for `rv32imafc_zicsr_zifencei` with the single-float ABI
-`ilp32f`. CPU, memory, system and APB clocks initially use the 40 MHz crystal. HP1 is
-stalled and LP execution is disabled. The kernel-test linker uses 64 KiB of HP SRAM,
+`ilp32f`. CPU, memory, system and APB clocks initially use the 40 MHz crystal. HP1
+(CPU1) is stalled until a two-core build's first worker start releases it, and LP
+execution is disabled. The kernel-test linker uses 64 KiB of HP SRAM,
 including a 4 KiB kernel stack; it rejects persistent and retained sections.
 
 `S31_CPU_MHZ` sets the boot rate: 40 (the default, the crystal), or 80, 160
@@ -96,7 +97,8 @@ board's factory partition holds 1 MiB, the TikuOS layout's 4,032 KiB.
 
 Checked on a silicon 0.0 board through its CP2102N.  Loaded into RAM by
 `tools/esp32s31_ram.py`: `kernel-test` (18 of 18 checks in each of three
-runs, codec identity 0x8311 at 100 and 400 kHz), `shell`, `psram-test`,
+runs, codec identity 0x8311 at 100 and 400 kHz; 36 of 36 with
+`TIKU_CPU_CORES=2`, the workers on CPU1), `shell`, `psram-test`,
 `memory-test`, `watchdog-test` and `posix-test`.  From flash by
 `tools/esp32s31_flash.py --baud 230400` (on macOS the CP2102N lost bytes at
 higher rates), against a 16 MiB backup of the factory flash: `flash-shell` 5 of
@@ -125,7 +127,11 @@ The Makefile finds the Espressif RISC-V toolchain as for the other ESP32 ports;
 image is `build/esp32s31/main/<board>/main.bin`, an application for the
 board's second-stage bootloader at `0x10000`, linked by `radio_flash.ld` unless
 an application's manifest names another script. CPU0 boots at `S31_CPU_MHZ` and PSRAM runs at
-`S31_PSRAM_MHZ`, 40 and 20 MHz by default. The image
+`S31_PSRAM_MHZ`, 40 and 20 MHz by default. The kernel runs on CPU0 and worker
+threads on CPU1 (`TIKU_CPU_CORES=2`, the default; `TIKU_CPU_CORES=1` builds the
+CPU0-only image); storage writes and clock changes hold CPU1 still
+(`tiku_cpu_cores_pause()`), the radio library's tasks stay on CPU0, and
+`/sys/cpu/online` takes CPU1 out of use and back, across reboots. The image
 contains worker threads, the shell on UART0, the VFS, durable `/data` and the
 PSRAM tier; its application descriptor names the project `tikuos`. UART0 runs
 at 115200 unless `UART_BAUD=` names another rate; the divisor comes from the

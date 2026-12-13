@@ -14,8 +14,10 @@ SRCS += $(addprefix arch/esp32s31/,tiku_runtime_arch.c tiku_clock_arch.c \
     tiku_mpu_arch.c tiku_storage_arch.c tiku_storage_io.c tiku_trng_arch.c tiku_region_arch.c \
     tiku_image_desc.c tiku_thread_sample.c tiku_i2c_arch.c tiku_spi_arch.c)
 SRCS += kernel/threads/tiku_thread.c
-# TIKU_CPU_CORES=2 gives CPU1 to worker threads; storage writes and clock
-# changes hold it still (tiku_cpu_cores_pause()).
+# CPU1 runs worker threads (TIKU_CPU_CORES=2, the default); storage writes
+# and clock changes hold it still (tiku_cpu_cores_pause()).  TIKU_CPU_CORES=1
+# builds the CPU0-only image.
+TIKU_CPU_CORES ?= 2
 ifeq ($(TIKU_CPU_CORES),2)
 CFLAGS += -DTIKU_CPU_CORES=2
 SRCS += hal/tiku_cpu_cores.c arch/esp32s31/tiku_cpu_cores_arch.c \

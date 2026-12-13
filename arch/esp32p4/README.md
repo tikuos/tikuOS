@@ -80,14 +80,16 @@ under `/sys/audio/mic`.
 
 ## Normal firmware
 
-`P4_PROFILE=firmware` builds native CPU0 TikuOS with the shell, VFS, BASIC,
+`P4_PROFILE=firmware` builds native TikuOS with the shell, VFS, BASIC,
 integer workers, flash-backed `/data`, durable mirrors, clock preferences,
 paired flash execution and automatic attachment of the fitted 32 MiB PSRAM.
 It supports the Olimex ESP32-P4-PC and the DFRobot FireBeetle 2 ESP32-P4
 (`BOARD=firebeetle2_esp32p4`, below), both with silicon v1.3 and ROM ECO2.
-CPU1 remains parked, and so does the LP core unless the build links its
-payload (`TIKU_LPCORE_ENABLE=1`, below). No FreeRTOS or ESP-IDF runtime is
-linked.
+The kernel runs on CPU0 and worker threads on CPU1 (`TIKU_CPU_CORES=2`, the
+default; `TIKU_CPU_CORES=1` builds the CPU0-only image with CPU1 parked);
+`kernel/threads/AGENTS.md` has the rules. The LP core stays parked unless the
+build links its payload (`TIKU_LPCORE_ENABLE=1`, below). No FreeRTOS or
+ESP-IDF runtime is linked.
 
 ```sh
 make MCU=esp32p4 P4_PROFILE=firmware \
@@ -107,7 +109,8 @@ I2C driver code and constants also execute from flash, along with MIPI
 power initialization and DW-GDMA channel setup. The
 rest of the kernel, cache/flash controller operations and their dependencies
 execute from internal SRAM; a flash operation runs there with interrupts
-masked, so no flash-resident code runs during one. The profile uses a 16 KiB
+masked and CPU1 held in internal SRAM (`tiku_cpu_cores_pause()`), so no
+flash-resident code runs during one. The profile uses a 16 KiB
 foreground stack and a separate 2 KiB interrupt stack. PMP entry 0, locked at
 boot, faults any access below 4 KB; PMA entries 0 and 1 hold the durable span
 (`.persistent`, the SRAM working copy of the flash mirror) read-only outside a
@@ -1247,7 +1250,9 @@ the complete firmware profile, or physical cold-start behavior.
 
 `P4_PROFILE=kernel-test` selects a separate storage-free image that links the
 portable process, scheduler, timer, critical-window and worker implementations.
-CPU0 runs at 360 MHz; CPU1 and the LP core remain parked. Do not pass `MINIMAL`
+CPU0 runs at 360 MHz and the LP core stays parked; so does CPU1 unless
+`TIKU_CPU_CORES=2` gives it the workers (`build/esp32p4/kernel-test-2core/`).
+Do not pass `MINIMAL`
 or enable ordinary firmware features with this profile.
 The toolchain must provide newlib headers and `libc`/`libnosys` for `ilp32f`.
 
@@ -1274,7 +1279,13 @@ start/join/reuse, register preservation, preemption, kernel priority, cycle
 budgets, queue waits/timeouts, stack canaries, WFI wakeup and errno isolation
 between the kernel, workers and interrupts. The FPU and the PIE vector
 unit are on; `fpu-p4`, `pie-p4` and the threads category check their state
-across interrupts and worker switches.
+across interrupts and worker switches. With `TIKU_CPU_CORES=2` command `k`
+runs 107 assertions, the workers on CPU1: the added ones cover AMO and LR/SC
+adds across the cores, the lock against the interrupt mask alone, posts and
+calls from CPU1, CPU1's guards, FPU and cycle count, timer reads from both
+cores, a join that CPU1 wakes, 20 online changes and 500 back to back, and
+pauses with and without the lock held. `--fault-check` then adds a
+breakpoint on CPU1, reported as hart 1.
 Memory checks cover both SRAM spans, full-range address-dependent patterns,
 alignment, arenas, pools, workspace aliases, non-LIFO release, coalescing,
 stale handles, metadata exhaustion, software stack guards, secure wiping and
