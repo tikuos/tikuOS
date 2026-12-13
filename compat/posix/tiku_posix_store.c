@@ -36,6 +36,10 @@
 
 typedef char store_stage_check[(TIKU_POSIX_STORE_FDS <= 32) ? 1 : -1];
 
+#if TIKU_TFS_ROTATE
+#error "TIKU_POSIX_STORE requires a nonrotating file store (TIKU_TFS_ROTATE=0)"
+#endif
+
 /* A descriptor of the store.  The tables are touched only on the kernel
  * thread, inside a call. */
 typedef struct {
