@@ -138,6 +138,10 @@ void tiku_thread_arch_boot(void)
     /* Cycle counter for per-thread accounting (DWT, or the shim's own). */
     thread_cycles_init();
 
+#ifdef TIKU_THREAD_ARCH_BOOT_HOOK
+    TIKU_THREAD_ARCH_BOOT_HOOK();
+#endif
+
     thread_migrate_to_psp((uint32_t)&s_isr_stack[512]);
 }
 
@@ -187,9 +191,16 @@ uint32_t *tiku_thread_arch_frame_init(uint32_t *stack_top,
 /* CONTEXT SWITCH                                                            */
 /*---------------------------------------------------------------------------*/
 
-/** Defined in kernel/threads/tiku_thread.c: parks the outgoing context and
+/** Defined in kernel/threads/tiku_thread.c (or a shim wrapper when
+ *  TIKU_THREAD_ARCH_SWITCH is defined): parks the outgoing context and
  *  returns the sp of the one to run next. */
 extern uint32_t *tiku_thread_switch(uint32_t *old_sp);
+
+#ifndef TIKU_THREAD_ARCH_SWITCH
+#define TIKU_THREAD_ARCH_SWITCH tiku_thread_switch
+#endif
+#define TIKU_THREAD_STR_(x) #x
+#define TIKU_THREAD_STR(x)  TIKU_THREAD_STR_(x)
 
 /**
  * @brief PendSV handler (strong override of the vector's weak alias).
@@ -208,7 +219,7 @@ void TIKU_THREAD_ARCH_PENDSV(void)
         "it     eq                       \n"
         "vstmdbeq r0!, {s16-s31}         \n"
         "stmdb  r0!, {r4-r11, lr}        \n"
-        "bl     tiku_thread_switch       \n"
+        "bl     " TIKU_THREAD_STR(TIKU_THREAD_ARCH_SWITCH) "\n"
         "ldmia  r0!, {r4-r11, lr}        \n"
         "tst    lr, #0x10                \n"
         "it     eq                       \n"

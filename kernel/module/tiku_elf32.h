@@ -5,7 +5,8 @@
  *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
  *
- * tiku_elf32.h - load a trusted RV32 shared object from a stable byte reader.
+ * tiku_elf32.h - load a trusted RV32 or ARM Thumb-2 shared object from a
+ * stable byte reader.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -30,7 +31,7 @@ typedef struct {
 typedef struct {
     void *ctx;
     /** Reserve contiguous image and scratch bytes. Supply the write mapping
-     * and the aligned RV32 execution address. Zero indicates success. */
+     * and the aligned execution address. Zero indicates success. */
     int (*reserve)(void *ctx, uint32_t bytes, uint32_t alignment,
                    uint8_t **write_map, uint32_t *address);
     /** Return zero for an unavailable name or a call to a data object. */
@@ -50,9 +51,9 @@ enum {
     TIKU_ELF_RELOCATION, TIKU_ELF_MEMORY, TIKU_ELF_IO
 };
 
-/** Load a little-endian RV32 ILP32F ET_DYN with RX and RW segments.
- * Supply a stable reader, an empty image and a target valid through unload.
- * A failed load releases its reservation and leaves the image empty. */
+/** Load a little-endian RV32 ILP32F or ARM EABI v5 hard-float ET_DYN with
+ * RX and RW segments from a stable reader into an empty image. A failed load
+ * releases its reservation and leaves the image empty. */
 int tiku_elf32_load(const tiku_elf_reader_t *reader, const tiku_elf_contract_t *contract,
                     const tiku_elf_target_t *target, tiku_elf_image_t *image);
 /** Release a loaded image once its code and data have no live users. */
