@@ -105,8 +105,8 @@ per-platform semantics and the NVM region layout.
 - Commit as the repository's configured identity with plain `git commit`;
   no `-c user.email=` override.
 - Before `git commit`, present the subject, author and body and wait for
-  approval.  Push only when asked.  Check `git branch -r --contains`
-  before amending.
+  approval.  An approval commits and pushes together unless the user asks
+  not to push.  Check `git branch -r --contains` before amending.
 - Each nested checkout (`TikuBench/`, `tikukits/`, `tinymcp/`,
   `applications/`, `drivers/`, `experiment/`) is its own repository: commit
   inside it.
