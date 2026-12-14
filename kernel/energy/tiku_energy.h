@@ -10,13 +10,19 @@ struct tiku_process;
 // Maximum number of tasks that can wait on energy simultaneously. This is a fixed size array, so it should be kept small.
 #define TIKU_ENERGY_MAX_WAITERS 8
 
+// Maximum number of tasks that can be labeled Critical and will never be paused.
+#define TIKU_ENERGY_MAX_CRITICAL 8
+
 /* Use inside a process, continue if voltage >= mv, else pause until it is. 
 Paused processes only re check when it gets an event */
 #define TIKU_PROCESS_WAIT_ENERGY(mv)                                    \
     do {                                                                \
-        if (tiku_energy_mv() < (mv)) {                                  \
+        if (!tiku_energy_is_critical(TIKU_PROCESS_CURRENT()) &&         \
+            tiku_energy_mv() < (mv)) {                                  \
             tiku_energy_wait_register(TIKU_PROCESS_CURRENT(), (mv));    \
-            TIKU_PROCESS_WAIT_EVENT_UNTIL(tiku_energy_mv() >= (mv));    \
+            TIKU_PROCESS_WAIT_EVENT_UNTIL(                              \
+                tiku_energy_is_critical(TIKU_PROCESS_CURRENT()) ||      \
+                tiku_energy_mv() >= (mv));                              \
             tiku_energy_wait_unregister(TIKU_PROCESS_CURRENT());        \
         }                                                               \
     } while (0)                                                         
@@ -40,5 +46,18 @@ void tiku_energy_watcher_poll(void);
 
 // Clear all registered waiters (useful for host tests)
 void tiku_energy_watcher_reset(void);
+
+// Register a process as critical: it will never be paused for low energy. Returns 1 if successful, 0 if not.
+uint8_t tiku_energy_critical_register(struct tiku_process *proc);
+
+// Unregister a process as critical
+// ** Callers should unregister before exiting **
+void tiku_energy_critical_unregister(struct tiku_process *proc);
+
+// Check if a process is critical. returns 1 if critical, returns 0 if not
+uint8_t tiku_energy_is_critical(const struct tiku_process *proc);
+
+// Clear all critically registered processes (useful for host tests)
+void tiku_energy_critical_reset(void);
 
 #endif
