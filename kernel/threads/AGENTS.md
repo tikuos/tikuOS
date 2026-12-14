@@ -32,7 +32,11 @@ worker lock (`tikukits/crypto/tiku_kits_crypto_lock.h`).
 build gives to workers: 1 unless a port sets 2. The P4 firmware and the S31
 standard build default to 2; their RAM kernel tests take `TIKU_CPU_CORES=2`
 explicitly. With 1 no multi-core code is built and the images are
-byte-identical to a build that never had it.
+byte-identical to a build that never had it. On the S31, CPU1 mirrors CPU0's
+PSRAM PMA entry 0 (`tiku_s31_psram_core_init()`) and durable-SRAM read-only
+PMA entries 1 and 2 (`tiku_s31_mpu_core_init()`) before taking workers, so
+PSRAM stacks and buffers are writable on CPU1 while durable SRAM stays
+read-only there.
 
 - Core 0 runs the kernel thread, every interrupt and the pinned workers. An
   additional core runs free workers only and takes no peripheral interrupt.

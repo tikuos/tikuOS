@@ -29,6 +29,8 @@
 #define PMA_ADDRESS 0x141fffffu
 #define PMA_CONFIG 0xc0000019u
 
+static uint32_t capacity;
+#ifndef TIKU_S31_PSRAM_HOST_CORE_ONLY
 /** @brief ROM SPI command layout; buffers reside in internal SRAM. */
 typedef struct {
     uint16_t command, command_bits;
@@ -40,7 +42,6 @@ typedef struct {
     uint32_t rx_bits, dummy_bits;
 } ps_command_t;
 
-static uint32_t capacity;
 static unsigned stage, attempted;
 
 /** @brief Update a register field without changing unrelated bits. */
@@ -459,5 +460,37 @@ int tiku_s31_psram_read_physical(uint32_t offset, uint32_t data[16])
     if (result) capacity = 0;
     if (irq & 8u) __asm__ volatile ("csrsi mstatus,8" ::: "memory");
     return result;
+}
+#endif
+#endif /* !TIKU_S31_PSRAM_HOST_CORE_ONLY */
+
+#if defined(TIKU_CPU_CORES) && TIKU_CPU_CORES > 1
+#ifndef TIKU_S31_PSRAM_CSR_READ
+#define TIKU_S31_PSRAM_CSR_READ(csr, out) \
+    __asm__ volatile ("csrr %0," #csr : "=r"(out))
+#define TIKU_S31_PSRAM_CSR_WRITE(csr, val) \
+    __asm__ volatile ("csrw " #csr ",%0" :: "r"(val) : "memory")
+#define TIKU_S31_PSRAM_CSR_ZERO(csr) \
+    __asm__ volatile ("csrw " #csr ",zero" ::: "memory")
+#define TIKU_S31_PSRAM_FENCE() \
+    __asm__ volatile ("fence iorw,iorw" ::: "memory")
+#endif
+
+int tiku_s31_psram_core_init(void)
+{
+    uint32_t old_cfg, got;
+
+    if (!capacity) return 0;
+    TIKU_S31_PSRAM_CSR_READ(0xbc0, old_cfg);
+    if (old_cfg & (1u << 29)) return -1;
+    TIKU_S31_PSRAM_CSR_ZERO(0xbc0);
+    TIKU_S31_PSRAM_CSR_WRITE(0xbd0, PMA_ADDRESS);
+    TIKU_S31_PSRAM_CSR_WRITE(0xbc0, PMA_CONFIG);
+    TIKU_S31_PSRAM_CSR_READ(0xbc0, got);
+    if (got != PMA_CONFIG) return -1;
+    TIKU_S31_PSRAM_CSR_READ(0xbd0, got);
+    if (got != PMA_ADDRESS) return -1;
+    TIKU_S31_PSRAM_FENCE();
+    return 0;
 }
 #endif

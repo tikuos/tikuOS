@@ -15,14 +15,18 @@
 #define TIKU_S31_PSRAM_BASE 0x50000000u
 #define TIKU_S31_PSRAM_BYTES 0x01000000u
 #define TIKU_S31_PSRAM_LINE 64u
-/**
- * @brief Initialize 16 MiB AP PSRAM at the selected 20/40/80 MHz; return zero on success.
+/** @brief Initialize 16 MiB AP PSRAM at the selected 20/40/80 MHz; return zero on success.
  * @note CPU0 boot, interrupts masked, HP1 parked, no DMA or previous PSRAM
  * users. Owns PMA entry 0 and the PSRAM supply/controller; 40/80 MHz also
  * configure CPLL before other PLL users start. Writes the first
  * 64 bytes before publishing capacity. Repeated successful calls do nothing.
  */
 int tiku_s31_psram_init(void);
+#if defined(TIKU_CPU_CORES) && TIKU_CPU_CORES > 1
+/** @brief Program PMA entry 0 on an additional core to match CPU0's PSRAM window.
+ *  @return Zero when PSRAM is inactive or entry 0 reads back, else -1. */
+int tiku_s31_psram_core_init(void);
+#endif
 /** @brief Return mapped bytes, or zero if initialization failed. */
 uint32_t tiku_s31_psram_size(void);
 /** @brief Return the last initialization stage, 0..5; 5 means initialization completed. */
