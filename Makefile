@@ -152,8 +152,9 @@ endif
 # nrf54lm20a or nrf54lm20b; they compile the port's USB CDC stack and define
 # TIKU_CONSOLE_USB, and both also defines TIKU_CONSOLE_BOTH.  The printf HAL
 # (hal/tiku_printf_hal.h), the shell I/O backend, the console and boot read
-# those macros.  rtt builds arch/nordic/tiku_rtt_arch.c in place of the UARTE
-# driver, behind the same functions, and defines TIKU_CONSOLE_RTT.
+# those macros.  rtt builds the port's tiku_rtt_arch.c (Nordic, Apollo510) in
+# place of its UART driver, behind the same functions, and defines
+# TIKU_CONSOLE_RTT.
 # ---------------------------------------------------------------------------
 ifeq ($(MCU),esp32p4)
 TIKU_CONSOLE ?= usb
@@ -177,12 +178,14 @@ ifeq ($(filter uart usb both rtt,$(TIKU_CONSOLE)),)
 $(error TIKU_CONSOLE must be uart, usb, both or rtt (got '$(TIKU_CONSOLE)'))
 endif
 ifeq ($(TIKU_CONSOLE),rtt)
-ifneq ($(TIKU_PLATFORM),nordic)
-$(error TIKU_CONSOLE=rtt is supported on the Nordic parts; this build is $(MCU))
+ifeq ($(filter nordic,$(TIKU_PLATFORM))$(filter apollo510 apollo510b,$(MCU)),)
+$(error TIKU_CONSOLE=rtt is supported on the Nordic parts and the Apollo510; this build is $(MCU))
 endif
 NORDIC_CONSOLE_SRC := arch/nordic/tiku_rtt_arch.c
+AMBIQ_CONSOLE_SRC  := arch/ambiq/tiku_rtt_arch.c
 else
 NORDIC_CONSOLE_SRC := arch/nordic/tiku_uart_arch.c
+AMBIQ_CONSOLE_SRC  := arch/ambiq/tiku_uart_arch.c
 endif
 ifneq ($(filter usb both,$(TIKU_CONSOLE)),)
 ifeq ($(filter rp2350 nrf54lm20a nrf54lm20b esp32c5 esp32p4,$(MCU)),)
@@ -1268,6 +1271,9 @@ endif
 ifeq ($(BOARD),apollo510b_evb)
 CFLAGS += -DTIKU_CONSOLE_UART1
 endif
+ifeq ($(TIKU_CONSOLE),rtt)
+CFLAGS += -DTIKU_CONSOLE_RTT=1
+endif
 CFLAGS += -I$(PROJ_DIR)
 # CMSIS register headers, vendored in arch/ambiq/cmsis/: apollo510.h and
 # apollo4l.h with their system headers and the Arm CMSIS-Core headers they
@@ -2219,7 +2225,7 @@ CFLAGS += -DTIKU_AMBIQ_POWER_PROBE_SIMD=1
 endif
 SRCS += arch/ambiq/tiku_crit_arch.c
 SRCS += arch/ambiq/tiku_gpio_irq_arch.c
-SRCS += arch/ambiq/tiku_uart_arch.c
+SRCS += $(AMBIQ_CONSOLE_SRC)
 SRCS += arch/ambiq/tiku_mem_arch.c
 SRCS += arch/ambiq/tiku_mpu_arch.c
 SRCS += arch/ambiq/tiku_region_arch.c
