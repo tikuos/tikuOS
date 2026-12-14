@@ -30,6 +30,7 @@
 #endif
 #include <kernel/cpu/tiku_hang.h>    /* one-shot quarantine of a hung process */
 #include <kernel/vfs/tiku_vfs.h>     /* exit releases the process's watches */
+#include <kernel/energy/tiku_energy.h> /* drops the process's energy wait on exit */
 #include <stddef.h>
 #include <stdint.h>   /* uintptr_t for the typed-event payload accessors */
 #include <string.h>
@@ -432,6 +433,7 @@ void tiku_process_exit(struct tiku_process *p)
     queue_purge_process_locked(p);
     tiku_timer_cancel_process(p);
     tiku_vfs_unwatch_all(p);
+    tiku_energy_wait_unregister(p);
 
     tiku_atomic_exit();
 

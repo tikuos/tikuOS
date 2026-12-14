@@ -2611,6 +2611,7 @@ SRCS += kernel/process/tiku_process.c
 SRCS += kernel/process/tiku_proc_vfs.c
 SRCS += kernel/process/tiku_lc_persist.c
 SRCS += kernel/scheduler/tiku_sched.c
+SRCS += kernel/energy/tiku_energy.c
 TIKU_IPC_ENABLE ?= 0
 TIKU_IPC_CONSOLE_ENABLE ?= 0
 ifneq ($(filter 1,$(TIKU_SDIO_C6_ENABLE) $(TIKU_IPC_PERIPHERAL_TARGET_ENABLE)),)

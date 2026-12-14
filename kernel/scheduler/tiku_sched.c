@@ -27,6 +27,7 @@
 #include <hal/tiku_cpu.h>
 #include <kernel/cpu/tiku_hang.h>          /* check-in watchdog heartbeat */
 #include <kernel/memory/tiku_nvm_sync.h>   /* interval sync points */
+#include <kernel/energy/tiku_energy.h>       /* energy waiters */
 #if defined(TIKU_THREADS_ENABLE) && TIKU_THREADS_ENABLE
 #include <kernel/threads/tiku_thread.h>   /* worker handoff in idle */
 #endif
@@ -100,6 +101,7 @@ uint8_t tiku_sched_run_once(void)
 #if TIKU_IPC_ENABLE
     tiku_ipc_progress(TIKU_IPC_PROGRESS_BUDGET);
 #endif
+    tiku_energy_watcher_poll();
     return tiku_process_run();
 }
 
