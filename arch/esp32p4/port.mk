@@ -115,7 +115,7 @@ P4_FLAGS += -DTIKU_P4_KERNEL_TEST=1 -DTIKU_THREADS_ENABLE=1 \
 P4_SRCS := $(filter-out arch/esp32p4/tiku_boot_diagnostic.c,$(P4_SRCS)) \
     arch/esp32p4/tiku_cpu_arch.c arch/esp32p4/tiku_timer_arch.c \
     arch/esp32p4/tiku_thread_arch.c arch/esp32p4/tiku_libc_arch.c \
-    kernel/process/tiku_process.c kernel/scheduler/tiku_sched.c \
+    kernel/process/tiku_process.c kernel/scheduler/tiku_sched.c kernel/energy/tiku_energy.c \
     kernel/timers/tiku_clock.c kernel/timers/tiku_htimer.c \
     kernel/timers/tiku_timer.c kernel/timers/tiku_crit.c \
     kernel/threads/tiku_thread.c kernel/vfs/tiku_vfs.c \
