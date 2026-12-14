@@ -172,6 +172,10 @@ $(error The ESP32-C5 RAM diagnostic requires TIKU_CONSOLE=usb)
 endif
 endif
 else
+# The TikuComputer-Apollo's Apollo510 has no host UART fitted: RTT by default.
+ifeq ($(BOARD),tikucomputer_apollo)
+TIKU_CONSOLE ?= rtt
+endif
 TIKU_CONSOLE ?= uart
 endif
 ifeq ($(filter uart usb both rtt,$(TIKU_CONSOLE)),)
@@ -241,7 +245,8 @@ KNOWN_BOARDS := fr5969_launchpad fr5994_launchpad fr6989_launchpad tikucomputer_
                 pico2 pico2w apollo4l_evb apollo4p_evb \
                 apollo510_evb apollo510b_evb nrf54l15_dk nrf54lm20_dk \
                 nrf54lv10_dk tikucomputer_nrf nucleo_n657x0q ek_ra8p1 esp32c61_devkitc esp32c5_devkitc1 olimex_esp32p4_pc \
-                firebeetle2_esp32p4 esp32s31_korvo1 esp32s31_function_coreboard1 tiku_bare
+                firebeetle2_esp32p4 esp32s31_korvo1 esp32s31_function_coreboard1 tiku_bare \
+                tikucomputer_apollo
 # Boards of the MCUs the MSP430 guards refuse (FR5969, FR6989): their tables
 # stay checked, and `make options` leaves them out of the boards it offers.
 REFUSED_BOARDS := fr5969_launchpad fr6989_launchpad
@@ -261,6 +266,10 @@ BOARD_DEFINE_apollo510b_evb    := TIKU_BOARD_APOLLO510B_EVB
 # tiku_bare: a custom TikuOS board with Apollo510 silicon and none of the
 # EVB's parts.  No MCU defaults to it; select it with BOARD=tiku_bare.
 BOARD_DEFINE_tiku_bare         := TIKU_BOARD_TIKU_BARE
+# tikucomputer_apollo: the TikuComputer-Apollo board's Apollo510, the compute
+# processor beside its always-on MSP430.  Select it with MCU=apollo510
+# BOARD=tikucomputer_apollo.
+BOARD_DEFINE_tikucomputer_apollo := TIKU_BOARD_TIKUCOMPUTER_APOLLO
 BOARD_DEFINE_nrf54l15_dk       := TIKU_BOARD_NRF54L15_DK
 BOARD_DEFINE_nrf54lm20_dk      := TIKU_BOARD_NRF54LM20_DK
 BOARD_DEFINE_nrf54lv10_dk      := TIKU_BOARD_NRF54LV10_DK
@@ -287,6 +296,7 @@ BOARD_PLATFORM_apollo4p_evb      := ambiq
 BOARD_PLATFORM_apollo510_evb     := ambiq
 BOARD_PLATFORM_apollo510b_evb    := ambiq
 BOARD_PLATFORM_tiku_bare         := ambiq
+BOARD_PLATFORM_tikucomputer_apollo := ambiq
 BOARD_PLATFORM_nrf54l15_dk       := nordic
 BOARD_PLATFORM_nrf54lm20_dk      := nordic
 BOARD_PLATFORM_nrf54lv10_dk      := nordic
@@ -360,6 +370,7 @@ BOARD_CAPS_esp32s31_function_coreboard1 :=
 # tiku_bare declares no parts, so the eMMC, PSRAM, NOR and USB gates below
 # refuse it.
 BOARD_CAPS_tiku_bare           :=
+BOARD_CAPS_tikucomputer_apollo :=
 
 # $(call board_has,EMMC) -> non-empty when this board declares that cap.
 board_has = $(filter $(1),$(BOARD_CAPS_$(BOARD)))
@@ -1268,7 +1279,7 @@ endif
 # base Apollo510 EVB uses UART0 (pads 30/55).  The shared M55 UART driver, the
 # crt vector table (the IRQ slot moves with the UART) and the wake source all
 # key off TIKU_CONSOLE_UART1.
-ifeq ($(BOARD),apollo510b_evb)
+ifneq ($(filter apollo510b_evb tikucomputer_apollo,$(BOARD)),)
 CFLAGS += -DTIKU_CONSOLE_UART1
 endif
 ifeq ($(TIKU_CONSOLE),rtt)

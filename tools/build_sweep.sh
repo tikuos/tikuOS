@@ -50,6 +50,8 @@ apollo4l|$SHELL_FLAGS
 apollo4p|$SHELL_FLAGS
 apollo510|$SHELL_FLAGS
 apollo510b|$SHELL_FLAGS
+apollo510|$SHELL_FLAGS BOARD=tikucomputer_apollo
+apollo510|$SHELL_FLAGS BOARD=tikucomputer_apollo TIKU_CONSOLE=uart
 rp2350|$SHELL_FLAGS
 stm32n6|$SHELL_FLAGS
 ra8p1|$SHELL_FLAGS
