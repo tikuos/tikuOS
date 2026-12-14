@@ -32,6 +32,14 @@
 #include <shell/tiku_shell.h>
 #include <shell/tiku_shell_io.h>
 #endif
+#if TIKU_P4X_BLUETOOTH_HID
+#include <arch/esp32p4/tiku_hosted_ble_arch.h>
+#include <arch/esp32p4/tiku_nvm_arch.h>
+#include <arch/esp32p4/tiku_sdmmc_arch.h>
+#include <interfaces/bluetooth/tiku_bt.h>
+#include <interfaces/bluetooth/tiku_hog.h>
+#include <kernel/timers/tiku_timer.h>
+#endif
 #include <stdio.h>
 #include <string.h>
 #include TIKU_APPLICATION_HEADER
@@ -57,6 +65,12 @@ static int freq_read(char *buf, size_t cap)
 {
     return snprintf(buf, cap, "%lu\n", tiku_cpu_mclk_hz());
 }
+#if TIKU_P4X_BLUETOOTH_HID
+static int keyboard_paired_read(char *buf, size_t cap)
+{
+    return snprintf(buf, cap, "%d\n", tiku_hog_keyboard_paired());
+}
+#endif
 static int version_read(char *buf, size_t cap)
 {
     return snprintf(buf, cap, "%s\n", TIKU_VERSION);
@@ -68,6 +82,9 @@ static const tiku_vfs_node_t freq = {
     .name = "freq", .type = TIKU_VFS_FILE, .read = freq_read
 };
 static const tiku_vfs_node_t sys_nodes[] = {
+#if TIKU_P4X_BLUETOOTH_HID
+    {.name = "keyboard-paired", .type = TIKU_VFS_FILE, .read = keyboard_paired_read},
+#endif
     {.name = "clock", .type = TIKU_VFS_DIR, .children = tiku_vfs_tree_clock_children,
      .child_count = TIKU_VFS_TREE_CLOCK_NCHILD},
     {.name = "vfs", .type = TIKU_VFS_DIR, .children = tiku_vfs_tree_vfs_children,
@@ -115,6 +132,33 @@ static void halt(const char *stage)
     }
 }
 
+#if TIKU_P4X_BLUETOOTH_HID
+static int bond_store_ready;
+static struct tiku_timer input_timer;
+TIKU_PROCESS(p4x_hid, "Bluetooth HID");
+
+TIKU_PROCESS_THREAD(p4x_hid, ev, data)
+{
+    static int preparing;
+    TIKU_PROCESS_BEGIN();
+    preparing = !tiku_p4_hosted_ble_open();
+    for (;;) {
+        if (preparing) {
+            int ready = tiku_p4_hosted_ble_prepare();
+            if (ready) {
+                preparing = 0;
+                if (ready > 0 && !tiku_bt_register_transport(&tiku_p4_hosted_ble_transport) &&
+                    !tiku_bt_init()) tiku_hog_init(bond_store_ready);
+            }
+        }
+        tiku_hog_poll((uint32_t)(tiku_clock_usec() / 1000u));
+        tiku_timer_set_event(&input_timer, 1);
+        TIKU_PROCESS_WAIT_EVENT_UNTIL(ev == TIKU_EVENT_TIMER && data == &input_timer);
+    }
+    TIKU_PROCESS_END();
+}
+
+#endif
 
 void tiku_p4x_psram_boot(void)
 {
@@ -151,6 +195,11 @@ void tiku_p4x_psram_boot(void)
 #if TIKU_SHELL_ENABLE
     tiku_shell_io_set_backend(&tiku_shell_io_uart);
     tiku_shell_init();
+#endif
+#if TIKU_P4X_BLUETOOTH_HID
+    bond_store_ready = tiku_p4_nvm_init() == 0;
+    if (!tiku_p4_sdmmc_boot_quiesce())
+        (void)tiku_process_register("Bluetooth HID", &p4x_hid);
 #endif
     if (!tiku_application_start()) {
         static const uint8_t message[] = "P4X boot: application startup failed\r\n";

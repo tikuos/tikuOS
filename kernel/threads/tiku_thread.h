@@ -214,7 +214,11 @@ static inline int tiku_thread_cores_set_online(uint8_t n)
 
 #endif
 
-/** @brief Terminate the calling worker.  Never returns. */
+/**
+ * @brief Terminate the calling worker. Never returns.
+ * @note On ports with TIKU_THREAD_RECLAIM_ON_EXIT, the kernel releases
+ *       worker-owned newlib state before joiners can observe DONE.
+ */
 void tiku_thread_exit(void);
 
 /**

@@ -55,7 +55,7 @@ tiku_shell_cmd_ps(uint8_t argc, const char *argv[])
         }
 #if TIKU_PROCESS_IMAGE_ENABLE
         const tiku_process_image_bytes_t *bytes = tiku_process_image_bytes(p);
-        SHELL_PRINTF("%3u %-8s", i, tiku_process_state_str(p->state));
+        SHELL_PRINTF("%3u %-8s", i, tiku_process_reported_state(p));
         if (bytes) {
             SHELL_PRINTF(" %9lu %10lu %10lu", (unsigned long)bytes->sram,
                          (unsigned long)bytes->psram, (unsigned long)bytes->flash);
@@ -73,7 +73,7 @@ tiku_shell_cmd_ps(uint8_t argc, const char *argv[])
 #else
         SHELL_PRINTF("%3u  %-8s %6lu %6lu",
                    i,
-                   tiku_process_state_str(p->state),
+                   tiku_process_reported_state(p),
                    (unsigned long)tiku_process_sram_used(p),
                    (unsigned long)tiku_process_fram_used(p));
 #if TIKU_PROCESS_RESOURCES_ENABLE
@@ -93,6 +93,19 @@ tiku_shell_cmd_ps(uint8_t argc, const char *argv[])
     SHELL_PRINTF("Bytes: img=linked footprint, res=arena capacity, -=unreported\n");
 #else
     SHELL_PRINTF("---\n");
+#endif
+#if TIKU_PROCESS_MODULE_STATS
+    int heading = 0;
+    for (i = 0; i < TIKU_PROCESS_MAX; ++i) {
+        p = tiku_process_get((int8_t)i);
+        if (!p || !p->resources || !p->resources->module_stats) continue;
+        if (!heading++) SHELL_PRINTF("PID  Code(B)  Data(B)  Heap used/reserved(B)  Package(B)\n");
+        tiku_process_module_stats_t m;
+        p->resources->module_stats(p, &m);
+        SHELL_PRINTF("%3u %8lu %8lu %9lu/%-10lu %10lu\n", i, (unsigned long)m.code,
+                     (unsigned long)m.data, (unsigned long)m.heap_used,
+                     (unsigned long)m.heap_capacity, (unsigned long)m.package);
+    }
 #endif
     SHELL_PRINTF("%u process(es) registered\n", tiku_process_count());
     SHELL_PRINTF("Event queue: %u/%u\n",

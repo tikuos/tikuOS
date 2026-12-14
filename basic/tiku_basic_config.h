@@ -76,7 +76,8 @@
 /* The ESP32-C61 runs its image from its 320 KB SRAM, which leaves the SRAM
  * tier no room for a BIG arena: BASIC attaches the in-package PSRAM, and its
  * arena request admits external memory (TIKU_MEM_ALLOW_EXTERNAL). */
-#if defined(PLATFORM_ESP32C61) || defined(PLATFORM_ESP32S31)
+#if defined(PLATFORM_ESP32C61) || defined(PLATFORM_ESP32S31) || \
+    defined(TIKU_BOARD_ESP32_P4X_FUNCTION_EV_BOARD)
 /** The arena may come from external memory. */
 #define TIKU_BASIC_ARENA_EXTERNAL     1
 /** Smallest PSRAM the part ships with: the arena's build-time bound. */

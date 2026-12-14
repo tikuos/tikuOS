@@ -77,6 +77,14 @@ The ES8311 at I2C address `0x18` returns mono 16 kHz PCM16 on GPIO11.
 The microphone service exposes samples at `/dev/mic` and capture controls
 under `/sys/audio/mic`.
 
+The onboard ESP32-C6 carries Bluetooth LE HCI over ESP-Hosted SDIO. The P4
+claims slot 1 on GPIO14–19 and resets the C6 on GPIO54. The C6 announces
+its Bluetooth transport during enumeration. TikuKits handles pairing and
+encryption on the P4. The HID client discovers the peer’s Report Map,
+Report References and notification descriptors before accepting input
+from an encrypted link. The P4X durable store uses the two TikuOS mirror
+reservations at 0xff0000 and 0xff4000 for its Bluetooth identity and bonds.
+
 
 ## Normal firmware
 

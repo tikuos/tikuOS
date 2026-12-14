@@ -39,6 +39,14 @@ uint32_t tiku_s31_psram_tuning(void);
  */
 int tiku_s31_psram_sync(void *address, uint32_t length, uint8_t invalidate);
 /**
+ * @brief Publish initialized PSRAM code to CPU0 instruction fetch.
+ * The span follows the bounds, alignment, ownership and context requirements
+ * of tiku_s31_psram_sync(). The caller enables the instruction bus and
+ * sets executable permissions before calling the published code.
+ * @return Zero on success, -1 if either cache operation fails.
+ */
+int tiku_s31_psram_publish_code(void *address, uint32_t length);
+/**
  * @brief Discard owned cache lines around a complete DMA overwrite; return zero on success.
  * @note The span obeys sync's alignment, bounds and context rules. The caller
  * excludes CPU writes throughout DMA ownership. Discard before DMA only
