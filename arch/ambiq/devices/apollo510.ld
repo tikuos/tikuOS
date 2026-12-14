@@ -131,6 +131,13 @@ SECTIONS
 
     /* -------- 3. Initialised data (LMA in MRAM, VMA in DTCM) ---------- */
     __data_load = LOADADDR(.data);
+    /* The RTT console's block (TIKU_CONSOLE=rtt), first in the DTCM so a
+     * J-Link finds it at one address in every image.  Empty otherwise. */
+    .rtt (NOLOAD) : ALIGN(4)
+    {
+        KEEP(*(.rtt))
+    } > TCM
+
     .data : ALIGN(4)
     {
         __data_start = .;

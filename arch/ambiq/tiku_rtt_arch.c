@@ -18,10 +18,6 @@
 #include <stdarg.h>
 #include <stdio.h>
 
-/* The block is an ordinary static: the Apollo510 link has no section at a
- * fixed address for it, and a J-Link finds it by its ID. */
-#define TIKU_RTT_SECTION
-
 #include <arch/common/tiku_rtt_console.inl>
 
 void tiku_uart_fault_putc(char c)
