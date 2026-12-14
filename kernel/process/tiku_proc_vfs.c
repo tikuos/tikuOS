@@ -691,8 +691,9 @@ static int proc_threads_read(char *buf, size_t max)
     for (i = 0; i < cnt; i++) {
         tiku_thread_t *t = tiku_thread_get(i);
         size_t room = ((size_t)n < max) ? (max - (size_t)n) : 0u;
+        int w;
         unsigned s;
-        if (t == (tiku_thread_t *)0) {
+        if (t == (tiku_thread_t *)0 || room <= 1u) {
             continue;
         }
         s = (unsigned)tiku_thread_state(t);
@@ -701,23 +702,29 @@ static int proc_threads_read(char *buf, size_t max)
             int core = tiku_thread_core_of(t);
             char on[4] = "-";
 
-            if (core >= 0) {
+            if (core >= 0 && core < 100) {
                 (void)snprintf(on, sizeof on, "%d", core);
             }
-            n += snprintf(buf + n, room, "%u %s %llu %u %s\n", (unsigned)i,
-                          (s < sizeof st / sizeof st[0]) ? st[s] : "unknown",
-                          (unsigned long long)tiku_thread_cycles(t),
-                          (unsigned)tiku_thread_switches(t), on);
+            w = snprintf(buf + n, room, "%u %s %llu %u %s\n", (unsigned)i,
+                         (s < sizeof st / sizeof st[0]) ? st[s] : "unknown",
+                         (unsigned long long)tiku_thread_cycles(t),
+                         (unsigned)tiku_thread_switches(t), on);
         }
 #else
-        n += snprintf(buf + n, room, "%u %s %llu %u\n", (unsigned)i,
-                      (s < sizeof st / sizeof st[0]) ? st[s] : "unknown",
-                      (unsigned long long)tiku_thread_cycles(t),
-                      (unsigned)tiku_thread_switches(t));
+        w = snprintf(buf + n, room, "%u %s %llu %u\n", (unsigned)i,
+                     (s < sizeof st / sizeof st[0]) ? st[s] : "unknown",
+                     (unsigned long long)tiku_thread_cycles(t),
+                     (unsigned)tiku_thread_switches(t));
 #endif
+        if (w > 0) {
+            n += ((size_t)w < room) ? w : (int)(room - 1u);
+        }
     }
     if (n == 0) {
-        n = snprintf(buf, max, "none\n");
+        int w = snprintf(buf, max, "none\n");
+        if (w > 0 && max > 0u) {
+            n = ((size_t)w < max) ? w : (int)(max - 1u);
+        }
     }
     return n;
 }

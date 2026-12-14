@@ -28,6 +28,12 @@ worker lock (`tikukits/crypto/tiku_kits_crypto_lock.h`).
 
 ## Cores
 
+`TIKU_THREADS_MAX` (`tiku_thread.h`) bounds concurrent worker slots (4 by
+default, 1 to 31; wait-queue masks widen from `uint8_t` to `uint32_t` above 7).
+The ESP32-S31 dual-core standard build defaults `TIKU_THREADS_MAX` to 16 so
+applications and background job pools can keep more than four workers on CPU1
+while CPU0 stays for cooperative processes.
+
 `TIKU_CPU_CORES` (`hal/tiku_cpu_cores.h`) counts the identical main cores a
 build gives to workers: 1 unless a port sets 2. The P4 firmware and the S31
 standard build default to 2; their RAM kernel tests take `TIKU_CPU_CORES=2`

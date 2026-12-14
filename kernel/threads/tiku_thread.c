@@ -725,8 +725,9 @@ int tiku_thread_wait(tiku_waitq_t *q, unsigned long ticks)
 {
     tiku_thread_t *self = s_current[tiku_cpu_core_id()];
     tiku_clock_time_t until = (tiku_clock_time_t)(tiku_clock_time() + ticks);
-    uint8_t bit = (self == (tiku_thread_t *)0) ? TIKU_WAITQ_KERNEL
-                                              : (uint8_t)(1u << self->slot);
+    tiku_waitq_mask_t bit = (self == (tiku_thread_t *)0)
+        ? (tiku_waitq_mask_t)TIKU_WAITQ_KERNEL
+        : (tiku_waitq_mask_t)((tiku_waitq_mask_t)1u << self->slot);
 
     q->waiters |= bit;
     if (self != (tiku_thread_t *)0) {
@@ -762,20 +763,21 @@ int tiku_thread_wait(tiku_waitq_t *q, unsigned long ticks)
     if ((q->waiters & bit) == 0u) {
         return 1;                       /* woken */
     }
-    q->waiters &= (uint8_t)~bit;
+    q->waiters &= (tiku_waitq_mask_t)~bit;
     return ticks == 0u || TIKU_CLOCK_LT(tiku_clock_time(), until);
 }
 
 /** @brief Clear @p bits' waiters from @p q and make each runnable. */
-static void waitq_release(tiku_waitq_t *q, uint8_t bits)
+static void waitq_release(tiku_waitq_t *q, tiku_waitq_mask_t bits)
 {
     uint8_t i;
 
-    q->waiters &= (uint8_t)~bits;
+    q->waiters &= (tiku_waitq_mask_t)~bits;
     for (i = 0; i < TIKU_THREADS_MAX; i++) {
         tiku_thread_t *t = s_threads[i];
 
-        if ((bits & (1u << i)) != 0u && t != (tiku_thread_t *)0 &&
+        if ((bits & ((tiku_waitq_mask_t)1u << i)) != 0u &&
+            t != (tiku_thread_t *)0 &&
             t->state == TIKU_THREAD_BLOCKED) {
             t->state = TIKU_THREAD_READY;
             worker_offer(t);
@@ -789,17 +791,18 @@ static void waitq_release(tiku_waitq_t *q, uint8_t bits)
 
 void tiku_thread_wake_one(tiku_waitq_t *q)
 {
-    uint8_t m, bit = 0u, i;
+    tiku_waitq_mask_t m, bit = 0u;
+    uint8_t i;
 
     tiku_atomic_enter();
     m = q->waiters;
     for (i = 0; i < TIKU_THREADS_MAX && bit == 0u; i++) {
-        if ((m & (1u << i)) != 0u) {
-            bit = (uint8_t)(1u << i);
+        if ((m & ((tiku_waitq_mask_t)1u << i)) != 0u) {
+            bit = (tiku_waitq_mask_t)((tiku_waitq_mask_t)1u << i);
         }
     }
     if (bit == 0u) {
-        bit = (uint8_t)(m & TIKU_WAITQ_KERNEL);
+        bit = (tiku_waitq_mask_t)(m & TIKU_WAITQ_KERNEL);
     }
     if (bit != 0u) {
         waitq_release(q, bit);
@@ -821,17 +824,18 @@ void tiku_thread_wake_all(tiku_waitq_t *q)
 /*---------------------------------------------------------------------------*/
 
 /** @brief The caller's wait-queue bit.  @note Inside an atomic section. */
-static uint8_t self_bit(void)
+static tiku_waitq_mask_t self_bit(void)
 {
     tiku_thread_t *self = s_current[tiku_cpu_core_id()];
 
-    return (self == (tiku_thread_t *)0) ? TIKU_WAITQ_KERNEL
-                                        : (uint8_t)(1u << self->slot);
+    return (self == (tiku_thread_t *)0)
+        ? (tiku_waitq_mask_t)TIKU_WAITQ_KERNEL
+        : (tiku_waitq_mask_t)((tiku_waitq_mask_t)1u << self->slot);
 }
 
 void tiku_thread_lock(tiku_thread_lock_t *l)
 {
-    uint8_t me;
+    tiku_waitq_mask_t me;
 
     tiku_atomic_enter();
     me = self_bit();

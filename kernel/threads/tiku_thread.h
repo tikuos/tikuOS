@@ -29,6 +29,9 @@
 #ifndef TIKU_THREADS_MAX
 #define TIKU_THREADS_MAX        4
 #endif
+#if TIKU_THREADS_MAX < 1 || TIKU_THREADS_MAX > 31
+#error "TIKU_THREADS_MAX must be between 1 and 31"
+#endif
 
 /**
  * @brief Minimum worker stack size in bytes: the switch frame plus headroom.
@@ -244,16 +247,24 @@ int tiku_thread_join(tiku_thread_t *t);
 /* WAIT QUEUES                                                               */
 /*---------------------------------------------------------------------------*/
 
-/**
- * @brief Who is blocked on one object: a bit per worker slot, and bit 7 for
- *        the kernel thread.  Zero-initialised is empty.
- */
-typedef struct {
-    volatile uint8_t waiters;
-} tiku_waitq_t;
-
+/** @brief Bitmask covering every worker slot and the kernel thread. */
+#if TIKU_THREADS_MAX > 7
+typedef uint32_t tiku_waitq_mask_t;
+/** @brief The kernel thread's bit in tiku_waitq_t.waiters. */
+#define TIKU_WAITQ_KERNEL   (1u << 31)
+#else
+typedef uint8_t tiku_waitq_mask_t;
 /** @brief The kernel thread's bit in tiku_waitq_t.waiters. */
 #define TIKU_WAITQ_KERNEL   0x80u
+#endif
+
+/**
+ * @brief Who is blocked on one object: a bit per worker slot, and
+ *        TIKU_WAITQ_KERNEL for the kernel thread.  Zero-initialised is empty.
+ */
+typedef struct {
+    volatile tiku_waitq_mask_t waiters;
+} tiku_waitq_t;
 
 /**
  * @brief Block the caller on @p q until a wake, or for @p ticks (0: no limit).
@@ -286,9 +297,9 @@ void tiku_thread_wake_all(tiku_waitq_t *q);
  *        again while holding it.  Zero-initialised is free.
  */
 typedef struct {
-    tiku_waitq_t waiters;       /**< Callers waiting for it */
-    volatile uint8_t holder;    /**< Holder's wait-queue bit; 0 when free */
-    uint8_t depth;              /**< Takes the holder has not given back */
+    tiku_waitq_t waiters;             /**< Callers waiting for it */
+    volatile tiku_waitq_mask_t holder;/**< Holder's wait-queue bit; 0 when free */
+    uint8_t depth;                    /**< Takes the holder has not given back */
 } tiku_thread_lock_t;
 
 /**

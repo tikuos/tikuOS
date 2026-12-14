@@ -1585,6 +1585,9 @@ custom cycle source if the part's DWT freezes standalone), and proving the \
 torture suite)
 endif
 CFLAGS += -DTIKU_THREADS_ENABLE=1
+ifneq ($(strip $(TIKU_THREADS_MAX)),)
+CFLAGS += -DTIKU_THREADS_MAX=$(TIKU_THREADS_MAX)
+endif
 endif
 
 # UART_BAUD= sets the console baud rate (TIKU_BOARD_UART_BAUD); empty keeps

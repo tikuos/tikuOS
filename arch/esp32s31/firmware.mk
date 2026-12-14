@@ -20,6 +20,10 @@ SRCS += kernel/threads/tiku_thread.c
 TIKU_CPU_CORES ?= 2
 ifeq ($(TIKU_CPU_CORES),2)
 CFLAGS += -DTIKU_CPU_CORES=2
+ifeq ($(strip $(TIKU_THREADS_MAX)),)
+TIKU_THREADS_MAX := 16
+CFLAGS += -DTIKU_THREADS_MAX=$(TIKU_THREADS_MAX)
+endif
 SRCS += hal/tiku_cpu_cores.c arch/esp32s31/tiku_cpu_cores_arch.c \
     kernel/threads/tiku_thread_online.c
 else ifneq ($(filter-out 1,$(TIKU_CPU_CORES)),)
