@@ -13,19 +13,19 @@ struct tiku_process;
 // Maximum number of tasks that can be labeled Critical and will never be paused.
 #define TIKU_ENERGY_MAX_CRITICAL 8
 
-/* Use inside a process, continue if voltage >= mv, else pause until it is. 
-Paused processes only re check when it gets an event */
-#define TIKU_PROCESS_WAIT_ENERGY(mv)                                    \
-    do {                                                                \
-        if (!tiku_energy_is_critical(TIKU_PROCESS_CURRENT()) &&         \
-            tiku_energy_mv() < (mv)) {                                  \
-            tiku_energy_wait_register(TIKU_PROCESS_CURRENT(), (mv));    \
-            TIKU_PROCESS_WAIT_EVENT_UNTIL(                              \
-                tiku_energy_is_critical(TIKU_PROCESS_CURRENT()) ||      \
-                tiku_energy_mv() >= (mv));                              \
-            tiku_energy_wait_unregister(TIKU_PROCESS_CURRENT());        \
-        }                                                               \
-    } while (0)                                                         
+/* Use inside a process, pause if voltage < pause_mv, then stay paused until
+voltage >= resume_mv. Paused processes only re check when they get an event */
+#define TIKU_PROCESS_WAIT_ENERGY(pause_mv, resume_mv)                        \
+    do {                                                                     \
+        if (!tiku_energy_is_critical(TIKU_PROCESS_CURRENT()) &&              \
+            tiku_energy_mv() < (pause_mv)) {                                 \
+            tiku_energy_wait_register(TIKU_PROCESS_CURRENT(), (resume_mv));  \
+            TIKU_PROCESS_WAIT_EVENT_UNTIL(                                   \
+                tiku_energy_is_critical(TIKU_PROCESS_CURRENT()) ||           \
+                tiku_energy_mv() >= (resume_mv));                            \
+            tiku_energy_wait_unregister(TIKU_PROCESS_CURRENT());             \
+        }                                                                    \
+    } while (0)                                 
 
 // Function returning the supply voltage in mV.
 typedef uint16_t (*tiku_energy_source_t)(void);

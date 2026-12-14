@@ -21,7 +21,7 @@ TIKU_PROCESS_THREAD(radio, ev, data)
     TIKU_PROCESS_BEGIN();
     while (1) {
         TIKU_PROCESS_WAIT_EVENT_UNTIL(ev == TIKU_EVENT_POLL);
-        TIKU_PROCESS_WAIT_ENERGY(2800);
+        TIKU_PROCESS_WAIT_ENERGY(2400, 2800);
         sends++;
     }
     TIKU_PROCESS_END();
@@ -38,7 +38,7 @@ TIKU_PROCESS_THREAD(sensor, ev, data)
     TIKU_PROCESS_BEGIN();
     while (1) {
         TIKU_PROCESS_WAIT_EVENT_UNTIL(ev == TIKU_EVENT_POLL);
-        TIKU_PROCESS_WAIT_ENERGY(2800);
+        TIKU_PROCESS_WAIT_ENERGY(2400, 2800);
         sensor_reads++;
     }
     TIKU_PROCESS_END();
@@ -219,12 +219,47 @@ static void test_critical(void)
     printf("critical: OK\n");
 }
 
+static void test_two_thresholds(void) {
+    sends = 0;
+    tiku_energy_watcher_reset();
+    tiku_energy_critical_reset();
+    tiku_energy_set_source(fake_source);
+    tiku_process_init();
+    tiku_process_start(&radio, NULL);
+    while (tiku_process_run()) {
+    }
+
+    // between the two, not paused
+    poke_radio_at(2500);
+    assert(sends == 1);
+
+    // below 2400: pauses
+    poke_radio_at(2100);
+    assert(sends == 1);
+
+    fake_mv = 2500;
+    tiku_energy_watcher_poll();
+    while (tiku_process_run()) {
+    }
+    // between the two, paused
+    assert(sends == 1);
+
+    fake_mv = 2800;
+    tiku_energy_watcher_poll();
+    while (tiku_process_run()) {
+    }
+    // reached 2800: resumes
+    assert(sends == 2);
+    printf("two_thresholds: OK\n");
+}
+
 int main(void)
 {
     test_source();
     test_wait_energy();
     test_watcher();
     test_critical();
+    test_two_thresholds();
     printf("all energy tests passed\n");
     return 0;
 }
