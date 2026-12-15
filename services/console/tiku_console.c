@@ -19,7 +19,9 @@
 #if defined(TIKU_CONSOLE_JTAG)
 #include "tiku_usb_serial_jtag.h"
 #endif
-#define CONSOLE_CARRIER ((TIKU_IPC_CONSOLE_ENABLE + 0) || (TIKU_PEER_ON_CONSOLE + 0))
+#define CONSOLE_CARRIER ((TIKU_IPC_CONSOLE_ENABLE + 0) || \
+                         (TIKU_PEER_ON_CONSOLE + 0) || \
+                         (TIKU_NET_MGR_ENABLE + 0))
 #if defined(TIKU_CONSOLE_USB)
 #if defined(PLATFORM_NORDIC)
 #include <arch/nordic/tiku_usb_cdc_arch.h>
@@ -70,6 +72,21 @@ static const tiku_console_wire_t boot_wire = {
 #endif
 
 static const tiku_console_wire_t *wire = &boot_wire;
+#if defined(TIKU_UART_TX_QUEUE_ENABLE) && TIKU_UART_TX_QUEUE_ENABLE && \
+    !defined(TIKU_CONSOLE_JTAG) && \
+    !(defined(TIKU_CONSOLE_USB) && !defined(TIKU_CONSOLE_BOTH))
+static const tiku_console_tx_queue_t boot_tx_queue = {
+    tiku_uart_tx_reserve, tiku_uart_tx_put_reserved, tiku_uart_tx_commit
+};
+static const tiku_console_tx_queue_t *tx_queue = &boot_tx_queue;
+#else
+static const tiku_console_tx_queue_t *tx_queue;
+#endif
+static uint8_t  tx_frame_open;
+static uint32_t tx_drop_count;
+#define TX_DEFER_CAP 128u
+static uint8_t  tx_defer_buf[TX_DEFER_CAP];
+static uint8_t  tx_defer_len;
 static channel_t channels[TIKU_CONSOLE_CHANNELS];
 static uint8_t   n_channels;
 static tiku_console_text_fn text_fn;
@@ -244,6 +261,24 @@ tiku_console_flush(void)
     }
 }
 
+void
+tiku_console_set_tx_queue(const tiku_console_tx_queue_t *q)
+{
+#if defined(TIKU_UART_TX_QUEUE_ENABLE) && TIKU_UART_TX_QUEUE_ENABLE && \
+    !defined(TIKU_CONSOLE_JTAG) && \
+    !(defined(TIKU_CONSOLE_USB) && !defined(TIKU_CONSOLE_BOTH))
+    tx_queue = (q != (const tiku_console_tx_queue_t *)0) ? q : &boot_tx_queue;
+#else
+    tx_queue = q;
+#endif
+}
+
+uint32_t
+tiku_console_tx_drops(void)
+{
+    return tx_drop_count;
+}
+
 /*---------------------------------------------------------------------------*/
 /* CHANNELS                                                                  */
 /*---------------------------------------------------------------------------*/
@@ -369,22 +404,125 @@ put_escaped(const uint8_t *p, size_t len)
     }
 }
 
+/** @brief Compute SLIP-escaped wire byte length for @p len bytes at @p p. */
+static size_t
+escaped_len(const uint8_t *p, size_t len)
+{
+    size_t i;
+    size_t n = 0u;
+
+    if (p == (const uint8_t *)0) {
+        return 0u;
+    }
+    for (i = 0u; i < len; i++) {
+        uint8_t b = p[i];
+        if (b == TIKU_CONSOLE_END || b == TIKU_CONSOLE_ESC ||
+            (b == 0u && wire->escape_nul)) {
+            n += 2u;
+        } else {
+            n += 1u;
+        }
+    }
+    return n;
+}
+
+/** @brief Stream @p len bytes at @p p into an already-reserved TX queue. */
+static void
+put_escaped_queued(const uint8_t *p, size_t len)
+{
+    size_t i;
+
+    if (p == (const uint8_t *)0) {
+        return;
+    }
+    for (i = 0u; i < len; i++) {
+        uint8_t b = p[i];
+
+        if (b == TIKU_CONSOLE_END) {
+            tx_queue->put(TIKU_CONSOLE_ESC);
+            tx_queue->put(TIKU_CONSOLE_ESC_END);
+        } else if (b == TIKU_CONSOLE_ESC) {
+            tx_queue->put(TIKU_CONSOLE_ESC);
+            tx_queue->put(TIKU_CONSOLE_ESC_ESC);
+        } else if (b == 0u && wire->escape_nul) {
+            tx_queue->put(TIKU_CONSOLE_ESC);
+            tx_queue->put(TIKU_CONSOLE_ESC_NUL);
+        } else {
+            tx_queue->put(b);
+        }
+    }
+}
+
+/** @brief Emit deferred console text accumulated while a frame was open. */
+static void
+flush_deferred_text(void)
+{
+    uint8_t n = tx_defer_len;
+    uint8_t i;
+
+    if (n == 0u) {
+        return;
+    }
+    tx_defer_len = 0u;
+    if (wire->putc != (void (*)(char))0) {
+        for (i = 0u; i < n; i++) {
+            put(tx_defer_buf[i]);
+        }
+        return;
+    }
+    if (tx_queue != (const tiku_console_tx_queue_t *)0 &&
+        tx_queue->reserve(n) == 0) {
+        for (i = 0u; i < n; i++) {
+            tx_queue->put(tx_defer_buf[i]);
+        }
+        tx_queue->commit();
+    }
+}
+
 int
 tiku_console_frame_begin(uint8_t marker)
 {
-    if (wire->putc == (void (*)(char))0) {
+    if (wire->putc == (void (*)(char))0 &&
+        tx_queue == (const tiku_console_tx_queue_t *)0) {
         return -1;
     }
-    put(TIKU_CONSOLE_END);
-    put(marker);
+    if (tx_frame_open) {
+        tx_drop_count++;
+        return -1;
+    }
+    tx_frame_open = 1u;
+    if (wire->putc != (void (*)(char))0) {
+        put(TIKU_CONSOLE_END);
+        put(marker);
+        return 0;
+    }
+    if (tx_queue->reserve(2u) != 0) {
+        tx_frame_open = 0u;
+        tx_drop_count++;
+        return -1;
+    }
+    tx_queue->put(TIKU_CONSOLE_END);
+    tx_queue->put(marker);
+    tx_queue->commit();
     return 0;
 }
 
 void
 tiku_console_frame_put(const void *bytes, size_t len)
 {
-    if (bytes != (const void *)0 && wire->putc != (void (*)(char))0) {
+    if (bytes == (const void *)0 || len == 0u) {
+        return;
+    }
+    if (wire->putc != (void (*)(char))0) {
         put_escaped((const uint8_t *)bytes, len);
+        return;
+    }
+    if (tx_queue != (const tiku_console_tx_queue_t *)0) {
+        size_t need = escaped_len((const uint8_t *)bytes, len);
+        if (tx_queue->reserve(need) == 0) {
+            put_escaped_queued((const uint8_t *)bytes, len);
+            tx_queue->commit();
+        }
     }
 }
 
@@ -393,13 +531,38 @@ tiku_console_frame_end(void)
 {
     if (wire->putc != (void (*)(char))0) {
         put(TIKU_CONSOLE_END);
+    } else if (tx_queue != (const tiku_console_tx_queue_t *)0 &&
+               tx_queue->reserve(1u) == 0) {
+        tx_queue->put(TIKU_CONSOLE_END);
+        tx_queue->commit();
     }
+    tx_frame_open = 0u;
+    flush_deferred_text();
 }
 
 int
 tiku_console_send_frame(uint8_t marker, const void *head, size_t hlen,
                         const void *body, size_t blen)
 {
+    if (tx_frame_open) {
+        tx_drop_count++;
+        return -1;
+    }
+    if (tx_queue != (const tiku_console_tx_queue_t *)0) {
+        size_t need = 3u + escaped_len((const uint8_t *)head, hlen) +
+                      escaped_len((const uint8_t *)body, blen);
+        if (tx_queue->reserve(need) != 0) {
+            tx_drop_count++;
+            return -1;
+        }
+        tx_queue->put(TIKU_CONSOLE_END);
+        tx_queue->put(marker);
+        put_escaped_queued((const uint8_t *)head, hlen);
+        put_escaped_queued((const uint8_t *)body, blen);
+        tx_queue->put(TIKU_CONSOLE_END);
+        tx_queue->commit();
+        return 0;
+    }
     if (tiku_console_frame_begin(marker) != 0) {
         return -1;
     }
@@ -415,12 +578,34 @@ tiku_console_write(const void *bytes, size_t len)
     const uint8_t *p = (const uint8_t *)bytes;
     size_t i;
 
-    if (wire->putc == (void (*)(char))0) {
+    if (bytes == (const void *)0 || len == 0u) {
         return;
     }
-    for (i = 0; i < len; i++) {
-        put(p[i]);
+    if (tx_frame_open) {
+        for (i = 0u; i < len && tx_defer_len < TX_DEFER_CAP; i++) {
+            tx_defer_buf[tx_defer_len++] = p[i];
+        }
+        return;
     }
+    if (wire->putc != (void (*)(char))0) {
+        for (i = 0u; i < len; i++) {
+            put(p[i]);
+        }
+        return;
+    }
+    if (tx_queue != (const tiku_console_tx_queue_t *)0 &&
+        tx_queue->reserve(len) == 0) {
+        for (i = 0u; i < len; i++) {
+            tx_queue->put(p[i]);
+        }
+        tx_queue->commit();
+    }
+}
+
+void
+tiku_console_putc_text(char c)
+{
+    tiku_console_write(&c, 1u);
 }
 
 /*---------------------------------------------------------------------------*/
@@ -662,6 +847,9 @@ tiku_console_reset(void)
     stats.stray_end = 0u;
     stats.oversize = 0u;
     stats.phantom = 0u;
+    tx_frame_open = 0u;
+    tx_drop_count = 0u;
+    tx_defer_len = 0u;
     rx.armed = 0u;
     rx.in_frame = 0u;
     rx.esc = 0u;

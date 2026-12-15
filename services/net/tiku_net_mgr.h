@@ -283,6 +283,12 @@ void tiku_net_mgr_poll(void);
 /** @brief Start the cooperative network manager process (idempotent). */
 void tiku_net_mgr_start_process(void);
 
+/** @brief Prepare compiled transport slots and VFS profile before boot mount. */
+void tiku_net_boot_prepare(void);
+
+/** @brief Register built-in transports and start net and manager processes. */
+void tiku_net_boot_start(void);
+
 /** @brief Zero a secret buffer through a volatile pointer. */
 void tiku_net_mgr_wipe_secret(void *ptr, size_t len);
 

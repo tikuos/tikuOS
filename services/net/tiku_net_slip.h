@@ -8,7 +8,7 @@
  * tiku_net_slip.h - managed SLIP transport over the console 0x40 channel.
  *
  * Registers "slip" with tiku_net_mgr; RX uses services/console 0x40/0xF0
- * and TX uses an optional queued transmitter or tiku_kits_net_slip_send().
+ * and TX uses an optional override hook or tiku_console_send_frame().
  *
  * SPDX-License-Identifier: Apache-2.0
  */

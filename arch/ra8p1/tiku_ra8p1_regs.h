@@ -781,9 +781,11 @@
 #define RA8P1_SCI_CFCLR_ORERC   (1UL << 24)
 #define RA8P1_SCI_CFCLR_PERC    (1UL << 27)
 #define RA8P1_SCI_CFCLR_FERC    (1UL << 28)
+#define RA8P1_SCI_CFCLR_TDREC   (1UL << 29)
 #define RA8P1_SCI_CCR0_RE       (1UL << 0)
 #define RA8P1_SCI_CCR0_TE       (1UL << 4)
 #define RA8P1_SCI_CCR0_RIE      (1UL << 16)  /* receive interrupt enable */
+#define RA8P1_SCI_CCR0_TIE      (1UL << 20)  /* transmit interrupt enable */
 #define RA8P1_SCI_CSR_ORER      (1UL << 24)
 #define RA8P1_SCI_CSR_PER       (1UL << 27)
 #define RA8P1_SCI_CSR_FER       (1UL << 28)
@@ -828,10 +830,12 @@
 #define RA8P1_ICU_SLOT_NPU      6U
 #define RA8P1_ICU_SLOT_TOUCH    7U
 #define RA8P1_ICU_SLOT_DRW      8U
+#define RA8P1_ICU_SLOT_UART_TXI 9U
 #define RA8P1_EVENT_IRQ19       0x014U
 
 /** @brief Event numbers this port links (UM Table 14.5). */
 #define RA8P1_EVENT_SCI8_RXI    0x2FCUL
+#define RA8P1_EVENT_SCI8_TXI    0x2FDUL
 #define RA8P1_EVENT_SCI8_ERI    0x2FFUL
 #define RA8P1_EVENT_GPT0_CCMPA  0x181UL
 #define RA8P1_EVENT_DMAC0_INT   0x040UL

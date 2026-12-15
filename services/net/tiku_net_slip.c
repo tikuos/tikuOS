@@ -15,7 +15,6 @@
 #include <services/console/tiku_console.h>
 #include <tikukits/net/tiku_kits_net.h>
 #include <tikukits/net/ipv4/tiku_kits_net_ipv4.h>
-#include <tikukits/net/slip/tiku_kits_net_slip.h>
 #include <string.h>
 
 #ifndef TIKU_BOARD_UART_BAUD
@@ -57,19 +56,24 @@ managed_slip_send(const uint8_t *pkt, uint16_t len)
         slip_tx_drops++;
         return TIKU_KITS_NET_ERR_NOLINK;
     }
+    if (pkt == NULL || len == 0u) {
+        slip_tx_drops++;
+        return TIKU_KITS_NET_ERR_PARAM;
+    }
     if (slip_tx_hook != NULL) {
         rc = slip_tx_hook(pkt, len);
-        if (rc != 0) {
-            slip_tx_drops++;
-            return TIKU_KITS_NET_ERR_OVERFLOW;
+    } else {
+        /* Pass first octet (e.g. 0x45) as marker and remaining bytes as body
+         * so 0x45 appears on the wire once via the single console transmitter. */
+        rc = tiku_console_send_frame(pkt[0], NULL, 0u,
+                                     pkt + 1, (size_t)(len - 1u));
+        if (rc == 0) {
+            tiku_console_flush();
         }
-        slip_tx_pkts++;
-        return TIKU_KITS_NET_OK;
     }
-    rc = tiku_kits_net_slip_send(pkt, len);
-    if (rc != TIKU_KITS_NET_OK) {
+    if (rc != 0) {
         slip_tx_drops++;
-        return (int8_t)rc;
+        return TIKU_KITS_NET_ERR_OVERFLOW;
     }
     slip_tx_pkts++;
     return TIKU_KITS_NET_OK;
@@ -104,7 +108,6 @@ slip_start(void *ctx, uint32_t link_gen)
         }
         slip_attached = 1u;
     }
-    tiku_kits_net_slip_init();
     tiku_kits_net_ipv4_set_link(&managed_slip_link);
     return TIKU_VFS_OK;
 }

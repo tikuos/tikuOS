@@ -60,6 +60,7 @@ _Static_assert(SCI_BRR_FOR(8000000UL, 9600UL) == 25UL,
 static volatile uint8_t  uart_rxring[TIKU_UART_RX_RING];
 static volatile uint16_t uart_rx_head;
 static volatile uint16_t uart_rx_tail;
+static void (* volatile uart_rx_cb)(void);
 
 /** @brief Bytes lost, whether to a full ring or a hardware overrun. */
 static volatile uint16_t uart_overruns;
@@ -67,6 +68,51 @@ static volatile uint16_t uart_overruns;
 /** @brief NVIC slots the SCI events are linked to; the map is in the regs. */
 #define UART_RXI_SLOT   RA8P1_ICU_SLOT_UART_RXI
 #define UART_ERI_SLOT   RA8P1_ICU_SLOT_UART_ERI
+#if defined(TIKU_UART_TX_QUEUE_ENABLE) && TIKU_UART_TX_QUEUE_ENABLE
+#define UART_TXI_SLOT   RA8P1_ICU_SLOT_UART_TXI
+
+#ifndef TIKU_UART_TX_RING
+#define TIKU_UART_TX_RING   2048U
+#endif
+
+_Static_assert((TIKU_UART_TX_RING & (TIKU_UART_TX_RING - 1U)) == 0U &&
+               TIKU_UART_TX_RING >= 64U,
+               "TIKU_UART_TX_RING must be a power of two >= 64");
+
+static volatile uint8_t  uart_txring[TIKU_UART_TX_RING];
+static volatile uint16_t uart_tx_head;
+static volatile uint16_t uart_tx_tail;
+static volatile uint32_t uart_tx_drop_count;
+static volatile uint16_t uart_tx_high_water;
+static uint32_t          uart_tx_saved_pm;
+static uint16_t          uart_tx_stage_head;
+static size_t            uart_tx_stage_rem;
+
+static inline uint32_t uart_irq_save(void)
+{
+    uint32_t pm;
+    __asm__ volatile ("mrs %0, primask\ncpsid i" : "=r"(pm) :: "memory");
+    return pm;
+}
+
+static inline void uart_irq_restore(uint32_t pm)
+{
+    __asm__ volatile ("msr primask, %0" :: "r"(pm) : "memory");
+}
+
+static inline uint16_t uart_tx_used(void)
+{
+    return (uint16_t)((uart_tx_head - uart_tx_tail) & (TIKU_UART_TX_RING - 1U));
+}
+
+static inline void uart_tx_push_hw(void)
+{
+    uint8_t b = uart_txring[uart_tx_tail];
+    uart_tx_tail = (uint16_t)((uart_tx_tail + 1U) & (TIKU_UART_TX_RING - 1U));
+    TIKU_REG32(RA8P1_SCI_TDR(SCI)) = (uint32_t)b;
+    TIKU_REG32(RA8P1_SCI_CFCLR(SCI)) = RA8P1_SCI_CFCLR_TDREC;
+}
+#endif
 
 /**
  * @brief Point one NVIC slot at one peripheral event and unmask it.
@@ -138,16 +184,41 @@ void tiku_ra8p1_sci_eri_handler(void)
 void tiku_ra8p1_sci_rxi_handler(void)
 {
     uint8_t b = (uint8_t)(TIKU_REG32(RA8P1_SCI_RDR(SCI)) & 0xFFUL);
-    uint16_t next = (uint16_t)((uart_rx_head + 1U) % TIKU_UART_RX_RING);
+    uint16_t head = uart_rx_head;
+    uint16_t next = (uint16_t)((head + 1U) % TIKU_UART_RX_RING);
+    int was_empty = (head == uart_rx_tail);
 
     if (next != uart_rx_tail) {
-        uart_rxring[uart_rx_head] = b;
+        uart_rxring[head] = b;
         uart_rx_head = next;
+        if (was_empty && uart_rx_cb != 0) {
+            uart_rx_cb();
+        }
     } else {
         uart_overruns++;
     }
     icu_ack(UART_RXI_SLOT);
 }
+
+void tiku_uart_rx_hook(void (*fn)(void))
+{
+    uart_rx_cb = fn;
+}
+
+#if defined(TIKU_UART_TX_QUEUE_ENABLE) && TIKU_UART_TX_QUEUE_ENABLE
+/** @brief SCI transmit-data-empty ISR: drain queued bytes until empty. */
+void tiku_ra8p1_sci_txi_handler(void)
+{
+    if (uart_tx_tail != uart_tx_head &&
+        (TIKU_REG32(RA8P1_SCI_CSR(SCI)) & RA8P1_SCI_CSR_TDRE)) {
+        uart_tx_push_hw();
+    }
+    if (uart_tx_tail == uart_tx_head) {
+        TIKU_REG32(RA8P1_SCI_CCR0(SCI)) &= ~RA8P1_SCI_CCR0_TIE;
+    }
+    icu_ack(UART_TXI_SLOT);
+}
+#endif
 
 void tiku_uart_init(void)
 {
@@ -173,7 +244,11 @@ void tiku_uart_init(void)
      * and truncates output in flight.  Skipped while TE is clear, as on the
      * first init, when TEND means nothing. */
     if (TIKU_REG32(RA8P1_SCI_CCR0(SCI)) & RA8P1_SCI_CCR0_TE) {
+#if defined(TIKU_UART_TX_QUEUE_ENABLE) && TIKU_UART_TX_QUEUE_ENABLE
+        tiku_uart_tx_flush();
+#else
         while ((TIKU_REG32(RA8P1_SCI_CSR(SCI)) & RA8P1_SCI_CSR_TEND) == 0UL) { }
+#endif
     }
 
     /* Transmitter and receiver off while the divisor changes. */
@@ -197,21 +272,147 @@ void tiku_uart_init(void)
      * internal clock (UM 39: MOD=000, CHR=10 for 8-bit, STP=0). */
     uart_rx_head = 0U;
     uart_rx_tail = 0U;
+#if defined(TIKU_UART_TX_QUEUE_ENABLE) && TIKU_UART_TX_QUEUE_ENABLE
+    uart_tx_head = 0U;
+    uart_tx_tail = 0U;
+    uart_tx_stage_rem = 0U;
+#endif
     TIKU_REG32(RA8P1_SCI_CFCLR(SCI)) = RA8P1_SCI_CFCLR_ORERC |
                                        RA8P1_SCI_CFCLR_PERC |
                                        RA8P1_SCI_CFCLR_FERC;
     icu_link(UART_RXI_SLOT, RA8P1_EVENT_SCI8_RXI);
     icu_link(UART_ERI_SLOT, RA8P1_EVENT_SCI8_ERI);
+#if defined(TIKU_UART_TX_QUEUE_ENABLE) && TIKU_UART_TX_QUEUE_ENABLE
+    icu_link(UART_TXI_SLOT, RA8P1_EVENT_SCI8_TXI);
+#endif
 
     TIKU_REG32(RA8P1_SCI_CCR0(SCI)) = RA8P1_SCI_CCR0_TE | RA8P1_SCI_CCR0_RE |
                                       RA8P1_SCI_CCR0_RIE;
 }
 
+#if defined(TIKU_UART_TX_QUEUE_ENABLE) && TIKU_UART_TX_QUEUE_ENABLE
+int tiku_uart_tx_reserve(size_t bytes)
+{
+    uint32_t pm = uart_irq_save();
+    uint16_t free_space = (uint16_t)((TIKU_UART_TX_RING - 1U) - uart_tx_used());
+
+    if (bytes == 0U || bytes > (size_t)free_space) {
+        if (bytes > 0U) {
+            uart_tx_drop_count++;
+        }
+        uart_irq_restore(pm);
+        return -1;
+    }
+    uart_tx_saved_pm = pm;
+    uart_tx_stage_head = uart_tx_head;
+    uart_tx_stage_rem = bytes;
+    return 0;
+}
+
+void tiku_uart_tx_put_reserved(uint8_t b)
+{
+    if (uart_tx_stage_rem > 0U) {
+        uart_txring[uart_tx_stage_head] = b;
+        uart_tx_stage_head = (uint16_t)((uart_tx_stage_head + 1U) &
+                                        (TIKU_UART_TX_RING - 1U));
+        uart_tx_stage_rem--;
+    }
+}
+
+void tiku_uart_tx_commit(void)
+{
+    uint16_t used;
+    uint32_t pm = uart_tx_saved_pm;
+
+    uart_tx_head = uart_tx_stage_head;
+    uart_tx_stage_rem = 0U;
+    used = uart_tx_used();
+    if (used > uart_tx_high_water) {
+        uart_tx_high_water = used;
+    }
+    if (uart_tx_tail != uart_tx_head) {
+        uint32_t ccr0 = TIKU_REG32(RA8P1_SCI_CCR0(SCI));
+        if ((ccr0 & RA8P1_SCI_CCR0_TIE) == 0UL) {
+            if (TIKU_REG32(RA8P1_SCI_CSR(SCI)) & RA8P1_SCI_CSR_TDRE) {
+                uart_tx_push_hw();
+            }
+            if (uart_tx_tail != uart_tx_head) {
+                TIKU_REG32(RA8P1_SCI_CCR0(SCI)) = ccr0 | RA8P1_SCI_CCR0_TIE;
+                if (TIKU_REG32(RA8P1_SCI_CSR(SCI)) & RA8P1_SCI_CSR_TDRE) {
+                    uart_tx_push_hw();
+                    if (uart_tx_tail == uart_tx_head) {
+                        TIKU_REG32(RA8P1_SCI_CCR0(SCI)) = ccr0;
+                    }
+                }
+            }
+        }
+    }
+    uart_irq_restore(pm);
+}
+
+void tiku_uart_tx_flush(void)
+{
+    uint32_t ipsr;
+    uint32_t pm;
+
+    __asm__ volatile ("mrs %0, ipsr" : "=r"(ipsr));
+    __asm__ volatile ("mrs %0, primask" : "=r"(pm));
+    if (ipsr != 0UL || (pm & 1UL) != 0UL) {
+        TIKU_REG32(RA8P1_SCI_CCR0(SCI)) &= ~RA8P1_SCI_CCR0_TIE;
+        while (uart_tx_tail != uart_tx_head) {
+            while ((TIKU_REG32(RA8P1_SCI_CSR(SCI)) & RA8P1_SCI_CSR_TDRE) == 0UL) { }
+            uart_tx_push_hw();
+        }
+    } else {
+        while (uart_tx_tail != uart_tx_head) { }
+    }
+    while ((TIKU_REG32(RA8P1_SCI_CSR(SCI)) & RA8P1_SCI_CSR_TEND) == 0UL) { }
+}
+
+uint32_t tiku_uart_tx_drops(void)
+{
+    return uart_tx_drop_count;
+}
+
+uint16_t tiku_uart_tx_hwm(void)
+{
+    return uart_tx_high_water;
+}
+
+void tiku_uart_putc(char c)
+{
+    uint32_t ipsr;
+    uint32_t pm;
+
+    __asm__ volatile ("mrs %0, ipsr" : "=r"(ipsr));
+    __asm__ volatile ("mrs %0, primask" : "=r"(pm));
+    if (ipsr != 0UL || (pm & 1UL) != 0UL) {
+        tiku_uart_tx_flush();
+        while ((TIKU_REG32(RA8P1_SCI_CSR(SCI)) & RA8P1_SCI_CSR_TDRE) == 0UL) { }
+        TIKU_REG32(RA8P1_SCI_TDR(SCI)) = (uint32_t)(uint8_t)c;
+        TIKU_REG32(RA8P1_SCI_CFCLR(SCI)) = RA8P1_SCI_CFCLR_TDREC;
+        return;
+    }
+    for (;;) {
+        uint32_t saved = uart_irq_save();
+        if (uart_tx_used() < (uint16_t)(TIKU_UART_TX_RING - 1U)) {
+            uart_tx_saved_pm = saved;
+            uart_tx_stage_head = uart_tx_head;
+            uart_tx_stage_rem = 1U;
+            tiku_uart_tx_put_reserved((uint8_t)c);
+            tiku_uart_tx_commit();
+            return;
+        }
+        uart_irq_restore(saved);
+    }
+}
+#else
 void tiku_uart_putc(char c)
 {
     while ((TIKU_REG32(RA8P1_SCI_CSR(SCI)) & RA8P1_SCI_CSR_TDRE) == 0UL) { }
     TIKU_REG32(RA8P1_SCI_TDR(SCI)) = (uint32_t)(uint8_t)c;
 }
+#endif
 
 void tiku_uart_puts(const char *s)
 {

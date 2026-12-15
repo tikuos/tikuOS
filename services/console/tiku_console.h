@@ -92,6 +92,24 @@ const tiku_console_wire_t *tiku_console_wire(void);
 /** @brief The wire's flush, for a sender whose frame must leave now. */
 void tiku_console_flush(void);
 
+/**
+ * @brief Optional atomic TX queue backing the single-owner console transmitter.
+ *
+ * reserve(n) checks space for an entire encoded frame or text chunk and holds
+ * exclusive TX ownership until commit(); returns 0 on accept or -1 if full.
+ */
+typedef struct {
+    int  (*reserve)(size_t bytes);
+    void (*put)(uint8_t b);
+    void (*commit)(void);
+} tiku_console_tx_queue_t;
+
+/** @brief Install an atomic TX queue (NULL restores boot default). */
+void tiku_console_set_tx_queue(const tiku_console_tx_queue_t *q);
+
+/** @brief Frames rejected because the TX queue lacked space or was busy. */
+uint32_t tiku_console_tx_drops(void);
+
 /*---------------------------------------------------------------------------*/
 /* CHANNELS                                                                  */
 /*---------------------------------------------------------------------------*/
@@ -157,6 +175,9 @@ void tiku_console_frame_end(void);
 
 /** @brief Write @p len raw bytes of text to the wire. */
 void tiku_console_write(const void *bytes, size_t len);
+
+/** @brief Write one text byte through the single-owner console transmitter. */
+void tiku_console_putc_text(char c);
 
 /*---------------------------------------------------------------------------*/
 /* IN                                                                        */

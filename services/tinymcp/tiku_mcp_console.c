@@ -103,11 +103,10 @@ tiku_mcp_console_pump(void)
 int
 tiku_mcp_console_send(const char *msg, size_t len)
 {
-    if (tiku_console_frame_begin((uint8_t)TIKU_MCP_CHANNEL) != 0) {
+    if (tiku_console_send_frame((uint8_t)TIKU_MCP_CHANNEL, msg, len,
+                                (const void *)0, 0u) != 0) {
         return -1;
     }
-    tiku_console_frame_put(msg, len);
-    tiku_console_frame_end();
     tiku_console_flush();
     return 0;
 }

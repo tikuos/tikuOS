@@ -17,9 +17,16 @@
 #ifndef TIKU_RA8P1_UART_ARCH_H_
 #define TIKU_RA8P1_UART_ARCH_H_
 
+#include <stddef.h>
 #include <stdint.h>
 
 #include <arch/ra8p1/tiku_device_select.h>
+
+/** @brief SCI8 RX ISR can wake an autonomous console pump. */
+#define TIKU_UART_HAS_RX_HOOK 1
+
+/** @brief Register an ISR callback invoked when a byte enters an empty RX ring. */
+void tiku_uart_rx_hook(void (*fn)(void));
 
 /**
  * @brief Bring up SCI8 at the console baud rate.
@@ -88,5 +95,25 @@ void tiku_uart_overrun_reset(void);
  * @param baud  Line rate to program; 0 is ignored
  */
 void tiku_uart_arch_set_baud(unsigned long baud);
+
+#if defined(TIKU_UART_TX_QUEUE_ENABLE) && TIKU_UART_TX_QUEUE_ENABLE
+/** @brief Reserve @p bytes in the SCI8 TX ring atomically; 0 or -1 if full. */
+int tiku_uart_tx_reserve(size_t bytes);
+
+/** @brief Append one byte into the span reserved by tiku_uart_tx_reserve(). */
+void tiku_uart_tx_put_reserved(uint8_t b);
+
+/** @brief Publish reserved bytes and arm SCI8 TXI to drain them. */
+void tiku_uart_tx_commit(void);
+
+/** @brief Wait until the SCI8 TX ring and shifter have drained. */
+void tiku_uart_tx_flush(void);
+
+/** @brief Count of whole-frame reservations rejected for insufficient space. */
+uint32_t tiku_uart_tx_drops(void);
+
+/** @brief Peak number of bytes queued in the SCI8 TX ring. */
+uint16_t tiku_uart_tx_hwm(void);
+#endif
 
 #endif /* TIKU_RA8P1_UART_ARCH_H_ */

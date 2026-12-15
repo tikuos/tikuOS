@@ -56,6 +56,10 @@
 #include "services/tinymcp/tiku_mcp.h"
 #endif
 
+#if (TIKU_NET_MGR_ENABLE + 0)
+#include "services/net/tiku_net_mgr.h"
+#endif
+
 #ifdef TIKU_BASIC_EMBEDDED
 #include "basic/tiku_basic.h"
 extern const char tiku_basic_embedded_src[];
@@ -147,6 +151,9 @@ int main(void) {
   tiku_init_load();
 #endif
 
+#if (TIKU_NET_MGR_ENABLE + 0)
+  tiku_net_boot_prepare();
+#endif
   /* /proc is assembled here, once: a process registered after this point
    * has no /proc/<pid> directory. */
   ret = tiku_boot_vfs_init();
@@ -161,6 +168,9 @@ int main(void) {
     extern void tiku_drv_init_all(void);
     tiku_drv_init_all();
   }
+#if (TIKU_NET_MGR_ENABLE + 0)
+  tiku_net_boot_start();
+#endif
 
 #if TIKU_DRV_WIFI_IPC_ENABLE && TIKU_KITS_NET_WIFI_ENABLE
   (void)tiku_kits_net_wifi_init();

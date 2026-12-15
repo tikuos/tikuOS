@@ -12,6 +12,8 @@
 
 #include "tiku_net_mgr.h"
 #include "tiku_net_ntp.h"
+#include "tiku_net_slip.h"
+#include "tiku_net_vfs.h"
 #include <tiku.h>
 #include <kernel/vfs/tiku_vfs.h>
 #include <kernel/timers/tiku_clock.h>
@@ -1455,13 +1457,59 @@ TIKU_PROCESS_THREAD(tiku_net_mgr_process, ev, data)
 void
 tiku_net_mgr_start_process(void)
 {
+    (void)tiku_process_register("net_mgr", &tiku_net_mgr_process);
     if (!tiku_net_mgr_process.is_running) {
         tiku_process_start(&tiku_net_mgr_process, NULL);
     }
 }
+
+void
+tiku_net_boot_prepare(void)
+{
+    tiku_net_vfs_profile_t prof;
+
+    memset(&prof, 0, sizeof prof);
+    tiku_net_mgr_init();
+#if !defined(TIKU_NET_SLIP_DISABLE) || !TIKU_NET_SLIP_DISABLE
+    (void)tiku_net_mgr_prepare("slip");
+    prof.has_slip = 1u;
+#endif
+#if (defined(TIKU_DRV_WIFI_ESP_ENABLE) && TIKU_DRV_WIFI_ESP_ENABLE) || \
+    (defined(TIKU_DRV_WIFI_CYW43_ENABLE) && TIKU_DRV_WIFI_CYW43_ENABLE) || \
+    (defined(TIKU_DRV_WIFI_IPC_ENABLE) && TIKU_DRV_WIFI_IPC_ENABLE)
+    (void)tiku_net_mgr_prepare("wifi");
+#if defined(TIKU_DRV_WIFI_ESP_ENABLE) && TIKU_DRV_WIFI_ESP_ENABLE
+    prof.has_wifi_vault = 1u;
+#endif
+#endif
+    tiku_net_vfs_set_profile(&prof);
+}
+
+void
+tiku_net_boot_start(void)
+{
+#if !defined(TIKU_NET_SLIP_DISABLE) || !TIKU_NET_SLIP_DISABLE
+    (void)tiku_net_slip_register();
+#endif
+    (void)tiku_process_register("net", &tiku_kits_net_process);
+    if (!tiku_kits_net_process.is_running) {
+        tiku_process_start(&tiku_kits_net_process, NULL);
+    }
+    tiku_net_mgr_start_process();
+}
 #else
 void
 tiku_net_mgr_start_process(void)
+{
+}
+
+void
+tiku_net_boot_prepare(void)
+{
+}
+
+void
+tiku_net_boot_start(void)
 {
 }
 #endif

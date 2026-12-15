@@ -19,6 +19,9 @@
 
 #include "tiku_shell_io.h"
 #include "tiku.h"
+#if defined(TIKU_UART_TX_QUEUE_ENABLE) && TIKU_UART_TX_QUEUE_ENABLE
+#include <services/console/tiku_console.h>
+#endif
 #if defined(TIKU_CONSOLE_JTAG)
 #include <services/console/tiku_usb_serial_jtag.h>
 #endif
@@ -324,6 +327,10 @@ const tiku_shell_io_t tiku_shell_io_uart = {
     tiku_serial_jtag_putc,
     tiku_serial_jtag_rx_ready,
     tiku_usb_serial_jtag_getc,
+#elif defined(TIKU_UART_TX_QUEUE_ENABLE) && TIKU_UART_TX_QUEUE_ENABLE
+    tiku_console_putc_text,                 /* single-owner TX queue */
+    tiku_uart_rx_ready,                     /* rx_ready */
+    tiku_uart_getc,                         /* getc */
 #else
     tiku_uart_putc,                         /* putc */
     tiku_uart_rx_ready,                     /* rx_ready */
