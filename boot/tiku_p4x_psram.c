@@ -27,6 +27,10 @@
 #include <services/audio/tiku_mic_vfs.h>
 #include <services/console/tiku_usb_serial_jtag.h>
 #include <hal/tiku_cpu.h>
+#include <hal/tiku_cpu_cores.h>
+#if TIKU_CPU_CORES > 1 && (TIKU_THREADS_ENABLE + 0)
+#include <kernel/threads/tiku_thread.h>
+#endif
 #include <tikukits/crypto/sha256/tiku_kits_crypto_sha256.h>
 #if TIKU_SHELL_ENABLE
 #include <shell/tiku_shell.h>
@@ -65,6 +69,48 @@ static int freq_read(char *buf, size_t cap)
 {
     return snprintf(buf, cap, "%lu\n", tiku_cpu_mclk_hz());
 }
+#if TIKU_CPU_CORES > 1 && (TIKU_THREADS_ENABLE + 0)
+static int cores_read(char *buf, size_t cap)
+{
+    return snprintf(buf, cap, "%u\n", (unsigned)TIKU_CPU_CORES);
+}
+static int online_read(char *buf, size_t cap)
+{
+    return snprintf(buf, cap, "%u\n", (unsigned)tiku_thread_cores_chosen());
+}
+static int online_write(const char *buf, size_t len)
+{
+    unsigned long n = 0;
+    size_t i = 0;
+    while (i < len && (buf[i] == ' ' || buf[i] == '\t')) i++;
+    if (i == len || buf[i] < '0' || buf[i] > '9') return TIKU_VFS_EINVAL;
+    while (i < len && buf[i] >= '0' && buf[i] <= '9') {
+        n = n * 10u + (unsigned long)(buf[i++] - '0');
+        if (n > TIKU_CPU_CORES) return TIKU_VFS_EINVAL;
+    }
+    while (i < len && (buf[i] == ' ' || buf[i] == '\t' || buf[i] == '\r' || buf[i] == '\n')) i++;
+    if (i != len || n < 1u) return TIKU_VFS_EINVAL;
+    return tiku_thread_cores_set_online((uint8_t)n) == 0 ? TIKU_VFS_OK : TIKU_VFS_EIO;
+}
+static int core1_cycles_read(char *buf, size_t cap)
+{
+    return snprintf(buf, cap, "%llu\n", (unsigned long long)tiku_thread_core_cycles(1u));
+}
+static const tiku_vfs_node_t core1_nodes[] = {
+    {.name = "cycles", .type = TIKU_VFS_FILE, .read = core1_cycles_read}
+};
+static const tiku_vfs_node_t cpu_nodes[] = {
+    {.name = "freq", .type = TIKU_VFS_FILE, .read = freq_read},
+    {.name = "cores", .type = TIKU_VFS_FILE, .read = cores_read},
+    {.name = "online", .type = TIKU_VFS_FILE, .read = online_read, .write = online_write},
+    {.name = "core1", .type = TIKU_VFS_DIR, .children = core1_nodes,
+     .child_count = sizeof core1_nodes / sizeof core1_nodes[0]}
+};
+#else
+static const tiku_vfs_node_t cpu_nodes[] = {
+    {.name = "freq", .type = TIKU_VFS_FILE, .read = freq_read}
+};
+#endif
 #if TIKU_P4X_BLUETOOTH_HID
 static int keyboard_paired_read(char *buf, size_t cap)
 {
@@ -78,9 +124,6 @@ static int version_read(char *buf, size_t cap)
 static const tiku_vfs_node_t mcu = {
     .name = "mcu", .type = TIKU_VFS_FILE, .read = mcu_read
 };
-static const tiku_vfs_node_t freq = {
-    .name = "freq", .type = TIKU_VFS_FILE, .read = freq_read
-};
 static const tiku_vfs_node_t sys_nodes[] = {
 #if TIKU_P4X_BLUETOOTH_HID
     {.name = "keyboard-paired", .type = TIKU_VFS_FILE, .read = keyboard_paired_read},
@@ -91,7 +134,8 @@ static const tiku_vfs_node_t sys_nodes[] = {
      .child_count = TIKU_VFS_TREE_VFS_NCHILD},
     {.name = "uptime", .type = TIKU_VFS_FILE, .read = uptime_read},
     {.name = "device", .type = TIKU_VFS_DIR, .children = &mcu, .child_count = 1},
-    {.name = "cpu", .type = TIKU_VFS_DIR, .children = &freq, .child_count = 1},
+    {.name = "cpu", .type = TIKU_VFS_DIR, .children = cpu_nodes,
+     .child_count = sizeof cpu_nodes / sizeof cpu_nodes[0]},
     {.name = "version", .type = TIKU_VFS_FILE, .read = version_read}
 };
 

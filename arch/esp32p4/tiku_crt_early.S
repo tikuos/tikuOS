@@ -181,6 +181,24 @@ tiku_esp32p4_diagnostic_trap:
 #if defined(TIKU_BOARD_ESP32_P4X_FUNCTION_EV_BOARD) && TIKU_THREADS_ENABLE
     /* A foreground worker may run on a stack leased from external RAM. */
     bnez t1, .Linternal_sp
+#if defined(TIKU_CPU_CORES) && TIKU_CPU_CORES > 1
+    la t1, tiku_p4_worker_sp_bounds
+    csrr t2, mhartid
+    slli t2, t2, 3
+    add t1, t1, t2
+    lw t2, 4(t1)
+    beqz t2, .Lworker_sp_none
+    bltu t2, sp, .Lworker_bad_sp
+    lw t2, 0(t1)
+    li t1, 0
+    bltu sp, t2, .Lbad_sp
+    j .Lsp_ok
+.Lworker_bad_sp:
+    li t1, 0
+    j .Lbad_sp
+.Lworker_sp_none:
+    li t1, 0
+#else
     la t2, tiku_p4_worker_sp_bounds
     lw t2, 4(t2)
     beqz t2, .Linternal_sp
@@ -189,6 +207,7 @@ tiku_esp32p4_diagnostic_trap:
     lw t2, 0(t2)
     bltu sp, t2, .Lbad_sp
     j .Lsp_ok
+#endif
 .Linternal_sp:
 #endif
     la t2, __bss_start

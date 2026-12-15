@@ -190,17 +190,26 @@ P4_LIBS := -Wl,--start-group -lc -lnosys -lgcc -Wl,--end-group
 P4_CAPTURE_ARGS := --kernel-test
 P4_LINKER := arch/esp32p4/devices/esp32p4_kernel_ram.ld
 endif
-# TIKU_CPU_CORES=2 gives CPU1 to worker threads in the plain kernel test; the
-# flash, XIP, PSRAM and storage qualification images stay on CPU0.
-TIKU_CPU_CORES ?= 1
+# TIKU_CPU_CORES=2 gives CPU1 to worker threads in the plain kernel test and
+# the P4X PSRAM desktop; the flash, XIP, PSRAM and storage qualification images
+# stay on CPU0.
+TIKU_CPU_CORES ?= $(if $(filter p4x-psram,$(P4_PROFILE)),2,1)
 ifeq ($(TIKU_CPU_CORES),2)
-ifneq ($(P4_PROFILE):$(P4_FLASH_WRITE_TEST):$(P4_XIP_TEST):$(P4_PSRAM_TEST):$(P4_STORAGE_TEST),kernel-test:0:0:0:0)
-$(error TIKU_CPU_CORES=2 needs the plain P4_PROFILE=kernel-test)
+ifneq ($(filter $(P4_PROFILE):$(P4_FLASH_WRITE_TEST):$(P4_XIP_TEST):$(P4_PSRAM_TEST):$(P4_STORAGE_TEST),kernel-test:0:0:0:0 p4x-psram:0:0:0:0),$(P4_PROFILE):$(P4_FLASH_WRITE_TEST):$(P4_XIP_TEST):$(P4_PSRAM_TEST):$(P4_STORAGE_TEST))
+$(error TIKU_CPU_CORES=2 needs P4_PROFILE=kernel-test or p4x-psram)
 endif
 P4_FLAGS += -DTIKU_CPU_CORES=2
+ifeq ($(P4_PROFILE),p4x-psram)
+ifeq ($(strip $(TIKU_THREADS_MAX)),)
+TIKU_THREADS_MAX := 16
+endif
+endif
 P4_SRCS += hal/tiku_cpu_cores.c arch/esp32p4/tiku_cpu_cores_arch.c
 else ifneq ($(TIKU_CPU_CORES),1)
 $(error TIKU_CPU_CORES must be 1 or 2 on the ESP32-P4)
+endif
+ifneq ($(strip $(TIKU_THREADS_MAX)),)
+P4_FLAGS += -DTIKU_THREADS_MAX=$(TIKU_THREADS_MAX)
 endif
 ifeq ($(P4_FLASH_WRITE_TEST),1)
 P4_FLAGS += -DTIKU_P4_FLASH_WRITE_TEST=1 -DTIKU_P4_MSPI_TEST=1

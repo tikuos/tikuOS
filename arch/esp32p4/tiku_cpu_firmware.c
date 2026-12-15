@@ -15,6 +15,7 @@
  */
 #include <stddef.h>
 #include <hal/tiku_cpu.h>
+#include <hal/tiku_cpu_cores.h>
 #include <kernel/cpu/tiku_cpu_settings.h>
 #include "tiku_cpu_common.h"
 #include "tiku_boot_arch.h"
@@ -207,7 +208,11 @@ void tiku_cpu_dcache_invalidate(const void *address, unsigned long length)
 void tiku_cpu_icache_invalidate(void)
 {
     uint32_t state = TIKU_P4_IRQ_SAVE();
+#if TIKU_CPU_CORES > 1
+    cache_sync(3u, 0, 0, 1u);
+#else
     cache_sync(1u, 0, 0, 1u);
+#endif
     __asm__ volatile("fence.i" ::: "memory");
     TIKU_P4_IRQ_RESTORE(state);
 }

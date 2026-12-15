@@ -30,19 +30,22 @@ worker lock (`tikukits/crypto/tiku_kits_crypto_lock.h`).
 
 `TIKU_THREADS_MAX` (`tiku_thread.h`) bounds concurrent worker slots (4 by
 default, 1 to 31; wait-queue masks widen from `uint8_t` to `uint32_t` above 7).
-The ESP32-S31 dual-core standard build defaults `TIKU_THREADS_MAX` to 16 so
-applications and background job pools can keep more than four workers on CPU1
-while CPU0 stays for cooperative processes.
+The ESP32-S31 dual-core standard build and the ESP32-P4X `p4x-psram` dual-core
+build default `TIKU_THREADS_MAX` to 16 so applications and background job pools
+can keep more than four workers on CPU1 while CPU0 stays for cooperative
+processes.
 
 `TIKU_CPU_CORES` (`hal/tiku_cpu_cores.h`) counts the identical main cores a
-build gives to workers: 1 unless a port sets 2. The P4 firmware and the S31
-standard build default to 2; their RAM kernel tests take `TIKU_CPU_CORES=2`
-explicitly. With 1 no multi-core code is built and the images are
-byte-identical to a build that never had it. On the S31, CPU1 mirrors CPU0's
-PSRAM PMA entry 0 (`tiku_s31_psram_core_init()`) and durable-SRAM read-only
-PMA entries 1 and 2 (`tiku_s31_mpu_core_init()`) before taking workers, so
-PSRAM stacks and buffers are writable on CPU1 while durable SRAM stays
-read-only there.
+build gives to workers: 1 unless a port sets 2. The P4 firmware, the P4X
+`p4x-psram` build and the S31 standard build default to 2; their RAM kernel
+tests take `TIKU_CPU_CORES=2` explicitly. With 1 no multi-core code is built
+and the images are byte-identical to a build that never had it. On the P4,
+CPU1 arms the locked PMP NULL guard (`tiku_p4_mpu_core_init()`) and mirrors
+CPU0's durable-SRAM PMA entries only when CPU0 has armed the MPU. On the S31,
+CPU1 mirrors CPU0's PSRAM PMA entry 0 (`tiku_s31_psram_core_init()`) and
+durable-SRAM read-only PMA entries 1 and 2 (`tiku_s31_mpu_core_init()`) before
+taking workers, so PSRAM stacks and buffers are writable on CPU1 while durable
+SRAM stays read-only there.
 
 - Core 0 runs the kernel thread, every interrupt and the pinned workers. An
   additional core runs free workers only and takes no peripheral interrupt.

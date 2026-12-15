@@ -39,9 +39,9 @@ static struct _reent other_idle[TIKU_CPU_CORES - 1];
 #endif
 
 #if defined(TIKU_BOARD_ESP32_P4X_FUNCTION_EV_BOARD)
-/* The foreground worker's admissible pre-trap SP range, including frame
- * space above its canary. A zero upper bound selects the kernel stack. */
-uintptr_t tiku_p4_worker_sp_bounds[2];
+/* Each core's foreground worker admissible pre-trap SP range, including
+ * frame space above its canary. A zero upper bound selects the kernel stack. */
+uintptr_t tiku_p4_worker_sp_bounds[TIKU_CPU_CORES][2];
 #endif
 
 /** @brief Acknowledge the software request before choosing a resume frame. */
@@ -60,13 +60,14 @@ static uint32_t *switch_context(uint32_t *frame)
 #endif
     uint32_t *resume = tiku_thread_switch(frame);
 #if defined(TIKU_BOARD_ESP32_P4X_FUNCTION_EV_BOARD)
+    uint8_t core = tiku_cpu_core_id();
     tiku_thread_t *worker = tiku_thread_self();
     if (worker) {
         uintptr_t base = (uintptr_t)worker->stack_base;
-        tiku_p4_worker_sp_bounds[0] = base + sizeof(uint32_t) + TIKU_P4_FRAME_SIZE;
-        tiku_p4_worker_sp_bounds[1] = base + worker->stack_size;
+        tiku_p4_worker_sp_bounds[core][0] = base + sizeof(uint32_t) + TIKU_P4_FRAME_SIZE;
+        tiku_p4_worker_sp_bounds[core][1] = base + worker->stack_size;
     } else {
-        tiku_p4_worker_sp_bounds[1] = 0;
+        tiku_p4_worker_sp_bounds[core][1] = 0;
     }
 #endif
     return resume;
