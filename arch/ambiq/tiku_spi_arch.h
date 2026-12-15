@@ -7,9 +7,9 @@
  *
  * tiku_spi_arch.h - Ambiq SPI master interface.
  *
- * The IOM6 master is built with TIKU_SPI_IOM_ENABLE (the EM9305 BLE build).
- * Without it, init and the buffer calls return -1, a byte transfer returns
- * 0xFF and close does nothing.
+ * The IOM master is built with TIKU_SPI_IOM_ENABLE (the EM9305 BLE build, or a
+ * board with an SPI FRAM).  Without it, init and the buffer calls return -1, a
+ * byte transfer returns 0xFF and close does nothing.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -22,8 +22,9 @@
 /**
  * @brief Initialize the SPI peripheral with the given configuration.
  *
- * Powers IOM6, routes SCK/MOSI/MISO and sets the mode with full duplex.  The
- * bit_order and prescaler fields are ignored: MSB first at 16 MHz.
+ * Powers the IOM, routes SCK/MOSI/MISO and sets the mode with full duplex.
+ * The bit_order and prescaler fields are ignored: MSB first at the board's
+ * TIKU_BOARD_SPI_HZ, 16 MHz without it.
  *
  * @param config  Pointer to the SPI configuration structure.
  * @return 0 on success; -1 if @p config is NULL, the master is not built, or

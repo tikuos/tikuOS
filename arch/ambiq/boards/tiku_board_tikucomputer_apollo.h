@@ -108,7 +108,8 @@
  * The portable ADC and I2C layers build when their gate macro is defined,
  * whatever its value.  This port's ADC driver works; its I2C and 1-Wire
  * drivers touch no hardware, and their init calls return -1.  No Ambiq code
- * reads the 1-Wire, I2C0 or SPI0 pad macros.
+ * reads the 1-Wire, I2C0 or SPI0 pad macros; the sensor port's SPI pads are
+ * TIKU_BOARD_SPI_* below.
  */
 /** @brief ADC driver is available. */
 #define TIKU_BOARD_ADC_AVAILABLE    1
@@ -130,6 +131,43 @@
 #define TIKU_BOARD_SPI0_SCK_PIN     3U
 /** @brief SPI0 MOSI pad (unused). */
 #define TIKU_BOARD_SPI0_MOSI_PIN    4U
+
+/*---------------------------------------------------------------------------*/
+/* SENSOR-PORT SPI (IOM4) AND THE FRAM                                       */
+/*---------------------------------------------------------------------------*/
+
+/*
+ * IOM4 reaches J10 and the FM25V10 (U12) through a level translator and the
+ * board's bus switches.  The MSP430 switches the sensor rail on and turns the
+ * switches to this side (MUX_SEL high, MUX_EN_N low); until it has, a read
+ * returns zeros.
+ */
+/** @brief IOM instance the sensor port's SPI is wired to (I/O Master 4). */
+#define TIKU_BOARD_SPI_IOM_MODULE   4U
+/** @brief SPI clock in Hz. */
+#define TIKU_BOARD_SPI_HZ           8000000UL
+/**
+ * @name IOM4 SPI pads and their FUNCSEL values
+ * @{
+ */
+#define TIKU_BOARD_SPI_SCK_PIN      34U
+#define TIKU_BOARD_SPI_SCK_FUNCSEL  1U
+#define TIKU_BOARD_SPI_MOSI_PIN     35U
+#define TIKU_BOARD_SPI_MOSI_FUNCSEL 1U
+#define TIKU_BOARD_SPI_MISO_PIN     36U
+#define TIKU_BOARD_SPI_MISO_FUNCSEL 0U
+/** @} */
+
+/**
+ * @name The FM25V10 (U12, 128 KB)
+ * Its chip select is pad 49, which the GPIO interface numbers port 7, pin 1.
+ * @{
+ */
+#define TIKU_BOARD_FRAM_SPI_SIZE        131072UL
+#define TIKU_BOARD_FRAM_SPI_ADDR_BYTES  3u
+#define TIKU_BOARD_FRAM_SPI_CS_PORT     7u
+#define TIKU_BOARD_FRAM_SPI_CS_PIN      1u
+/** @} */
 
 /*---------------------------------------------------------------------------*/
 /* PARTS NOT FITTED                                                          */

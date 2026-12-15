@@ -7,9 +7,9 @@
  *
  * tiku_spi_arch.c - Ambiq SPI master (IOM, bare-metal).
  *
- * With TIKU_SPI_IOM_ENABLE: a blocking full-duplex master on IOM6, polled
- * through the FIFOs; chip select is a GPIO the caller drives, not the IOM's
- * nCE.  Without it, init and the buffer calls return -1, a byte transfer 0xFF.
+ * With TIKU_SPI_IOM_ENABLE: a blocking full-duplex master on the board's IOM,
+ * polled through the FIFOs; chip select is a GPIO the caller drives.  Without
+ * it, init and the buffer calls return -1, a byte transfer 0xFF.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -23,21 +23,53 @@
 #include <stddef.h>
 #include <string.h>
 
-#if TIKU_BOARD_SPI_IOM_MODULE != 6
-#error "tiku_spi_arch (IOM) currently wires the power/instance to IOM6 only"
-#endif
-
-/** The IOM instance this driver drives (IOM6 on the Blue EVB). */
+/**
+ * @name The board's IOM instance and its PWRCTRL field names
+ * TIKU_BOARD_SPI_IOM_MODULE is 6 on the Blue EVB (the radio) and 4 on the
+ * TikuComputer-Apollo (the sensor port and the FRAM).
+ * @{
+ */
+#if TIKU_BOARD_SPI_IOM_MODULE == 6
 #define SPI_IOM                 IOM6
+#define SPI_PWREN               PWRENIOM6
+#define SPI_PWRST               PWRSTIOM6
+#elif TIKU_BOARD_SPI_IOM_MODULE == 4
+#define SPI_IOM                 IOM4
+#define SPI_PWREN               PWRENIOM4
+#define SPI_PWRST               PWRSTIOM4
+#else
+#error "tiku_spi_arch (IOM): TIKU_BOARD_SPI_IOM_MODULE must be 4 or 6"
+#endif
+/** @} */
 
 /** PADKEY unlock value required before writing any GPIO PINCFG register. */
 #define TIKU_GPIO_PADKEY_UNLOCK 0x73u
 
+/** @brief SPI clock in Hz: the board's TIKU_BOARD_SPI_HZ, 16 MHz without it. */
+#ifndef TIKU_BOARD_SPI_HZ
+#define TIKU_BOARD_SPI_HZ   16000000UL
+#endif
+
+/** @brief HFRC tap (FSEL) that is three times the SPI clock. */
+#if TIKU_BOARD_SPI_HZ == 16000000UL
+#define SPI_FSEL            IOM0_CLKCFG_FSEL_HFRC_48MHZ
+#elif TIKU_BOARD_SPI_HZ == 8000000UL
+#define SPI_FSEL            IOM0_CLKCFG_FSEL_HFRC_24MHZ
+#elif TIKU_BOARD_SPI_HZ == 4000000UL
+#define SPI_FSEL            IOM0_CLKCFG_FSEL_HFRC_12MHZ
+#elif TIKU_BOARD_SPI_HZ == 2000000UL
+#define SPI_FSEL            IOM0_CLKCFG_FSEL_HFRC_6MHZ
+#elif TIKU_BOARD_SPI_HZ == 1000000UL
+#define SPI_FSEL            IOM0_CLKCFG_FSEL_HFRC_3MHZ
+#else
+#error "tiku_spi_arch (IOM): TIKU_BOARD_SPI_HZ must be 1, 2, 4, 8 or 16 MHz"
+#endif
+
 /**
- * @brief 16 MHz SPI clock: HFRC 48 MHz (FSEL=2) through the /3 prescaler
- *        (DIV3); IOCLKEN turns the generated clock on.
+ * @brief The SPI clock: the HFRC tap through the /3 prescaler (DIV3);
+ *        IOCLKEN turns the generated clock on.
  */
-#define SPI_CLKCFG_16MHZ    ( (2u << IOM0_CLKCFG_FSEL_Pos)   |  \
+#define SPI_CLKCFG          ( ((uint32_t)SPI_FSEL << IOM0_CLKCFG_FSEL_Pos) | \
                               (1u << IOM0_CLKCFG_DIV3_Pos)   |  \
                               (1u << IOM0_CLKCFG_IOCLKEN_Pos) )
 
@@ -179,9 +211,9 @@ int tiku_spi_arch_init(const tiku_spi_config_t *config) {
     }
     s_cfg = *config;
 
-    /* 1. Power up the IOM6 peripheral domain. */
-    PWRCTRL->DEVPWREN_b.PWRENIOM6 = 1u;
-    while (PWRCTRL->DEVPWRSTATUS_b.PWRSTIOM6 == 0u) {
+    /* 1. Power up the IOM's peripheral domain. */
+    PWRCTRL->DEVPWREN_b.SPI_PWREN = 1u;
+    while (PWRCTRL->DEVPWRSTATUS_b.SPI_PWRST == 0u) {
         /* wait for the power domain */
     }
 
@@ -198,8 +230,8 @@ int tiku_spi_arch_init(const tiku_spi_config_t *config) {
                        (spha << IOM0_MSPICFG_SPHA_Pos) |
                        (1u   << IOM0_MSPICFG_FULLDUP_Pos);
 
-    /* 4. Clock: 16 MHz. */
-    SPI_IOM->CLKCFG = SPI_CLKCFG_16MHZ;
+    /* 4. Clock: the board's rate. */
+    SPI_IOM->CLKCFG = SPI_CLKCFG;
 
     /* 5. Enable the MSPI submodule (the one whose TYPE reads MSPI). */
     if (SPI_IOM->SUBMODCTRL_b.SMOD0TYPE == IOM0_SUBMODCTRL_SMOD0TYPE_MSPI) {
@@ -226,7 +258,7 @@ void tiku_spi_arch_close(void) {
     }
     SPI_IOM->SUBMODCTRL = 0u;
     SPI_IOM->CLKCFG = 0u;
-    PWRCTRL->DEVPWREN_b.PWRENIOM6 = 0u;
+    PWRCTRL->DEVPWREN_b.SPI_PWREN = 0u;
     s_inited = 0u;
 }
 

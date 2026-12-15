@@ -370,7 +370,9 @@ BOARD_CAPS_esp32s31_function_coreboard1 :=
 # tiku_bare declares no parts, so the eMMC, PSRAM, NOR and USB gates below
 # refuse it.
 BOARD_CAPS_tiku_bare           :=
-BOARD_CAPS_tikucomputer_apollo :=
+# tikucomputer_apollo: the FM25V10 on the sensor port's SPI (FRAM_SPI).  The
+# I2C FRAM's footprint is empty.
+BOARD_CAPS_tikucomputer_apollo := FRAM_SPI
 
 # $(call board_has,EMMC) -> non-empty when this board declares that cap.
 board_has = $(filter $(1),$(BOARD_CAPS_$(BOARD)))
@@ -4214,6 +4216,12 @@ endif
 # TIKU_SPI_IOM_ENABLE builds tiku_spi_arch.c as the IOM SPI master driver in
 # place of its stub.
 CFLAGS += -DTIKU_DRV_BLE_EM9305_ENABLE=1 -DTIKU_SPI_IOM_ENABLE=1
+endif
+# An Ambiq board with an SPI FRAM builds the IOM master for it.
+ifeq ($(TIKU_PLATFORM),ambiq)
+ifneq (,$(call board_has,FRAM_SPI))
+CFLAGS += -DTIKU_SPI_IOM_ENABLE=1
+endif
 endif
 
 # The CYW43439's Bluetooth needs TIKU_DRV_WIFI_CYW43_ENABLE=1, and through it
