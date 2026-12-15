@@ -374,12 +374,13 @@ BOARD_CAPS_esp32s31_function_coreboard1 :=
 # tiku_bare declares no parts, so the eMMC, PSRAM, NOR and USB gates below
 # refuse it.
 BOARD_CAPS_tiku_bare           :=
-# tikucomputer_apollo: the FM25V10 on the sensor port's SPI (FRAM_SPI) and a
-# UART to the MSP430 (LINK_UART).  The I2C FRAM's footprint is empty.
-BOARD_CAPS_tikucomputer_apollo := FRAM_SPI LINK_UART
-# tikucomputer_apollo_msp: the board controls, the SPI FRAM and the UART to the
-# Apollo510.
-BOARD_CAPS_tikucomputer_apollo_msp := FRAM_SPI BOARD_CTL LINK_UART
+# tikucomputer_apollo: the FM25V10 on the sensor port's SPI (FRAM_SPI), a UART
+# to the MSP430 (LINK_UART), and the MSP430 as its peer.  The I2C FRAM's
+# footprint is empty.
+BOARD_CAPS_tikucomputer_apollo := FRAM_SPI LINK_UART PEER
+# tikucomputer_apollo_msp: the board controls, the SPI FRAM, the UART to the
+# Apollo510, and the Apollo510 as its peer.
+BOARD_CAPS_tikucomputer_apollo_msp := FRAM_SPI BOARD_CTL LINK_UART PEER
 
 # $(call board_has,EMMC) -> non-empty when this board declares that cap.
 board_has = $(filter $(1),$(BOARD_CAPS_$(BOARD)))
@@ -2995,6 +2996,7 @@ CFLAGS += -DTIKU_PEER_ENABLE=1
 # ride the console line, and the console's own pump serves them.
 PEER_CONSOLE_SEL_tikucomputer_msp := 1
 PEER_CONSOLE_SEL_tikucomputer_nrf := 30
+PEER_CONSOLE_SEL_tikucomputer_apollo_msp := 1
 ifneq (,$(filter -DTIKU_BOARD_CONSOLE_SEL=$(PEER_CONSOLE_SEL_$(BOARD)),$(EXTRA_CFLAGS)))
 CFLAGS += -DTIKU_PEER_ON_CONSOLE=1
 endif

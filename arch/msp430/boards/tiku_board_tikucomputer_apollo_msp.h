@@ -76,4 +76,14 @@
 /** @brief The board command's word for the coprocessor. */
 #define TIKU_BOARD_CTL_COPROC_NAME  "apollo"
 
+/*---------------------------------------------------------------------------*/
+/* PEER                                                                      */
+/*---------------------------------------------------------------------------*/
+
+#undef  TIKU_BOARD_PEER_NAME
+/** @brief The Apollo510 as this side's peer (TIKU_PEER_ENABLE=1), started at
+ *         boot; it rides the link UART, or the console line with
+ *         TIKU_BOARD_CONSOLE_SEL 1. */
+#define TIKU_BOARD_PEER_NAME        "apollo"
+
 #endif /* TIKU_BOARD_TIKUCOMPUTER_APOLLO_MSP_H_ */

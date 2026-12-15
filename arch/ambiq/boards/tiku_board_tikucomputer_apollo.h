@@ -153,6 +153,14 @@
 #define TIKU_BOARD_SPI0_MOSI_PIN    4U
 
 /*---------------------------------------------------------------------------*/
+/* PEER                                                                      */
+/*---------------------------------------------------------------------------*/
+
+/** @brief The MSP430 as this side's peer (TIKU_PEER_ENABLE=1): its services
+ *         ride the link UART.  The MSP430 switches this side on and off. */
+#define TIKU_BOARD_PEER_NAME        "msp"
+
+/*---------------------------------------------------------------------------*/
 /* SENSOR-PORT SPI (IOM4) AND THE FRAM                                       */
 /*---------------------------------------------------------------------------*/
 

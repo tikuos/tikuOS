@@ -346,6 +346,25 @@ lost, 0.17 s each.
 The epoch needs no random source on the MSP430: `hal/tiku_ipc_epoch_hal.c`
 builds it from the die's ID and a durable count.
 
+## The TikuComputer-Apollo
+
+| Side | Peer | Role | Carrier |
+|------|------|------|---------|
+| MSP430 | `apollo` | supervisor, through the board controls | the link UART; the console line with `TIKU_BOARD_CONSOLE_SEL=1` |
+| Apollo510 | `msp` | worker | the link UART |
+
+The MSP430 switches the Apollo510's 1.8 V rail on at every boot and starts it
+as its peer; its board controls assert the Apollo510's reset high, through
+Q1 (`TIKU_BOARD_CTL_RESET_HIGH`).  The Apollo510's link UART interrupt
+requests the first endpoint's service, as the nRF54L's does.
+
+Measured on the board (2026-12-15), from the Apollo510's shell: with the
+MSP430's peer on its link UART, `peer speed msp` to 115200, 460800 and
+1000000 bits a second, each followed by a read through `/mnt/msp`; with the
+peer on the MSP430's console line, the link keeps the console's speed and
+the change is refused.  A write to `/mnt/msp/dev/led0` sets the MSP430's
+LED.
+
 ## Proof
 
 Host tests `test_peer`, `test_peer_ctl`, `test_peer_mount` and
