@@ -101,11 +101,13 @@ void tiku_mpu_arch_init_segments(void)
     /* PMA entry 0 holds the span's start for entry 1's top-of-range; the
      * default mask then arms the span read-only.  tiku_mem_arch_init()
      * restored the span from its mirror before this. */
-    tiku_p4_mpu_latch[TIKU_P4_MPU_LATCH_START] = (uint32_t)__uninit_start;
-    tiku_p4_mpu_latch[TIKU_P4_MPU_LATCH_END] = (uint32_t)__uninit_end;
+    tiku_p4_mpu_latch[TIKU_P4_MPU_LATCH_START] =
+        (uint32_t)(uintptr_t)__uninit_start;
+    tiku_p4_mpu_latch[TIKU_P4_MPU_LATCH_END] =
+        (uint32_t)(uintptr_t)__uninit_end;
     TIKU_P4_MPU_CSR_ZERO2(0xBC1, 0xBC0);
-    TIKU_P4_MPU_CSR_WRITE_ADDR(0xBD0, (uint32_t)__uninit_start >> 2);
-    TIKU_P4_MPU_CSR_WRITE_ADDR(0xBD1, (uint32_t)__uninit_end >> 2);
+    TIKU_P4_MPU_CSR_WRITE_ADDR(0xBD0, (uint32_t)(uintptr_t)__uninit_start >> 2);
+    TIKU_P4_MPU_CSR_WRITE_ADDR(0xBD1, (uint32_t)(uintptr_t)__uninit_end >> 2);
     tiku_mpu_arch_set_sam(TIKU_MPU_DEFAULT_SAM);
 }
 
@@ -117,9 +119,12 @@ void tiku_p4_mpu_core_init(void)
     TIKU_P4_MPU_CSR_READ(pmpcfg0, config);
     TIKU_P4_MPU_CSR_WRITE(pmpaddr0, 511u);
     TIKU_P4_MPU_CSR_WRITE(pmpcfg0, (config & ~255u) | 0x98u);
+    if (!control) {
+        return;
+    }
     TIKU_P4_MPU_CSR_ZERO2(0xBC1, 0xBC0);
-    TIKU_P4_MPU_CSR_WRITE_ADDR(0xBD0, (uint32_t)__uninit_start >> 2);
-    TIKU_P4_MPU_CSR_WRITE_ADDR(0xBD1, (uint32_t)__uninit_end >> 2);
+    TIKU_P4_MPU_CSR_WRITE_ADDR(0xBD0, (uint32_t)(uintptr_t)__uninit_start >> 2);
+    TIKU_P4_MPU_CSR_WRITE_ADDR(0xBD1, (uint32_t)(uintptr_t)__uninit_end >> 2);
     apply();
 }
 #endif
