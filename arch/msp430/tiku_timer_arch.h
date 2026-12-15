@@ -115,9 +115,17 @@ unsigned short tiku_clock_arch_fine(void);
 
 /**
  * @brief Get maximum fine clock value
- * @return ACLK cycles per tick (TIKU_CLOCK_ARCH_INTERVAL)
+ * @return ACLK cycles per tick (TIKU_CLOCK_ARCH_INTERVAL); with
+ *         TIKU_BOARD_LFXT_OPTIONAL, ACLK's rate over the tick rate, rounded
  */
 int tiku_clock_arch_fine_max(void);
+
+/**
+ * @brief ACLK's rate in Hz: the crystal's 32768, or the VLO's measured rate
+ *        (VLO_FREQ_NOMINAL_HZ before tiku_clock_arch_init()).
+ * @note Defined on a board with TIKU_BOARD_LFXT_OPTIONAL.
+ */
+unsigned long tiku_clock_arch_aclk_hz(void);
 
 /**
  * @brief Get raw timer counter value

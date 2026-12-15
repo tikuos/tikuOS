@@ -15,6 +15,9 @@
 
 #include "tiku_platform.h"
 #include "tiku_cpu_freq_boot_arch.h"
+#if (TIKU_BOARD_LFXT_OPTIONAL + 0)
+#include "tiku_timer_arch.h"     /* tiku_clock_arch_aclk_hz(): the VLO's rate */
+#endif
 
 /*---------------------------------------------------------------------------*/
 /* CS MODULE ABSTRACTION MACROS                                              */
@@ -925,7 +928,11 @@ unsigned long tiku_cpu_msp430_aclk_get_hz(void)
     case TIKU_ACLK_REFO: return REFO_FREQ_HZ;
     case TIKU_ACLK_LFXT: return XT1_FREQ_32KHZ;
     case TIKU_ACLK_LFMODCLK: return 39062UL;
+#if (TIKU_BOARD_LFXT_OPTIONAL + 0)
+    default: return tiku_clock_arch_aclk_hz();   /* the VLO, as measured */
+#else
     default: return VLO_FREQ_NOMINAL_HZ;
+#endif
     }
 }
 

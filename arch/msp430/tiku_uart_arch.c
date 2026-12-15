@@ -105,6 +105,13 @@
                                  ? RX_GAP_FULL                                  \
                                  : (TIKU_CLOCK_ARCH_INTERVAL - 1UL)))
 
+#if (TIKU_BOARD_LFXT_OPTIONAL + 0)
+/* The gap in ACLK counts, and the ACLK rate it was worked out for: the tick
+ * period and the rate come from the clock, which may run from the VLO. */
+static uint16_t      rx_gap;
+static unsigned long rx_gap_hz;
+#endif
+
 static volatile uint8_t rx_ring[TIKU_UART_RXBUF_SIZE];
 static tiku_uart_dma_t  rx;
 
@@ -135,7 +142,26 @@ TIKU_ISR(TIKU_UART_VECTOR, tiku_uart_isr)
         while (now != (again = TA0R)) {
             now = again;
         }
+#if (TIKU_BOARD_LFXT_OPTIONAL + 0)
+        {
+            unsigned long hz = tiku_clock_arch_aclk_hz();
+            uint16_t period = (uint16_t)tiku_clock_arch_fine_max();
+            uint16_t at;
+
+            if (hz != rx_gap_hz) {
+                unsigned long full = (11UL * hz + TIKU_BOARD_UART_BAUD - 1UL) /
+                                     TIKU_BOARD_UART_BAUD + 1UL;
+
+                rx_gap = (uint16_t)((full < period) ? full : (period - 1u));
+                rx_gap_hz = hz;
+            }
+            /* A count inside the tick period. */
+            at = (uint16_t)(now + rx_gap);
+            TA0CCR1 = (at >= period) ? (uint16_t)(at - period) : at;
+        }
+#else
         TA0CCR1 = (uint16_t)((now + RX_GAP) % TIKU_CLOCK_ARCH_INTERVAL);
+#endif
         TA0CCTL1 = CCIE;
 
         if (hook != (void (*)(void))0 &&

@@ -58,6 +58,29 @@
 #endif
 
 /*---------------------------------------------------------------------------*/
+/* A BOARD WHOSE CRYSTAL MAY BE ABSENT                                       */
+/*---------------------------------------------------------------------------*/
+
+#if (TIKU_BOARD_LFXT_OPTIONAL + 0)
+/** @brief Polls of 10000 MCLK cycles the crystal gets to start: 0.8 s at
+ *         8 MHz.  Without it ACLK runs from the VLO. */
+#define CLOCK_LFXT_POLLS    640U
+
+/** @brief VLO periods timed against SMCLK / 16 to measure its rate. */
+#define CLOCK_VLO_PERIODS   256U
+
+/* ACLK's rate in Hz, and the ACLK counts of a tick period: the rate over the
+ * tick rate, rounded.  The period stays fixed while the timer runs: the CCR0
+ * interrupt comes while TA0R still equals CCR0, and a write of an equal or
+ * larger value then matches again and raises a second interrupt. */
+static unsigned long clock_aclk_hz = VLO_FREQ_NOMINAL_HZ;
+static unsigned int clock_period = TIKU_CLOCK_ARCH_INTERVAL;
+
+/* 1 once ACLK's source is chosen, and 1 when it is the VLO. */
+static unsigned char clock_chosen, clock_on_vlo;
+#endif
+
+/*---------------------------------------------------------------------------*/
 /* CONSTANTS                                                                 */
 /*---------------------------------------------------------------------------*/
 
@@ -98,6 +121,84 @@ tiku_arch_read_tar(void)
     return t1;
 }
 
+#if (TIKU_BOARD_LFXT_OPTIONAL + 0)
+/**
+ * @brief The VLO's rate in Hz: CLOCK_VLO_PERIODS of its periods, counted by
+ *        Timer A0 on ACLK, timed by Timer A2 on SMCLK / 16.
+ * @return The rate, or VLO_FREQ_NOMINAL_HZ when Timer A2 wraps first.
+ * @note ACLK must select the VLO.  Both timers are stopped on return.
+ */
+static unsigned long clock_vlo_measure(void)
+{
+    unsigned short c0, t0, dt;
+    unsigned long hz = VLO_FREQ_NOMINAL_HZ;
+
+    TA2EX0 = TAIDEX_1;
+    TA2CTL = TASSEL__SMCLK | ID__8 | MC__CONTINUOUS | TACLR;
+    TA0CTL = TASSEL__ACLK | MC__CONTINUOUS | TACLR;
+    c0 = tiku_arch_read_tar();
+    while (tiku_arch_read_tar() == c0 && (TA2CTL & TAIFG) == 0u) {
+    }
+    t0 = TA2R;
+    c0 = tiku_arch_read_tar();
+    while ((unsigned short)(tiku_arch_read_tar() - c0) < CLOCK_VLO_PERIODS &&
+           (TA2CTL & TAIFG) == 0u) {
+    }
+    dt = (unsigned short)(TA2R - t0);
+    if ((TA2CTL & TAIFG) == 0u && dt != 0u) {
+        hz = ((unsigned long)CLOCK_VLO_PERIODS * (g_smclk_hz / 16UL) +
+              dt / 2u) / dt;
+    }
+    TA0CTL = 0;
+    TA2CTL = 0;
+    TA2EX0 = 0;
+    return hz;
+}
+
+/**
+ * @brief Configure clock source for Timer A0, once.
+ *
+ * ACLK runs from the LFXT crystal if it starts within CLOCK_LFXT_POLLS, or
+ * from the VLO at its measured rate with TIKU_CLOCK_ARCH_FAULT_LFXT_VLO.
+ * A later call keeps the choice.
+ */
+static void tiku_configure_aclk_source(void)
+{
+    unsigned int polls = 0;
+
+    if (clock_chosen == 0u) {
+        clock_chosen = 1u;
+        TIKU_DEVICE_LFXT_PSEL_REG |= TIKU_DEVICE_LFXT_PSEL_BITS;
+        TIKU_CS_UNLOCK();
+        CSCTL4 &= ~LFXTOFF;
+        CSCTL4 = (CSCTL4 & ~LFXTDRIVE_3) | LFXTDRIVE_3;
+        do {
+            CSCTL5 &= ~LFXTOFFG;
+            SFRIFG1 &= ~OFIFG;
+            __delay_cycles(10000);
+        } while ((CSCTL5 & LFXTOFFG) && ++polls < CLOCK_LFXT_POLLS);
+        if (CSCTL5 & LFXTOFFG) {
+            CSCTL4 |= LFXTOFF;
+            CSCTL2 = SELA__VLOCLK | SELS__DCOCLK | SELM__DCOCLK;
+            TIKU_CS_LOCK();
+            clock_aclk_hz = clock_vlo_measure();
+            clock_on_vlo = 1u;
+        } else {
+            CSCTL4 = (CSCTL4 & ~LFXTDRIVE_3) | LFXTDRIVE_0;
+            CSCTL2 = SELA__LFXTCLK | SELS__DCOCLK | SELM__DCOCLK;
+            TIKU_CS_LOCK();
+            clock_aclk_hz = XT1_FREQ_32KHZ;
+        }
+        clock_period = (unsigned int)((clock_aclk_hz +
+                                       TIKU_CLOCK_ARCH_SECOND / 2u) /
+                                      TIKU_CLOCK_ARCH_SECOND);
+    }
+    g_aclk_hz = clock_aclk_hz;
+    if (clock_on_vlo != 0u) {
+        tiku_arch_clock_fault = TIKU_CLOCK_ARCH_FAULT_LFXT_VLO;
+    }
+}
+#else
 /**
  * @brief Configure clock source for Timer A0.
  *
@@ -144,6 +245,7 @@ static void tiku_configure_aclk_source(void)
 #error "Timer A0 runs ACLK from the LFXT crystal, which every supported part has"
 #endif
 }
+#endif /* TIKU_BOARD_LFXT_OPTIONAL */
 
 /*---------------------------------------------------------------------------*/
 /* INTERRUPT HANDLER                                                         */
@@ -202,7 +304,11 @@ void tiku_clock_arch_init(void)
 
     TA0CTL = TASSEL_1 | MC_0 | TACLR;
 
+#if (TIKU_BOARD_LFXT_OPTIONAL + 0)
+    TA0CCR0 = clock_period - 1u;
+#else
     TA0CCR0 = TIKU_CLOCK_ARCH_INTERVAL - 1;
+#endif
 
     TA0CCTL0 = CCIE;
 
@@ -325,8 +431,19 @@ unsigned short tiku_clock_arch_fine(void)
 
 int tiku_clock_arch_fine_max(void)
 {
+#if (TIKU_BOARD_LFXT_OPTIONAL + 0)
+    return (int)clock_period;
+#else
     return TIKU_CLOCK_ARCH_INTERVAL;
+#endif
 }
+
+#if (TIKU_BOARD_LFXT_OPTIONAL + 0)
+unsigned long tiku_clock_arch_aclk_hz(void)
+{
+    return clock_aclk_hz;
+}
+#endif
 
 /*---------------------------------------------------------------------------*/
 
@@ -340,8 +457,8 @@ tiku_clock_arch_counter_t tiku_clock_arch_counter(void)
 unsigned char tiku_clock_arch_fault(void)
 {
     /* TIKU_CLOCK_ARCH_FAULT_LFXT_VLO: LFXT did not start and ACLK runs from
-     * VLOCLK, so the tick runs about three times slower than
-     * TIKU_CLOCK_SECOND implies. */
+     * VLOCLK.  With TIKU_BOARD_LFXT_OPTIONAL the tick follows the VLO's
+     * measured rate; otherwise it runs about three times slow. */
     return tiku_arch_clock_fault;
 }
 

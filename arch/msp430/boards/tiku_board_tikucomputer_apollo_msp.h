@@ -33,6 +33,17 @@
  */
 
 /*---------------------------------------------------------------------------*/
+/* CLOCK                                                                     */
+/*---------------------------------------------------------------------------*/
+
+/**
+ * @brief 1: Y1 may be unfitted.  The crystal gets 0.8 s to start; without it
+ *        the tick runs from the VLO at its rate measured awake, and so about
+ *        14 % slow in deep idle (LPM3), where this board's VLO runs slower.
+ */
+#define TIKU_BOARD_LFXT_OPTIONAL    1
+
+/*---------------------------------------------------------------------------*/
 /* SAFE STATE AT BOOT                                                        */
 /*---------------------------------------------------------------------------*/
 
