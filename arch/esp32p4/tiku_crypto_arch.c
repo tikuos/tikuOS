@@ -16,6 +16,17 @@
 #include "tiku_crypto_arch.h"
 #include "tiku_esp32p4_regs.h"
 #include "tiku_irq_arch.h"
+#include <hal/tiku_cpu.h>
+#include <hal/tiku_cpu_cores.h>
+
+#if TIKU_CPU_CORES > 1
+/* A worker on another core may use an engine too: one core at a time. */
+#define ENGINE_ENTER(irq) ((void)(irq), tiku_atomic_enter())
+#define ENGINE_EXIT(irq) tiku_atomic_exit()
+#else
+#define ENGINE_ENTER(irq) ((irq) = TIKU_P4_IRQ_SAVE())
+#define ENGINE_EXIT(irq) TIKU_P4_IRQ_RESTORE(irq)
+#endif
 
 #define AES_BASE        0x50090000u
 #define AES_KEY(n)      (AES_BASE + 4u * (n))
@@ -95,10 +106,11 @@ void tiku_crypto_hw_count_sw(void)
 static int sha_chunk(const uint8_t *data, unsigned blocks, uint32_t state[8],
                      int first)
 {
-    uint32_t irq = TIKU_P4_IRQ_SAVE(), word;
+    uint32_t irq = 0, word;
     unsigned b, i, n;
     int rc = 0;
 
+    ENGINE_ENTER(irq);
     put_bits(CLK_CRYPTO, CLK_SHA, CLK_SHA);
     put_bits(RESET_CRYPTO, RESET_SHA, 0u);
     TIKU_P4_REG_WRITE(SHA_MODE, SHA2_256);
@@ -122,7 +134,7 @@ static int sha_chunk(const uint8_t *data, unsigned blocks, uint32_t state[8],
             state[i] = TIKU_P4_REG_READ(SHA_H(i));
         }
     }
-    TIKU_P4_IRQ_RESTORE(irq);
+    ENGINE_EXIT(irq);
     return rc;
 }
 
@@ -170,10 +182,11 @@ fail:
 static int aes_block(int decrypt, const uint8_t *key, size_t key_sz,
                      const uint8_t in[16], uint8_t out[16])
 {
-    uint32_t irq = TIKU_P4_IRQ_SAVE(), word;
+    uint32_t irq = 0, word;
     unsigned i, n;
     int rc = -1;
 
+    ENGINE_ENTER(irq);
     put_bits(CLK_CRYPTO, CLK_AES, CLK_AES);
     put_bits(RESET_CRYPTO, RESET_AES, 0u);
     TIKU_P4_REG_WRITE(AES_DMA, 0u);
@@ -198,7 +211,7 @@ static int aes_block(int decrypt, const uint8_t *key, size_t key_sz,
             break;
         }
     }
-    TIKU_P4_IRQ_RESTORE(irq);
+    ENGINE_EXIT(irq);
     return rc;
 }
 

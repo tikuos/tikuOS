@@ -8,8 +8,8 @@
  * tiku_thread.h - opt-in preemptive worker threads (not on MSP430, STM32N6).
  *
  * Thread 0 is the cooperative kernel; workers are statically declared,
- * preemptible compute threads that run only when it has nothing to dispatch.
- * A worker may compute, post events and block on a wait queue.
+ * preemptible compute threads that run when it has nothing to dispatch or on
+ * an additional core.  A worker may compute, post events and wait on a queue.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -19,6 +19,7 @@
 
 #include <stdint.h>
 #include <stddef.h>
+#include <hal/tiku_cpu_cores.h>
 
 /*---------------------------------------------------------------------------*/
 /* CONFIGURATION                                                             */
@@ -28,6 +29,9 @@
 #ifndef TIKU_THREADS_MAX
 #define TIKU_THREADS_MAX        4
 #endif
+#if TIKU_THREADS_MAX < 1 || TIKU_THREADS_MAX > 31
+#error "TIKU_THREADS_MAX must be between 1 and 31"
+#endif
 
 /**
  * @brief Minimum worker stack size in bytes: the switch frame plus headroom.
@@ -35,7 +39,9 @@
  * On Cortex-M a switch with live FP state saves 51 words (204 bytes): the
  * 26-word extended hardware frame, then r4-r11, EXC_RETURN and S16-S31.
  */
+#ifndef TIKU_THREAD_STACK_MIN
 #define TIKU_THREAD_STACK_MIN   512u
+#endif
 
 /*---------------------------------------------------------------------------*/
 /* TYPES                                                                     */
@@ -74,6 +80,9 @@ typedef struct tiku_thread {
     uint8_t              timed;       /**< A wait with a deadline         */
     unsigned long        wake_at;     /**< That deadline, in clock ticks  */
     struct tiku_process *waiter;      /**< Polled when the worker exits   */
+#if TIKU_CPU_CORES > 1
+    uint8_t              pinned;      /**< Runs on the kernel core only   */
+#endif
 } tiku_thread_t;
 
 /*---------------------------------------------------------------------------*/
@@ -122,7 +131,97 @@ int tiku_thread_start(tiku_thread_t *t, void (*entry)(void *), void *arg);
 /** @brief Voluntarily give up the CPU (worker context). */
 void tiku_thread_yield(void);
 
-/** @brief Terminate the calling worker.  Never returns. */
+/*---------------------------------------------------------------------------*/
+/* CORES                                                                     */
+/*---------------------------------------------------------------------------*/
+
+/*
+ * A worker is free: while an additional core is online it runs there, and
+ * core 0 runs only the kernel and pinned workers.  With core 0 alone online,
+ * every worker runs on it.  A worker changes core only while off the CPU.
+ */
+
+#if TIKU_CPU_CORES > 1
+
+/**
+ * @brief Keep @p t on the kernel core, for a worker that shares state with
+ *        interrupt handlers under a local interrupt mask.
+ * @note Before tiku_thread_start(); the pin outlasts the worker's exit.
+ */
+void tiku_thread_pin_kernel(tiku_thread_t *t);
+
+/** @brief Cores taking workers now: core 0 and the online cores after it. */
+uint8_t tiku_thread_cores_online(void);
+
+/** @brief The count tiku_thread_cores_set_online() last set (all cores until
+ *         then); the cores reach it once the first worker has started. */
+uint8_t tiku_thread_cores_chosen(void);
+
+/** @brief 1 while @p core runs a worker or one is ready that may run there;
+ *         0 while nothing waits for it. */
+int tiku_thread_core_busy(uint8_t core);
+
+/** @brief What a core does now. */
+typedef enum {
+    TIKU_THREAD_CORE_OFF  = 0,   /**< Offline: stopped or never started  */
+    TIKU_THREAD_CORE_IDLE = 1,   /**< Online, in its idle loop or kernel */
+    TIKU_THREAD_CORE_RUN  = 2    /**< Online, running a worker           */
+} tiku_thread_core_state_t;
+
+/** @brief @p core's state; OFF for a core that does not exist. */
+tiku_thread_core_state_t tiku_thread_core_state(uint8_t core);
+
+/** @brief Cycles @p core has spent running workers, as their switches
+ *         charged them. */
+unsigned long long tiku_thread_core_cycles(uint8_t core);
+
+/** @brief The core running @p t, or -1 while it is off every core. */
+int tiku_thread_core_of(const tiku_thread_t *t);
+
+/**
+ * @brief Take the online count saved by tiku_thread_online_save(), if a
+ *        whole one was, as the count the first worker start brings online.
+ * @note At boot, before the first tiku_thread_start(); builds that keep
+ *       durable data only (kernel/threads/tiku_thread_online.c).
+ */
+void tiku_thread_online_boot(void);
+
+/**
+ * @brief tiku_thread_cores_set_online(@p n), then keep @p n for the next boot.
+ * @return 0, or -1 when the count is refused or not saved
+ * @note Kernel thread only.
+ */
+int tiku_thread_online_save(uint8_t n);
+
+/**
+ * @brief Take cores 0 to @p n - 1 into use and stop the rest.
+ *
+ * Before the first tiku_thread_start() this sets how many cores it starts.
+ * A core going offline has handed its worker back and stopped on return.
+ *
+ * @return 0, or -1 for @p n outside 1..TIKU_CPU_CORES or a core that did not
+ *         start (the cores before it stay online)
+ * @note Kernel thread only.
+ */
+int tiku_thread_cores_set_online(uint8_t n);
+
+#else
+
+/* One core: no pin, one core online. */
+static inline void tiku_thread_pin_kernel(tiku_thread_t *t) { (void)t; }
+static inline uint8_t tiku_thread_cores_online(void) { return 1u; }
+static inline int tiku_thread_cores_set_online(uint8_t n)
+{
+    return n == 1u ? 0 : -1;
+}
+
+#endif
+
+/**
+ * @brief Terminate the calling worker. Never returns.
+ * @note On ports with TIKU_THREAD_RECLAIM_ON_EXIT, the kernel releases
+ *       worker-owned newlib state before joiners can observe DONE.
+ */
 void tiku_thread_exit(void);
 
 /**
@@ -148,16 +247,24 @@ int tiku_thread_join(tiku_thread_t *t);
 /* WAIT QUEUES                                                               */
 /*---------------------------------------------------------------------------*/
 
-/**
- * @brief Who is blocked on one object: a bit per worker slot, and bit 7 for
- *        the kernel thread.  Zero-initialised is empty.
- */
-typedef struct {
-    volatile uint8_t waiters;
-} tiku_waitq_t;
-
+/** @brief Bitmask covering every worker slot and the kernel thread. */
+#if TIKU_THREADS_MAX > 7
+typedef uint32_t tiku_waitq_mask_t;
+/** @brief The kernel thread's bit in tiku_waitq_t.waiters. */
+#define TIKU_WAITQ_KERNEL   (1u << 31)
+#else
+typedef uint8_t tiku_waitq_mask_t;
 /** @brief The kernel thread's bit in tiku_waitq_t.waiters. */
 #define TIKU_WAITQ_KERNEL   0x80u
+#endif
+
+/**
+ * @brief Who is blocked on one object: a bit per worker slot, and
+ *        TIKU_WAITQ_KERNEL for the kernel thread.  Zero-initialised is empty.
+ */
+typedef struct {
+    volatile tiku_waitq_mask_t waiters;
+} tiku_waitq_t;
 
 /**
  * @brief Block the caller on @p q until a wake, or for @p ticks (0: no limit).
@@ -182,6 +289,68 @@ void tiku_thread_wake_one(tiku_waitq_t *q);
 void tiku_thread_wake_all(tiku_waitq_t *q);
 
 /*---------------------------------------------------------------------------*/
+/* LOCKS                                                                     */
+/*---------------------------------------------------------------------------*/
+
+/**
+ * @brief A lock held by the kernel thread or one worker, which may take it
+ *        again while holding it.  Zero-initialised is free.
+ */
+typedef struct {
+    tiku_waitq_t waiters;             /**< Callers waiting for it */
+    volatile tiku_waitq_mask_t holder;/**< Holder's wait-queue bit; 0 when free */
+    uint8_t depth;                    /**< Takes the holder has not given back */
+} tiku_thread_lock_t;
+
+/**
+ * @brief Take @p l, waiting while another caller holds it.
+ *
+ * A worker waits off the CPU.  The kernel thread waits as tiku_thread_wait()
+ * does, so a preempted worker that holds @p l runs on and gives it back.
+ *
+ * @note Not from an ISR or inside an atomic section.  Hold @p l only over
+ *       work that does not wait, and take it at most 255 times at once.
+ */
+void tiku_thread_lock(tiku_thread_lock_t *l);
+
+/**
+ * @brief Give back one take of @p l; the last one wakes every waiter.
+ * @return 0, or -1 when the caller does not hold @p l
+ */
+int tiku_thread_unlock(tiku_thread_lock_t *l);
+
+/*---------------------------------------------------------------------------*/
+/* CALLS INTO THE KERNEL                                                     */
+/*---------------------------------------------------------------------------*/
+
+/**
+ * @brief Run @p fn(@p arg) on the kernel thread and return its result.
+ *
+ * A worker's call waits while the kernel's dispatch runs @p fn with no
+ * current process; @p arg stays the waiting worker's.  The queue holds a
+ * call per worker at most.  On the kernel thread @p fn runs at once.
+ *
+ * @param fn  Kernel work: it must not wait, yield or call this again from
+ *            a worker's stack
+ * @return @p fn's result; -1 for a NULL @p fn
+ * @note The thread API cannot stop a waiting worker, so a queued call always
+ *       runs and its worker always resumes.
+ */
+int tiku_thread_call(int (*fn)(void *arg), void *arg);
+
+/**
+ * @brief Run every queued worker call, oldest first, and wake the workers
+ *        that made them.  The scheduler's dispatch and tiku_thread_join()
+ *        call it.
+ * @return 1 when a call ran, 0 when none was queued
+ * @note Kernel thread only.
+ */
+uint8_t tiku_thread_call_service(void);
+
+/** @brief Non-zero while a worker's call waits for the kernel thread. */
+int tiku_thread_call_pending(void);
+
+/*---------------------------------------------------------------------------*/
 /* INTROSPECTION                                                             */
 /*---------------------------------------------------------------------------*/
 
@@ -195,8 +364,9 @@ unsigned long long tiku_thread_cycles(const tiku_thread_t *t);
 uint16_t tiku_thread_switches(const tiku_thread_t *t);
 
 /**
- * @brief Non-zero if a worker is READY and within its budget.  First makes
- *        READY every blocked worker whose wait deadline has passed.
+ * @brief Non-zero if a worker is READY, within its budget and may run on the
+ *        calling core.  First makes READY every blocked worker whose wait
+ *        deadline has passed.
  */
 int tiku_thread_worker_ready(void);
 
@@ -215,6 +385,20 @@ uint16_t tiku_thread_canary_faults(void);
 
 /** @brief Non-zero in kernel/boot context, zero in a worker (any context). */
 int tiku_thread_in_kernel(void);
+
+/**
+ * @brief Sample a READY worker during a kernel dispatch.
+ *
+ * @param out Up to @p capacity addresses: PC, return address, then code
+ *        candidates from the next @p scan_words stack words.
+ * @return Address count, or zero if the worker or port cannot be sampled.
+ */
+size_t tiku_thread_sample(const tiku_thread_t *worker, uintptr_t *out,
+                          size_t capacity, size_t scan_words);
+
+/** @brief Port hook to decode a saved frame within @p bytes of stack. */
+size_t tiku_thread_arch_sample(const uint32_t *frame, size_t bytes,
+                               uintptr_t *out, size_t capacity, size_t scan_words);
 
 /**
  * @brief Number of worker slots to iterate (TIKU_THREADS_MAX); an empty one
@@ -303,7 +487,21 @@ void tiku_thread_kernel_block(void);
  * Callable from an ISR.  Each successful post, each poll and each tick call
  * it, so any event preempts workers back to the kernel at the next unmasked
  * instant.  Does nothing before threading has started.
+ * @note From an additional core it signals core 0 every time.
  */
 void tiku_thread_kernel_wake(void);
+
+#if TIKU_CPU_CORES > 1
+/**
+ * @brief The tick's share for the additional cores: makes due waits runnable
+ *        and signals each core running a worker, whose switch charges it,
+ *        enforces its budget and moves its turn on.
+ * @note Core 0's tick ISR (tiku_sched_notify()).
+ */
+void tiku_thread_tick(void);
+#else
+/* One core: the kernel's wake time-slices the workers. */
+static inline void tiku_thread_tick(void) { }
+#endif
 
 #endif /* TIKU_THREAD_H_ */

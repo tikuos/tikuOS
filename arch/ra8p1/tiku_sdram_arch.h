@@ -65,6 +65,9 @@ void tiku_ra8p1_sdram_retune(void);
  */
 int tiku_ra8p1_sdram_attach(void);
 
+/** @brief Attach SDRAM from the specified 64-byte-aligned base to the end. */
+int tiku_ra8p1_sdram_attach_above(uintptr_t base);
+
 /**
  * @brief Time sequential, strided and memcpy legs and print each by name.
  *

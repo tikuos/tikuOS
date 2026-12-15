@@ -34,9 +34,12 @@ MCU := $(shell echo $(MCU) | tr '[:upper:]' '[:lower:]')
 P4_ARCH := -march=rv32imafc_zicsr_zifencei -mabi=ilp32f
 P4_LPCORE_ARCH := -march=rv32imac_zicsr_zifencei -mabi=ilp32
 P4_DIAGNOSTIC_BUILD := $(if $(filter esp32p4,$(MCU)),$(if $(filter firmware,$(P4_PROFILE)),,1))
+# S31_PROFILE= selects one of the S31's diagnostic and qualification images,
+# which arch/esp32s31/port.mk builds; without it the S31 builds below.
+S31_DIAGNOSTIC_BUILD := $(if $(filter esp32s31,$(MCU)),$(if $(S31_PROFILE),1))
 ifeq ($(MCU),esp32c6)
 include arch/esp32c6/port.mk
-else ifeq ($(MCU),esp32s31)
+else ifeq ($(S31_DIAGNOSTIC_BUILD),1)
 include arch/esp32s31/port.mk
 else ifeq ($(P4_DIAGNOSTIC_BUILD),1)
 include arch/esp32p4/port.mk
@@ -64,6 +67,11 @@ else ifeq ($(MCU),apollo510b)
 # and arch backends through the apollo510 `else` branches below.
 TIKU_PLATFORM := ambiq
 else ifeq ($(MCU),nrf54l15)
+TIKU_PLATFORM := nordic
+else ifeq ($(MCU),nrf54l10)
+# nRF54L10 (TikuComputer-nRF, Minew ME54BS01 module): the nRF54L15 with
+# 1012 KB RRAM and 192 KB SRAM.  It takes the nRF54L15's register headers and
+# the nRF54LV10A's memory map.
 TIKU_PLATFORM := nordic
 else ifeq ($(MCU),nrf54lm20a)
 TIKU_PLATFORM := nordic
@@ -123,18 +131,30 @@ endif
 ifneq ($(strip $(APP) $(BASIC_PROGRAM)),)
 $(error ESP32-C5 profile does not include APP or BASIC_PROGRAM payloads)
 endif
+else ifeq ($(MCU),esp32s31)
+# ESP32-S31 (Korvo-1, Function CoreBoard-1): the board's second-stage
+# bootloader maps the image at 0x10000; CPU0 runs the kernel with PSRAM and
+# flash-backed /data.  Its memory start-up runs on the kernel thread.
+TIKU_PLATFORM := esp32s31
+TIKU_THREADS_ENABLE ?= 1
+ifneq ($(TIKU_THREADS_ENABLE),1)
+$(error The ESP32-S31 kernel requires TIKU_THREADS_ENABLE=1)
+endif
 else
 TIKU_PLATFORM := msp430
 endif
 
 # ---------------------------------------------------------------------------
 # Console channel: uart (the default: the board's console UART) | usb (native
-# USB CDC-ACM) | both (mirrored to UART and USB). C5 defaults to fixed-function
-# USB Serial/JTAG; its kernel also accepts uart. Other usb/both builds need rp2350,
+# USB CDC-ACM) | both (mirrored to UART and USB) | rtt (Nordic parts: SEGGER
+# RTT over the debugger's SWD link). C5 defaults to fixed-function USB
+# Serial/JTAG; its kernel also accepts uart. Other usb/both builds need rp2350,
 # nrf54lm20a or nrf54lm20b; they compile the port's USB CDC stack and define
 # TIKU_CONSOLE_USB, and both also defines TIKU_CONSOLE_BOTH.  The printf HAL
 # (hal/tiku_printf_hal.h), the shell I/O backend, the console and boot read
-# those macros.
+# those macros.  rtt builds the port's tiku_rtt_arch.c (Nordic, Apollo510) in
+# place of its UART driver, behind the same functions, and defines
+# TIKU_CONSOLE_RTT.
 # ---------------------------------------------------------------------------
 ifeq ($(MCU),esp32p4)
 TIKU_CONSOLE ?= usb
@@ -152,10 +172,24 @@ $(error The ESP32-C5 RAM diagnostic requires TIKU_CONSOLE=usb)
 endif
 endif
 else
+# The TikuComputer-Apollo's Apollo510 has no host UART fitted: RTT by default.
+ifeq ($(BOARD),tikucomputer_apollo)
+TIKU_CONSOLE ?= rtt
+endif
 TIKU_CONSOLE ?= uart
 endif
-ifeq ($(filter uart usb both,$(TIKU_CONSOLE)),)
-$(error TIKU_CONSOLE must be uart, usb, or both (got '$(TIKU_CONSOLE)'))
+ifeq ($(filter uart usb both rtt,$(TIKU_CONSOLE)),)
+$(error TIKU_CONSOLE must be uart, usb, both or rtt (got '$(TIKU_CONSOLE)'))
+endif
+ifeq ($(TIKU_CONSOLE),rtt)
+ifeq ($(filter nordic,$(TIKU_PLATFORM))$(filter apollo510 apollo510b,$(MCU)),)
+$(error TIKU_CONSOLE=rtt is supported on the Nordic parts and the Apollo510; this build is $(MCU))
+endif
+NORDIC_CONSOLE_SRC := arch/nordic/tiku_rtt_arch.c
+AMBIQ_CONSOLE_SRC  := arch/ambiq/tiku_rtt_arch.c
+else
+NORDIC_CONSOLE_SRC := arch/nordic/tiku_uart_arch.c
+AMBIQ_CONSOLE_SRC  := arch/ambiq/tiku_uart_arch.c
 endif
 ifneq ($(filter usb both,$(TIKU_CONSOLE)),)
 ifeq ($(filter rp2350 nrf54lm20a nrf54lm20b esp32c5 esp32p4,$(MCU)),)
@@ -191,6 +225,7 @@ DEFAULT_BOARD_apollo4p      := apollo4p_evb
 DEFAULT_BOARD_apollo510     := apollo510_evb
 DEFAULT_BOARD_apollo510b    := apollo510b_evb
 DEFAULT_BOARD_nrf54l15      := nrf54l15_dk
+DEFAULT_BOARD_nrf54l10      := tikucomputer_nrf
 # Both LM20 variants default to the nRF54LM20-DK, which carries the LM20B; an
 # nrf54lm20a image runs on it as well.
 DEFAULT_BOARD_nrf54lm20a    := nrf54lm20_dk
@@ -201,19 +236,27 @@ DEFAULT_BOARD_ra8p1         := ek_ra8p1
 DEFAULT_BOARD_esp32c61      := esp32c61_devkitc
 DEFAULT_BOARD_esp32c5       := esp32c5_devkitc1
 DEFAULT_BOARD_esp32p4       := olimex_esp32p4_pc
+DEFAULT_BOARD_esp32s31      := esp32s31_korvo1
 
 # BOARD -> the macro that selects its header, and the platform it belongs to.
 # A new board goes in KNOWN_BOARDS, gets a row in each table here and in
 # BOARD_CAPS_ below, and gets a board header.
-KNOWN_BOARDS := fr5969_launchpad fr5994_launchpad fr6989_launchpad \
+KNOWN_BOARDS := fr5969_launchpad fr5994_launchpad fr6989_launchpad tikucomputer_msp \
                 pico2 pico2w apollo4l_evb apollo4p_evb \
                 apollo510_evb apollo510b_evb nrf54l15_dk nrf54lm20_dk \
-                nrf54lv10_dk nucleo_n657x0q ek_ra8p1 esp32c61_devkitc esp32c5_devkitc1 olimex_esp32p4_pc \
-                firebeetle2_esp32p4 tiku_bare
+                nrf54lv10_dk tikucomputer_nrf nucleo_n657x0q ek_ra8p1 esp32c61_devkitc esp32c5_devkitc1 olimex_esp32p4_pc \
+                firebeetle2_esp32p4 esp32s31_korvo1 esp32s31_function_coreboard1 tiku_bare \
+                tikucomputer_apollo
+# Boards of the MCUs the MSP430 guards refuse (FR5969, FR6989): their tables
+# stay checked, and `make options` leaves them out of the boards it offers.
+REFUSED_BOARDS := fr5969_launchpad fr6989_launchpad
 
 BOARD_DEFINE_fr5969_launchpad  := TIKU_BOARD_FR5969_LAUNCHPAD
 BOARD_DEFINE_fr5994_launchpad  := TIKU_BOARD_FR5994_LAUNCHPAD
 BOARD_DEFINE_fr6989_launchpad  := TIKU_BOARD_FR6989_LAUNCHPAD
+# tikucomputer_msp: the TikuComputer-nRF board's MSP430FR5994, the side that
+# powers the nRF54L module and owns the sensor port.
+BOARD_DEFINE_tikucomputer_msp  := TIKU_BOARD_TIKUCOMPUTER_MSP
 BOARD_DEFINE_pico2             := TIKU_BOARD_RPI_PICO2
 BOARD_DEFINE_pico2w            := TIKU_BOARD_RPI_PICO2_W
 BOARD_DEFINE_apollo4l_evb      := TIKU_BOARD_APOLLO4L_EVB
@@ -223,19 +266,29 @@ BOARD_DEFINE_apollo510b_evb    := TIKU_BOARD_APOLLO510B_EVB
 # tiku_bare: a custom TikuOS board with Apollo510 silicon and none of the
 # EVB's parts.  No MCU defaults to it; select it with BOARD=tiku_bare.
 BOARD_DEFINE_tiku_bare         := TIKU_BOARD_TIKU_BARE
+# tikucomputer_apollo: the TikuComputer-Apollo board's Apollo510, the compute
+# processor beside its always-on MSP430.  Select it with MCU=apollo510
+# BOARD=tikucomputer_apollo.
+BOARD_DEFINE_tikucomputer_apollo := TIKU_BOARD_TIKUCOMPUTER_APOLLO
 BOARD_DEFINE_nrf54l15_dk       := TIKU_BOARD_NRF54L15_DK
 BOARD_DEFINE_nrf54lm20_dk      := TIKU_BOARD_NRF54LM20_DK
 BOARD_DEFINE_nrf54lv10_dk      := TIKU_BOARD_NRF54LV10_DK
+# tikucomputer_nrf: the TikuComputer-nRF board's Minew ME54BS01 module, an
+# nRF54L10 or, on the board's other variant, an nRF54L15.
+BOARD_DEFINE_tikucomputer_nrf  := TIKU_BOARD_TIKUCOMPUTER_NRF
 BOARD_DEFINE_nucleo_n657x0q    := TIKU_BOARD_NUCLEO_N657X0Q
 BOARD_DEFINE_ek_ra8p1          := TIKU_BOARD_EK_RA8P1
 BOARD_DEFINE_esp32c61_devkitc  := TIKU_BOARD_ESP32C61_DEVKITC
 BOARD_DEFINE_esp32c5_devkitc1  := TIKU_BOARD_ESP32C5_DEVKITC1
 BOARD_DEFINE_olimex_esp32p4_pc := TIKU_BOARD_OLIMEX_ESP32P4_PC
 BOARD_DEFINE_firebeetle2_esp32p4 := TIKU_BOARD_FIREBEETLE2_ESP32P4
+BOARD_DEFINE_esp32s31_korvo1   := TIKU_BOARD_ESP32S31_KORVO1
+BOARD_DEFINE_esp32s31_function_coreboard1 := TIKU_BOARD_ESP32S31_FUNCTION_COREBOARD1
 
 BOARD_PLATFORM_fr5969_launchpad  := msp430
 BOARD_PLATFORM_fr5994_launchpad  := msp430
 BOARD_PLATFORM_fr6989_launchpad  := msp430
+BOARD_PLATFORM_tikucomputer_msp  := msp430
 BOARD_PLATFORM_pico2             := rp2350
 BOARD_PLATFORM_pico2w            := rp2350
 BOARD_PLATFORM_apollo4l_evb      := ambiq
@@ -243,15 +296,19 @@ BOARD_PLATFORM_apollo4p_evb      := ambiq
 BOARD_PLATFORM_apollo510_evb     := ambiq
 BOARD_PLATFORM_apollo510b_evb    := ambiq
 BOARD_PLATFORM_tiku_bare         := ambiq
+BOARD_PLATFORM_tikucomputer_apollo := ambiq
 BOARD_PLATFORM_nrf54l15_dk       := nordic
 BOARD_PLATFORM_nrf54lm20_dk      := nordic
 BOARD_PLATFORM_nrf54lv10_dk      := nordic
+BOARD_PLATFORM_tikucomputer_nrf  := nordic
 BOARD_PLATFORM_nucleo_n657x0q    := stm32n6
 BOARD_PLATFORM_ek_ra8p1          := ra8p1
 BOARD_PLATFORM_esp32c61_devkitc  := esp32c61
 BOARD_PLATFORM_esp32c5_devkitc1  := esp32c5
 BOARD_PLATFORM_olimex_esp32p4_pc := esp32p4
 BOARD_PLATFORM_firebeetle2_esp32p4 := esp32p4
+BOARD_PLATFORM_esp32s31_korvo1 := esp32s31
+BOARD_PLATFORM_esp32s31_function_coreboard1 := esp32s31
 
 # ---------------------------------------------------------------------------
 # Board capabilities: the parts fitted on the PCB
@@ -281,12 +338,21 @@ BOARD_CAPS_apollo4l_evb        :=
 BOARD_CAPS_apollo4p_evb        :=
 BOARD_CAPS_fr5969_launchpad    :=
 BOARD_CAPS_fr5994_launchpad    :=
+# TikuComputer-nRF: the FM25V10 (U12) and FM24V02A (U13) behind the bus
+# switches, reachable from either processor.
+# Its MSP430 also switches the sensor rail, the bus switches and the nRF's
+# supply, reset and wake line (BOARD_CTL, interfaces/board/tiku_board_ctl.h).
+# A UART joins the two processors (LINK_UART, hal/tiku_uart_port_hal.h), and
+# each is the other's peer (PEER, interfaces/peer/tiku_peer.h).  The SPI FRAM
+# is their shared mailbox (MAILBOX, services/mailbox/AGENTS.md).
+BOARD_CAPS_tikucomputer_msp    := FRAM_SPI FRAM_I2C BOARD_CTL LINK_UART PEER MAILBOX
 # The FR6989 LaunchPad has a segment LCD wired to LCD_C.  Its LCD cap defines
 # TIKU_BOARD_HAS_LCD=1, which the LCD driver and the shell's lcd command test.
 BOARD_CAPS_fr6989_launchpad    := LCD
 BOARD_CAPS_nrf54l15_dk         :=
 BOARD_CAPS_nrf54lm20_dk        :=
 BOARD_CAPS_nrf54lv10_dk        :=
+BOARD_CAPS_tikucomputer_nrf    := FRAM_SPI FRAM_I2C LINK_UART PEER MAILBOX
 BOARD_CAPS_nucleo_n657x0q      :=
 # EK-RA8P1: USBHS is the USB high-speed connector (J7), which
 # TIKU_DRV_USBHS_ENABLE requires.  The board's other parts (Ethernet PHY, OSPI
@@ -299,9 +365,12 @@ BOARD_CAPS_esp32c61_devkitc    :=
 BOARD_CAPS_esp32c5_devkitc1    :=
 BOARD_CAPS_olimex_esp32p4_pc   :=
 BOARD_CAPS_firebeetle2_esp32p4 :=
+BOARD_CAPS_esp32s31_korvo1     :=
+BOARD_CAPS_esp32s31_function_coreboard1 :=
 # tiku_bare declares no parts, so the eMMC, PSRAM, NOR and USB gates below
 # refuse it.
 BOARD_CAPS_tiku_bare           :=
+BOARD_CAPS_tikucomputer_apollo :=
 
 # $(call board_has,EMMC) -> non-empty when this board declares that cap.
 board_has = $(filter $(1),$(BOARD_CAPS_$(BOARD)))
@@ -354,6 +423,29 @@ endif
 # expand where they are used, still pass.
 BOARD_CAP_DEFINES := $(foreach c,$(BOARD_CAPS_$(BOARD)),-DTIKU_BOARD_HAS_$(c)=1)
 
+# TIKU_PEER_ENABLE=1 builds the board's peers (interfaces/peer/tiku_peer.h):
+# its other processors, each with a lifecycle and kernel IPC endpoints named
+# <peer>/<service>.  It needs a board that declares one (BOARD_CAPS PEER) and
+# switches kernel IPC on.  Default 0.
+TIKU_PEER_ENABLE ?= 0
+ifeq ($(TIKU_PEER_ENABLE),1)
+ifeq (,$(call board_has,PEER))
+$(error TIKU_PEER_ENABLE=1 needs a board that declares a peer (BOARD_CAPS \
+PEER); BOARD=$(BOARD) declares none)
+endif
+override TIKU_IPC_ENABLE := 1
+endif
+
+# The shared FRAM mailbox: /mailbox on a board whose processors share an SPI
+# FRAM (BOARD_CAPS MAILBOX), services/mailbox/AGENTS.md.  Default 0.
+TIKU_MAILBOX_ENABLE ?= 0
+ifeq ($(TIKU_MAILBOX_ENABLE),1)
+ifeq (,$(call board_has,MAILBOX))
+$(error TIKU_MAILBOX_ENABLE=1 needs a board with a shared FRAM (BOARD_CAPS \
+MAILBOX); BOARD=$(BOARD) declares none)
+endif
+endif
+
 # A part the board declares (EMMC, PSRAM, NOR) gets its driver by default;
 # TIKU_DRV_<PART>_ENABLE=0 leaves it out.  Set before the overlays are
 # included, so an overlay sees the result.  A MINIMAL=1 build enables none.
@@ -391,6 +483,9 @@ endif
 # each a process and a VFS client.  It exports APPL_SRCS and APPL_CFLAGS,
 # which are appended once every platform block has run, on every platform.
 -include applications/applications.mk
+ifneq ($(strip $(TIKU_APPLICATION_MANIFEST)),)
+include $(TIKU_APPLICATION_MANIFEST)
+endif
 
 # ---------------------------------------------------------------------------
 # Capability refusals
@@ -551,7 +646,7 @@ SIZE    = $(TOOLCHAIN_DIR)/bin/$(TOOLCHAIN_PREFIX)size
 GDB     = $(TOOLCHAIN_DIR)/bin/$(TOOLCHAIN_PREFIX)gdb
 MSP430_SUPPORT_DIR :=
 
-else ifneq (,$(filter esp32c61 esp32c5 esp32p4,$(TIKU_PLATFORM)))
+else ifneq (,$(filter esp32c61 esp32c5 esp32p4 esp32s31,$(TIKU_PLATFORM)))
 
 # A RISC-V newlib GCC for the rv32imac multilib; the kernel needs
 # only newlib's libc, libm and libgcc.  TOOLCHAIN_PREFIX is the first of
@@ -661,6 +756,9 @@ BUILD_DIR = build/$(MCU)
 ifeq ($(TIKU_PLATFORM),esp32p4)
 BUILD_DIR = build/esp32p4/firmware
 endif
+ifeq ($(TIKU_PLATFORM),esp32s31)
+BUILD_DIR = build/esp32s31/main/$(BOARD)
+endif
 
 # ---------------------------------------------------------------------------
 # Flag-change guard
@@ -682,12 +780,12 @@ endif
 ifneq ($(MAKECMDGOALS),options)
 BUILD_FLAGS_STAMP := $(BUILD_DIR)/.buildflags
 _FLAG_GUARD := $(shell mkdir -p $(BUILD_DIR); \
-    { printf '%s\n' "$(MAKEOVERRIDES)"; cksum $(firstword $(MAKEFILE_LIST)); } \
+    { printf '%s\n' "$(MAKEOVERRIDES)"; cksum $(firstword $(MAKEFILE_LIST)) $(TIKU_APPLICATION_MANIFEST); } \
         > $(BUILD_DIR)/.buildflags.new; \
     if ! cmp -s $(BUILD_DIR)/.buildflags.new $(BUILD_FLAGS_STAMP) 2>/dev/null; \
     then \
         find $(BUILD_DIR) -name '*.o' -delete 2>/dev/null; \
-        if [ "$(TIKU_PLATFORM)" != esp32c5 ] && [ "$(TIKU_PLATFORM)" != esp32p4 ]; then rm -f main.elf main.hex; fi; \
+        if [ -z "$(filter esp32c5 esp32p4 esp32s31,$(TIKU_PLATFORM))" ]; then rm -f main.elf main.hex; fi; \
         mv $(BUILD_DIR)/.buildflags.new $(BUILD_FLAGS_STAMP); \
         echo wiped; \
     else rm -f $(BUILD_DIR)/.buildflags.new; fi)
@@ -700,7 +798,7 @@ endif
 # main.elf and main.hex are deleted.  Without this, the previous MCU's
 # main.elf can be newer than every object of the new one: make skips the
 # link, and that image is what gets sized and flashed.
-ifeq ($(filter esp32c5 esp32p4,$(TIKU_PLATFORM)),)
+ifeq ($(filter esp32c5 esp32p4 esp32s31,$(TIKU_PLATFORM)),)
 _ELF_MCU_GUARD := $(shell \
     if [ -f main.elf ] && [ "`cat .main-elf-mcu 2>/dev/null`" != "$(MCU)" ]; \
     then rm -f main.elf main.hex; echo relink; fi; \
@@ -1008,9 +1106,17 @@ ifeq ($(TIKU_PLATFORM),msp430)
 #    address.  The FR5969's device and board headers stay in the tree.
 ifneq ($(DEVICE_HAS_HIFRAM),1)
 $(error MCU=$(MCU) is not a supported TikuOS target: the core (kernel + VFS) \
-does not fit a 64-KB-or-smaller MSP430.  Supported MSP430 parts are \
-msp430fr5994 (256 KB) and msp430fr6989 (128 KB).  The FR5969 arch code \
-remains in-tree for reference)
+does not fit a 64-KB-or-smaller MSP430.  The supported MSP430 part is \
+msp430fr5994 (256 KB).  The FR5969 arch code remains in-tree for reference)
+endif
+# 0b. The FR6989 is deprecated: the default image does not fit its 128 KB of
+#     FRAM and 2 KB of SRAM.  Its device, board, linker and LCD files stay in
+#     the tree, and its branches below stay in this Makefile.
+ifneq ($(filter msp430fr6989,$(MCU))$(filter fr6989_launchpad,$(BOARD)),)
+$(error MCU=msp430fr6989 is deprecated: the default image does not fit its \
+128 KB of FRAM and 2 KB of SRAM.  The smallest supported MSP430 is \
+msp430fr5994 (256 KB FRAM, 8 KB SRAM).  The FR6989 arch code remains \
+in-tree for reference)
 endif
 
 # 1. MEMORY_MODEL=large needs HIFRAM to place code and data in.  Guard 0
@@ -1019,38 +1125,30 @@ endif
 ifeq ($(MEMORY_MODEL),large)
 ifneq ($(DEVICE_HAS_HIFRAM),1)
 $(error MEMORY_MODEL=large is only supported on MCUs with HIFRAM \
-(FR5994, FR6989). $(MCU) has only a single 64-KB-or-smaller FRAM \
+(FR5994). $(MCU) has only a single 64-KB-or-smaller FRAM \
 region, so large model just inflates code by ~20% with nowhere to \
 spill. Use MEMORY_MODEL=small (the default) on this part)
 endif
 endif
 endif
 
-# 2. BASIC on MSP430 needs MEMORY_MODEL=large: a small-model shell image
-#    with BASIC overflows the lower FRAM.  TIKU_SHELL_BASIC_ALLOW_SMALL=1
-#    skips the check.
-ifeq ($(TIKU_PLATFORM),msp430)
-ifeq ($(TIKU_SHELL_BASIC_ENABLE),1)
-ifneq ($(MEMORY_MODEL),large)
-ifneq ($(TIKU_SHELL_BASIC_ALLOW_SMALL),1)
-$(error TIKU_SHELL_BASIC_ENABLE=1 requires MEMORY_MODEL=large \
-(only available on FR5994 / FR6989).  BASIC adds ~3.5 KB of code \
-which overflows the 48 KB lower-FRAM cap in small-model builds. \
-Re-run with: 'make ... MCU=msp430fr5994 TIKU_SHELL_ENABLE=1 \
-TIKU_SHELL_BASIC_ENABLE=1 MEMORY_MODEL=large'. To override (only if \
-you know your part has lower-FRAM headroom), pass \
-TIKU_SHELL_BASIC_ALLOW_SMALL=1)
-endif
-endif
-endif
-endif
-
-# 3. BASIC_PROGRAM=foo.bas compiles a BASIC program into the image
+# 2. BASIC_PROGRAM=foo.bas compiles a BASIC program into the image
 #    (tools/bas_to_c.py turns it into a C string) and main.c runs it at
 #    boot.  It forces TIKU_SHELL_BASIC_ENABLE=1 and MEMORY_MODEL=large.
 ifneq ($(BASIC_PROGRAM),)
 override TIKU_SHELL_BASIC_ENABLE := 1
 override MEMORY_MODEL := large
+endif
+
+# 3. The MSP430 takes no BASIC.  It runs the kernel and the shell, as the
+#    TikuComputer-nRF's always-on supervisor among others, and the
+#    interpreter runs on the 32-bit parts.  BASIC's MSP430 code stays in the
+#    tree, outside the build.
+ifeq ($(TIKU_PLATFORM)$(TIKU_SHELL_BASIC_ENABLE),msp4301)
+$(error TIKU_SHELL_BASIC_ENABLE=1 is not built for the MSP430: it runs the \
+kernel and the shell, and BASIC runs on the 32-bit parts (the \
+TikuComputer-nRF's nRF54L: MCU=nrf54l10 TIKU_SHELL_BASIC_ENABLE=1). \
+Drop TIKU_SHELL_BASIC_ENABLE and BASIC_PROGRAM from this build)
 endif
 
 # ---------------------------------------------------------------------------
@@ -1181,8 +1279,11 @@ endif
 # base Apollo510 EVB uses UART0 (pads 30/55).  The shared M55 UART driver, the
 # crt vector table (the IRQ slot moves with the UART) and the wake source all
 # key off TIKU_CONSOLE_UART1.
-ifeq ($(BOARD),apollo510b_evb)
+ifneq ($(filter apollo510b_evb tikucomputer_apollo,$(BOARD)),)
 CFLAGS += -DTIKU_CONSOLE_UART1
+endif
+ifeq ($(TIKU_CONSOLE),rtt)
+CFLAGS += -DTIKU_CONSOLE_RTT=1
 endif
 CFLAGS += -I$(PROJ_DIR)
 # CMSIS register headers, vendored in arch/ambiq/cmsis/: apollo510.h and
@@ -1193,8 +1294,8 @@ CFLAGS += -ffunction-sections -fdata-sections -fno-common
 
 else ifeq ($(TIKU_PLATFORM),nordic)
 
-# Cortex-M33 (nRF54L15, nRF54LM20A/B, nRF54LV10A) with a single-precision
-# FPU, built for the softfp ABI as on rp2350.
+# Cortex-M33 (nRF54L15, nRF54L10, nRF54LM20A/B, nRF54LV10A) with a
+# single-precision FPU, built for the softfp ABI as on rp2350.
 CFLAGS  = -mcpu=cortex-m33 -mthumb
 CFLAGS += -mfloat-abi=softfp -mfpu=fpv5-sp-d16
 CFLAGS += -Os -Wall -Wextra
@@ -1211,14 +1312,14 @@ CFLAGS += -ffunction-sections -fdata-sections -fno-common
 # the AXON statics, on the L15 the primary bank between .bss and the stack
 # guard.  TIKU_TIER_SRAM_MIN is the guaranteed minimum.  It must cover
 # BASIC_ARENA_BYTES (basic/tiku_basic_arena.inl), which grows by
-# 148 bytes per program line; the LM20 has 1400 lines, the L15 256 and the
-# LV10A 192.  The floor does not change with TIKU_THREADS_ENABLE: thread
+# 148 bytes per program line; the LM20 has 1400 lines, the L15 256, and the
+# LV10A and L10 192.  The floor does not change with TIKU_THREADS_ENABLE: thread
 # stacks and TLS state are .bss and stack, not tier allocations.
 ifeq ($(TIKU_SHELL_BASIC_ENABLE),1)
 ifneq (,$(filter nrf54lm20a nrf54lm20b,$(MCU)))
 TIKU_TIER_SRAM_MIN ?= 253952
-else ifeq ($(MCU),nrf54lv10a)
-# LV10A: 80 KB, in the 172 KB of app SRAM below the FLPR carve.
+else ifneq (,$(filter nrf54lv10a nrf54l10,$(MCU)))
+# LV10A and L10: 80 KB, in the 172 KB of app SRAM below the FLPR carve.
 TIKU_TIER_SRAM_MIN ?= 81920
 else
 # L15: 92 KB.  The primary bank also holds the reservation table
@@ -1262,16 +1363,15 @@ else ifeq ($(TIKU_PLATFORM),ra8p1)
 
 # R7KA8P1KF: Cortex-M85 with Helium.  The image links into the 1 MB code
 # MRAM, which is byte-writable in place, and a reset starts it.
+RA8P1_LIBC_SPECS ?= --specs=nano.specs
 CFLAGS  = -mcpu=cortex-m85 -mthumb
 CFLAGS += -mfpu=auto -mfloat-abi=hard
 CFLAGS += -Os -Wall -Wextra -Wno-psabi
-CFLAGS += --specs=nano.specs --specs=nosys.specs
+CFLAGS += $(RA8P1_LIBC_SPECS) --specs=nosys.specs
 CFLAGS += -D$(DEVICE_DEFINE)=1
 CFLAGS += -D$(TIKU_BOARD_DEFINE)=1
 CFLAGS += -DPLATFORM_RA8P1=1
-# The software entropy source (tiku_trng_arch.c) conditions its samples with
-# the crypto kit's SHA-256, so this platform always enables the kit.  The
-# part's hardware generator is reachable only through a vendor library.
+# The RA8P1 BASIC and application profiles use the crypto kit.
 TIKU_KIT_CRYPTO_ENABLE := 1
 CFLAGS += -I$(PROJ_DIR)
 CFLAGS += -ffunction-sections -fdata-sections
@@ -1324,6 +1424,79 @@ CFLAGS += -DTIKU_CONSOLE_JTAG=1
 endif
 TIKU_TIER_SRAM_MIN ?= 32768
 CFLAGS += -DTIKU_TIER_SRAM_MIN=$(TIKU_TIER_SRAM_MIN)
+endif
+
+else ifeq ($(TIKU_PLATFORM),esp32s31)
+
+# ESP32-S31: RV32IMAFC with a single-precision FPU.  S31_CPU_MHZ is CPU0's
+# boot rate: 40, the crystal, or 80, 160 or 320 from the CPLL, which PSRAM's
+# initialization calibrates when S31_PSRAM_MHZ, its bus rate, is 40, 80 or 200
+# rather than 20.  The CPU runs at no less than three quarters of the PSRAM
+# rate it switches to.
+# An application (TIKU_APPLICATION_MANIFEST, whose APPL_CFLAGS name its
+# TIKU_APPLICATION_HEADER) runs with PSRAM at 80 or 200 MHz, 200 unless set.
+ifneq ($(origin S31_APPLICATION_MANIFEST),undefined)
+$(error The standard build takes an application as TIKU_APPLICATION_MANIFEST=$(S31_APPLICATION_MANIFEST))
+endif
+S31_APPLICATION := $(filter -DTIKU_APPLICATION_HEADER=%,$(APPL_CFLAGS))
+ifneq ($(S31_APPLICATION),)
+S31_PSRAM_MHZ ?= 200
+ifeq ($(filter $(S31_PSRAM_MHZ),80 200),)
+$(error An S31 application runs with S31_PSRAM_MHZ=80 or 200)
+endif
+endif
+S31_CPU_MHZ ?= 40
+S31_PSRAM_MHZ ?= 20
+ifeq ($(filter $(S31_CPU_MHZ),40 80 160 320),)
+$(error S31_CPU_MHZ must be 40, 80, 160 or 320)
+endif
+ifeq ($(filter $(S31_PSRAM_MHZ),20 40 80 200),)
+$(error S31_PSRAM_MHZ must be 20, 40, 80 or 200)
+endif
+ifneq ($(S31_CPU_MHZ),40)
+ifeq ($(S31_PSRAM_MHZ),20)
+$(error S31_CPU_MHZ=$(S31_CPU_MHZ) runs from the CPLL: S31_PSRAM_MHZ=40, 80 or 200 calibrates it)
+endif
+endif
+ifeq ($(S31_CPU_MHZ):$(S31_PSRAM_MHZ),80:200)
+$(error S31_CPU_MHZ=80 is below three quarters of S31_PSRAM_MHZ=200)
+endif
+ESP32S31_ARCH := -march=rv32imafc_zicsr_zifencei -mabi=ilp32f
+CFLAGS = $(ESP32S31_ARCH) -Os -g -Wall -Wextra -Werror -ffreestanding
+CFLAGS += -fno-builtin -ffunction-sections -fdata-sections
+CFLAGS += -DPLATFORM_ESP32S31=1 -D$(DEVICE_DEFINE)=1 -D$(TIKU_BOARD_DEFINE)=1
+CFLAGS += -DTIKU_S31_OS=1 -DTIKU_S31_FLASH_BOOT=1
+CFLAGS += -DTIKU_S31_CPU_MHZ=$(S31_CPU_MHZ) -DTIKU_S31_PSRAM_MHZ=$(S31_PSRAM_MHZ)
+CFLAGS += -DTIKU_MEM_NVM_ENABLE=1
+# The SRAM tier is the gap radio_flash.ld leaves between the statics and the
+# stack; TIKU_TIER_SRAM_MIN is its guaranteed minimum, not its size.  The
+# Wi-Fi driver's statics take about 96 KiB of the gap, TCP and the Korvo-1's
+# media 16 KiB each, and BLE about 68 KiB more.
+TIKU_TIER_SRAM_MIN ?= $(if $(filter 1,$(TIKU_DRV_BLE_ESP_ENABLE)),114688,$(if \
+    $(filter 1,$(TIKU_DRV_WIFI_ESP_ENABLE)),147456,196608))
+CFLAGS += -DTIKU_TIER_SRAM_MIN=$(TIKU_TIER_SRAM_MIN) -DTIKU_TIER_SRAM_DERIVED=1
+# The S31 port has no ADC and no GPIO interrupt backend.
+CFLAGS += -DTIKU_SHELL_CMD_IRQ=0 -DTIKU_SHELL_CMD_ADC=0 -DTIKU_BASIC_ADC_ENABLE=0
+CFLAGS += -DTIKU_VFS_TRNG_HEADER='"arch/esp32s31/tiku_trng_arch.h"'
+CFLAGS += -I$(PROJ_DIR)
+# S31_FLASH_LAYOUT: tikuos (tools/esp32s31_layout.py) gives the application
+# 4,032 KiB at 0x10000, and the NVM tier and /data the 12,248 KiB from
+# 0x400000, read through the flash cache; factory keeps the board's partition
+# table, with the tier and /data in the 1,728 KiB from 0xe40000.  make flash
+# moves a board with the factory table to the tikuos layout.
+S31_FLASH_LAYOUT ?= tikuos
+ifeq ($(filter $(S31_FLASH_LAYOUT),tikuos factory),)
+$(error S31_FLASH_LAYOUT must be tikuos or factory)
+endif
+ifeq ($(S31_FLASH_LAYOUT),tikuos)
+CFLAGS += -DTIKU_S31_OWNED_FLASH=1 -DTIKU_TFS_MAX_SLOTS=4096
+TARGET_TABLE = $(BUILD_DIR)/partition-table.bin
+endif
+# The net kit over Wi-Fi: full Ethernet frames, and TCP buffers in .bss
+# rather than in the 16 KiB durable span.
+ifeq ($(TIKU_KIT_NET_ENABLE),1)
+CFLAGS += -DTIKU_KITS_NET_MTU=1500 -DTIKU_KITS_NET_TCP_BUF_PERSIST=0
+CFLAGS += -DTIKU_KITS_NET_TCP_RX_BUF_SIZE=2048
 endif
 
 else ifeq ($(TIKU_PLATFORM),esp32p4)
@@ -1401,10 +1574,10 @@ ifeq ($(TIKU_THREADS_ENABLE),1)
 ifeq ($(TIKU_PLATFORM),msp430)
 $(error TIKU_THREADS_ENABLE=1 is not supported on MSP430; use a supported ARM or RISC-V MCU)
 endif
-ifeq ($(filter apollo510 apollo510b apollo4l apollo4p rp2350 nrf54l15 nrf54lm20a nrf54lm20b nrf54lv10a ra8p1 esp32c61 esp32c5 esp32p4,$(MCU)),)
+ifeq ($(filter apollo510 apollo510b apollo4l apollo4p rp2350 nrf54l15 nrf54l10 nrf54lm20a nrf54lm20b nrf54lv10a ra8p1 esp32c61 esp32c5 esp32p4 esp32s31,$(MCU)),)
 $(error TIKU_THREADS_ENABLE=1 needs a supported part -- \
 apollo510/apollo510b (M55), apollo4l/apollo4p (M4F), rp2350 or \
-nrf54l15/nrf54lm20a/nrf54lm20b/nrf54lv10a (M33), ra8p1 (M85), esp32c61 (RISC-V); $(MCU) has no \
+nrf54l15/nrf54l10/nrf54lm20a/nrf54lm20b/nrf54lv10a (M33), ra8p1 (M85), esp32c61 (RISC-V); $(MCU) has no \
 thread backend. The Cortex-M switcher is generic asm \
 (kernel/threads/tiku_thread_cortexm.inl); \
 adding a part = a two-line shim that names its PendSV vector symbol (plus a \
@@ -1412,6 +1585,9 @@ custom cycle source if the part's DWT freezes standalone), and proving the \
 torture suite)
 endif
 CFLAGS += -DTIKU_THREADS_ENABLE=1
+ifneq ($(strip $(TIKU_THREADS_MAX)),)
+CFLAGS += -DTIKU_THREADS_MAX=$(TIKU_THREADS_MAX)
+endif
 endif
 
 # UART_BAUD= sets the console baud rate (TIKU_BOARD_UART_BAUD); empty keeps
@@ -1419,6 +1595,14 @@ endif
 UART_BAUD ?=
 ifneq ($(UART_BAUD),)
 CFLAGS += -DTIKU_BOARD_UART_BAUD=$(UART_BAUD)
+endif
+
+# LINK_BAUD= sets the baud of a board's link UART to its other processor
+# (TIKU_BOARD_LINK_BAUD); both sides are built with the same value.  Empty
+# keeps the board header's.
+LINK_BAUD ?=
+ifneq ($(LINK_BAUD),)
+CFLAGS += -DTIKU_BOARD_LINK_BAUD=$(LINK_BAUD)
 endif
 
 # EXTRA_CFLAGS= on the make line is added to CFLAGS; the flag-change guard
@@ -1507,7 +1691,9 @@ LDFLAGS += --specs=nano.specs --specs=nosys.specs -nostartfiles
 ifneq (,$(filter nrf54lm20a nrf54lm20b,$(MCU)))
 # The LM20B's memory map is the LM20A's, so both link with nrf54lm20a.ld.
 LDFLAGS += -Tarch/nordic/devices/nrf54lm20a.ld
-else ifeq ($(MCU),nrf54lv10a)
+else ifneq (,$(filter nrf54lv10a nrf54l10,$(MCU)))
+# The nRF54L10's memory map is the nRF54LV10A's, so both link with
+# nrf54lv10a.ld.
 LDFLAGS += -Tarch/nordic/devices/nrf54lv10a.ld
 else
 LDFLAGS += -Tarch/nordic/devices/nrf54l15.ld
@@ -1542,8 +1728,9 @@ LDLIBS  += -Wl,--end-group
 else ifeq ($(TIKU_PLATFORM),ra8p1)
 
 LDFLAGS  = -mcpu=cortex-m85 -mthumb -mfpu=auto -mfloat-abi=hard
-LDFLAGS += --specs=nano.specs --specs=nosys.specs -nostartfiles
-LDFLAGS += -Tarch/ra8p1/devices/r7ka8p1kf.ld
+LDFLAGS += $(RA8P1_LIBC_SPECS) --specs=nosys.specs -nostartfiles
+RA8P1_LINKER ?= arch/ra8p1/devices/r7ka8p1kf.ld
+LDFLAGS += -T$(RA8P1_LINKER)
 LDFLAGS += -Wl,--gc-sections
 LDFLAGS += -Wl,-u,tiku_autostart_processes
 # Nothing in C references the vector table; without -u, --gc-sections drops it
@@ -1585,6 +1772,18 @@ LDFLAGS += -L$(BUILD_DIR)
 LDLIBS = -Wl,--start-group -lm -lc -lgcc -Wl,--end-group
 endif
 LDFLAGS += -Wl,-Map=$(BUILD_DIR)/main.map
+
+else ifeq ($(TIKU_PLATFORM),esp32s31)
+
+# The image runs from SRAM and the flash windows the bootloader maps
+# (radio_flash.ld); the ROM scripts name the ROM's functions.
+LDFLAGS = $(ESP32S31_ARCH) -nostdlib
+LDFLAGS += -Wl,--gc-sections,--build-id=none,--no-warn-rwx-segments
+# An application manifest's APPL_LINKER replaces radio_flash.ld.
+LDFLAGS += -T$(or $(APPL_LINKER),arch/esp32s31/radio_flash.ld) -Wl,--defsym=S31_FIRMWARE=1
+LDFLAGS += $(addprefix -Tdrivers/wifi/esp/s31/vendor/esp32s31.rom,.ld .version.ld .api.ld)
+LDFLAGS += -Wl,-u,tiku_autostart_processes,-Map=$(BUILD_DIR)/main.map
+LDLIBS = -Wl,--start-group -lm -lc -lnosys -lgcc -Wl,--end-group
 
 else ifeq ($(TIKU_PLATFORM),esp32p4)
 
@@ -1697,7 +1896,7 @@ MINIMAL ?= 0
 
 ifeq ($(MINIMAL),1)
 ifeq ($(filter $(TIKU_PLATFORM),rp2350 ambiq nordic stm32n6 ra8p1 esp32c61 esp32c5),)
-$(error MINIMAL=1 supports rp2350, apollo510, apollo510b, apollo4l, apollo4p, nrf54l15, nrf54lm20a, nrf54lm20b, nrf54lv10a, stm32n6, ra8p1, esp32c61 and esp32c5)
+$(error MINIMAL=1 supports rp2350, apollo510, apollo510b, apollo4l, apollo4p, nrf54l15, nrf54l10, nrf54lm20a, nrf54lm20b, nrf54lv10a, stm32n6, ra8p1, esp32c61 and esp32c5)
 endif
 
 # The minimal entry point and the arch files it needs.
@@ -1733,7 +1932,7 @@ SRCS += arch/nordic/tiku_cpu_freq_boot_arch.c
 SRCS += arch/nordic/tiku_cpu_settings_arch.c
 SRCS += arch/nordic/tiku_cpu_common.c
 SRCS += arch/nordic/tiku_power_arch.c
-SRCS += arch/nordic/tiku_uart_arch.c
+SRCS += $(NORDIC_CONSOLE_SRC)
 SRCS += arch/nordic/tiku_gpio_arch.c
 else ifeq ($(TIKU_PLATFORM),stm32n6)
 SRCS += arch/stm32n6/tiku_crt_early.c
@@ -1859,13 +2058,16 @@ ifeq ($(TIKU_CONSOLE),both)
 CFLAGS += -DTIKU_CONSOLE_BOTH=1
 endif
 endif
+ifeq ($(TIKU_CONSOLE),rtt)
+CFLAGS += -DTIKU_CONSOLE_RTT=1
+endif
 SRCS += arch/nordic/tiku_crt_early.c
 SRCS += arch/nordic/tiku_cpu_freq_boot_arch.c
 SRCS += arch/nordic/tiku_cpu_settings_arch.c
 SRCS += arch/nordic/tiku_power_arch.c
 SRCS += arch/nordic/tiku_timer_arch.c
 SRCS += arch/nordic/tiku_gpio_arch.c
-SRCS += arch/nordic/tiku_uart_arch.c
+SRCS += $(NORDIC_CONSOLE_SRC)
 SRCS += arch/nordic/tiku_crit_arch.c
 SRCS += arch/nordic/tiku_wake_arch.c
 SRCS += arch/nordic/tiku_mem_arch.c
@@ -1878,6 +2080,7 @@ SRCS += arch/nordic/tiku_gpio_irq_arch.c
 SRCS += arch/nordic/tiku_adc_arch.c
 SRCS += arch/nordic/tiku_i2c_arch.c
 SRCS += arch/nordic/tiku_spi_arch.c
+SRCS += arch/nordic/tiku_uart_link_arch.c
 SRCS += arch/nordic/tiku_onewire_arch.c
 SRCS += arch/nordic/tiku_trng_arch.c
 SRCS += arch/nordic/tiku_crypto_arch.c
@@ -1897,11 +2100,12 @@ SRCS += $(wildcard tikukits/crypto/p256/*.c)
 # IEEE 802.15.4 on the same on-die RADIO: the PHY (tiku_ieee154_arch.c), the
 # frame layer and the MAC (tiku_154.c).  Code tests the TIKU_HAS_154
 # capability, not the chip; TIKU_CAP_154 lets the radio154 shell command
-# build when it is requested.
+# build when it is requested.  The PHY listens in the background
+# (TIKU_HAS_154_LISTEN), which /sys/radio/154 needs.
 SRCS += arch/nordic/tiku_ieee154_arch.c
 SRCS += interfaces/radio/tiku_154_frame.c
 SRCS += interfaces/radio/tiku_154.c
-CFLAGS += -DTIKU_HAS_154=1
+CFLAGS += -DTIKU_HAS_154=1 -DTIKU_HAS_154_LISTEN=1
 TIKU_CAP_154 := 1
 # FLPR (the VPR RISC-V coprocessor), opt-in: builds the FLPR firmware
 # (arch/nordic/flpr/) with the xPack riscv-none-elf toolchain under the
@@ -1912,7 +2116,8 @@ ifeq ($(TIKU_FLPR_ENABLE),1)
 # MPC00 at 0x50041000, the same SPU10/SPU20 slots.  Its memory is a 16 KB
 # SRAM carve: the top of the lower bank (0x2003C000-0x2003FFFF) on the
 # nRF54L15 and nRF54LM20A/B, whose RAM2 tier is outside it, and
-# 0x2002B000-0x2002EFFF on the nRF54LV10A, whose SRAM ends at 0x20030000.
+# 0x2002B000-0x2002EFFF on the nRF54LV10A and nRF54L10, whose SRAM ends at
+# 0x20030000.
 # tiku_flpr_ipc.h picks the base by device; FLPR_LDFLAGS hands the same base
 # to tiku_flpr.ld.  Each part's app linker script reserves the carve in
 # every build, so the layout does not change with TIKU_FLPR_ENABLE.
@@ -1938,7 +2143,7 @@ FLPR_CFLAGS   = -march=rv32emc_zicsr -mabi=ilp32e -Os -Wall -Wextra \
 # in tiku_flpr_ipc.h.
 FLPR_CFLAGS  += -D$(DEVICE_DEFINE)=1
 FLPR_LDFLAGS  =
-ifeq ($(MCU),nrf54lv10a)
+ifneq (,$(filter nrf54lv10a nrf54l10,$(MCU)))
 FLPR_LDFLAGS += -Wl,--defsym=__tiku_flpr_base_override=0x2002B000
 endif
 FLPR_OBJS     = $(FLPR_BUILD)/tiku_flpr_crt0.o $(FLPR_BUILD)/tiku_flpr_main.o
@@ -2034,7 +2239,7 @@ CFLAGS += -DTIKU_AMBIQ_POWER_PROBE_SIMD=1
 endif
 SRCS += arch/ambiq/tiku_crit_arch.c
 SRCS += arch/ambiq/tiku_gpio_irq_arch.c
-SRCS += arch/ambiq/tiku_uart_arch.c
+SRCS += $(AMBIQ_CONSOLE_SRC)
 SRCS += arch/ambiq/tiku_mem_arch.c
 SRCS += arch/ambiq/tiku_mpu_arch.c
 SRCS += arch/ambiq/tiku_region_arch.c
@@ -2170,6 +2375,7 @@ SRCS += arch/ra8p1/tiku_uart_arch.c
 SRCS += arch/ra8p1/tiku_trng_arch.c
 SRCS += arch/ra8p1/tiku_gpio_arch.c
 SRCS += arch/ra8p1/tiku_crit_arch.c
+SRCS += kernel/vfs/tree/tiku_vfs_tree_random.c
 SRCS += arch/ra8p1/tiku_timer_arch.c
 SRCS += arch/ra8p1/tiku_cpu_watchdog_arch.c
 ifeq ($(TIKU_THREADS_ENABLE),1)
@@ -2182,7 +2388,19 @@ endif
 SRCS += arch/ra8p1/tiku_mem_arch.c
 SRCS += arch/ra8p1/tiku_cache_arch.c
 SRCS += arch/ra8p1/tiku_mram_arch.c
+ifeq ($(TIKU_RA8P1_NOR_DATA),1)
+ifeq ($(TIKU_DRV_USBHS_ENABLE),1)
+$(error TIKU_RA8P1_NOR_DATA shares NOR with the USBHS model store)
+endif
+ifeq ($(TIKU_DB_ENABLE),1)
+$(error TIKU_RA8P1_NOR_DATA requires TIKU_DB_ENABLE=0)
+endif
+CFLAGS += -DTIKU_RA8P1_NOR_DATA=1 -DTIKU_TFS_SECT=4096u \
+    -DTIKU_TFS_SLOT_DATA=4092u -DTIKU_TFS_MAX_SLOTS=16384u -DTIKU_TFS_ROTATE=0
+SRCS += arch/ra8p1/tiku_nvm_nor_ra8p1.c
+else
 SRCS += arch/ra8p1/tiku_nvm_region_ra8p1.c
+endif
 SRCS += arch/ra8p1/tiku_fault_arch.c
 SRCS += arch/ra8p1/tiku_mpu_arch.c
 SRCS += arch/ra8p1/tiku_dma_arch.c
@@ -2306,6 +2524,10 @@ else ifeq ($(TIKU_PLATFORM),esp32p4)
 
 include arch/esp32p4/firmware.mk
 
+else ifeq ($(TIKU_PLATFORM),esp32s31)
+
+include arch/esp32s31/firmware.mk
+
 else ifeq ($(TIKU_PLATFORM),esp32c5)
 
 ASM_SRCS += arch/esp32c5/tiku_crt_early.S
@@ -2428,7 +2650,7 @@ SRCS += arch/msp430/tiku_timer_arch.c
 SRCS += arch/msp430/tiku_crit_arch.c
 SRCS += arch/msp430/tiku_wake_arch.c
 SRCS += arch/msp430/tiku_gpio_irq_arch.c
-SRCS += arch/msp430/tiku_uart_arch.c
+SRCS += arch/msp430/tiku_uart_arch.c arch/msp430/tiku_uart_dma_arch.c
 SRCS += arch/msp430/tiku_mem_arch.c
 SRCS += arch/msp430/tiku_mpu_arch.c
 SRCS += arch/msp430/tiku_region_arch.c
@@ -2436,7 +2658,7 @@ SRCS += arch/msp430/tiku_nvm_region_msp430.c
 
 endif
 SRCS += boot/tiku_boot.c
-ifneq ($(filter esp32c5 esp32p4,$(TIKU_PLATFORM)),)
+ifneq ($(filter esp32c5 esp32p4 esp32s31,$(TIKU_PLATFORM)),)
 # These ports implement the CPU HAL in their arch files.
 else
 SRCS += hal/tiku_cpu.c
@@ -2568,9 +2790,17 @@ SRCS += interfaces/bus/tiku_i2c_bus.c
 SRCS += interfaces/bus/tiku_spi_bus.c
 ifeq ($(TIKU_PLATFORM),msp430)
 SRCS += arch/msp430/tiku_spi_arch.c
+SRCS += arch/msp430/tiku_uart_link_arch.c
 endif
 SRCS += interfaces/adc/tiku_adc.c
 SRCS += interfaces/onewire/tiku_onewire.c
+# The external FRAM parts, on boards that declare one (FRAM_SPI, FRAM_I2C).
+ifneq (,$(call board_has,FRAM_SPI)$(call board_has,FRAM_I2C))
+SRCS += interfaces/fram/tiku_fram.c
+endif
+ifeq ($(BOARD),tikucomputer_msp)
+SRCS += arch/msp430/boards/tiku_board_tikucomputer_msp.c
+endif
 # Segment-LCD interface: tiku_lcd.c is always compiled, and its calls do
 # nothing when TIKU_BOARD_HAS_LCD is 0.  The MSP430 driver below compiles to
 # an empty translation unit unless the device has an LCD_C controller
@@ -2748,6 +2978,31 @@ endif
 ifeq ($(TIKU_SHELL_ENABLE),1)
 SRCS += shell/commands/tiku_shell_cmd_ipc.c
 endif
+ifeq ($(TIKU_PEER_ENABLE),1)
+CFLAGS += -DTIKU_PEER_ENABLE=1
+# Where the board's console is on the UART to its peer, the peer's frames
+# ride the console line, and the console's own pump serves them.
+PEER_CONSOLE_SEL_tikucomputer_msp := 1
+PEER_CONSOLE_SEL_tikucomputer_nrf := 30
+ifneq (,$(filter -DTIKU_BOARD_CONSOLE_SEL=$(PEER_CONSOLE_SEL_$(BOARD)),$(EXTRA_CFLAGS)))
+CFLAGS += -DTIKU_PEER_ON_CONSOLE=1
+endif
+# A peer's sessions carry copied messages only, in frames of the board's peer
+# frame (128 bytes, boot/tiku_boot_peer.c): each is built to hold those and
+# a token block.  A build that also has console/ipc keeps the full sizes.
+ifneq ($(TIKU_IPC_CONSOLE_ENABLE),1)
+CFLAGS += -DTIKU_IPC_WIRE_FRAME=128 -DTIKU_IPC_WIRE_BLOCK=16
+endif
+SRCS += services/peer/tiku_peer.c services/peer/tiku_peer_wire.c
+SRCS += services/peer/tiku_peer_uart.c services/peer/tiku_peer_vfs.c
+SRCS += services/peer/tiku_peer_mount.c services/peer/tiku_peer_mount_serve.c
+SRCS += services/peer/tiku_peer_mount_proc.c services/peer/tiku_peer_ctl.c
+SRCS += boot/tiku_boot_peer.c
+SRCS += hal/tiku_ipc_epoch_hal.c
+ifeq ($(TIKU_SHELL_ENABLE),1)
+SRCS += shell/commands/tiku_shell_cmd_peer.c
+endif
+endif
 ifeq ($(TIKU_PLATFORM)$(TIKU_LPCORE_ENABLE),esp32p41)
 CFLAGS += -DTIKU_IPC_HAS_SHARED=1
 SRCS += services/ipc/tiku_ipc_shared.c arch/esp32p4/tiku_ipc_arch.c
@@ -2793,6 +3048,7 @@ SRCS += kernel/vfs/tree/tiku_vfs_tree_power.c
 SRCS += kernel/cpu/tiku_power_policy.c
 SRCS += kernel/vfs/tree/tiku_vfs_tree_net.c
 SRCS += kernel/vfs/tree/tiku_vfs_tree_wifi.c
+SRCS += kernel/vfs/tree/tiku_vfs_tree_radio154.c  # /sys/radio/154 (154 listen)
 SRCS += kernel/vfs/tree/tiku_vfs_tree_persist.c
 SRCS += kernel/vfs/tree/tiku_vfs_tree_layout.c
 SRCS += kernel/vfs/tree/tiku_vfs_tree_watch.c
@@ -2904,9 +3160,9 @@ endif
 # and embedded in the firmware.  tiku_basic_module.c installs a module from
 # its /data file, and writes that file from the embedded image when it is
 # missing.  The slot address, install method and CPU per device:
-#   nrf54lm20a/b, nrf54l15, nrf54lv10a: RRAM slot 0x58000, Cortex-M33
-#                         (byte-writable XIP); one address for the whole
-#                         Nordic family
+#   nrf54lm20a/b, nrf54l15, nrf54l10, nrf54lv10a: RRAM slot 0x58000,
+#                         Cortex-M33 (byte-writable XIP); one address for
+#                         the whole Nordic family
 #   apollo510/apollo510b: no slot; the image is copied from /data into an
 #                         ITCM window at 0x1000 at every activate (Cortex-M55)
 #   apollo4l/apollo4p:    MRAM slot 0x70000,   Cortex-M4  (bootrom-programmed)
@@ -2930,7 +3186,7 @@ MOD_WRAP_ARCH  = arm
 # MSP430 and the ESP32-C61 set MOD_EMBED=carray: tools/mod_embed.py turns
 # the image into a C array compiled with the firmware's own CFLAGS.
 MOD_EMBED      = objcopy
-ifneq (,$(filter nrf54lm20a nrf54lm20b nrf54lv10a,$(MCU)))
+ifneq (,$(filter nrf54lm20a nrf54lm20b nrf54lv10a nrf54l10,$(MCU)))
 MOD_CPU_FLAGS  = -mcpu=cortex-m33 -mthumb -mfloat-abi=soft
 MOD_LDS        = basic/modules/mod_demo.ld
 else ifeq ($(MCU),nrf54l15)
@@ -2968,7 +3224,7 @@ MOD_LDS        = basic/modules/mod_demo_esp32c61.ld
 MOD_EMBED      = carray
 else
 $(error TIKU_BASIC_MODULE_ENABLE=1: no module slot for MCU=$(MCU) \
-        (supported: nrf54lm20a nrf54lm20b nrf54l15 nrf54lv10a rp2350 apollo510 \
+        (supported: nrf54lm20a nrf54lm20b nrf54l15 nrf54l10 nrf54lv10a rp2350 apollo510 \
         apollo510b apollo4l apollo4p msp430fr5994 msp430fr6989 esp32c61))
 endif
 # The slot is the top 32 KB of the code window, reserved at link time only
@@ -3045,6 +3301,33 @@ SRCS += shell/commands/tiku_shell_cmd_alias.c
 SRCS += shell/commands/tiku_shell_cmd_unalias.c
 ifneq (,$(findstring TIKU_SHELL_CMD_I2C=1,$(EXTRA_CFLAGS)))
 SRCS += shell/commands/tiku_shell_cmd_i2c.c
+endif
+ifneq (,$(findstring TIKU_SHELL_CMD_SPI=1,$(EXTRA_CFLAGS)))
+SRCS += shell/commands/tiku_shell_cmd_spi.c
+endif
+ifneq (,$(call board_has,FRAM_SPI)$(call board_has,FRAM_I2C))
+SRCS += shell/commands/tiku_shell_cmd_fram.c
+endif
+ifeq ($(TIKU_MAILBOX_ENABLE),1)
+CFLAGS += -DTIKU_MAILBOX_ENABLE=1
+SRCS += services/mailbox/tiku_mailbox.c services/mailbox/tiku_mailbox_vfs.c
+SRCS += shell/commands/tiku_shell_cmd_mailbox.c
+endif
+# Peer jobs: shell lines a supervisor leaves for its peer in the mailbox
+# (services/peer/tiku_peer_job.h).  The side without board controls runs
+# them from its shell.
+ifeq ($(TIKU_PEER_ENABLE)$(TIKU_MAILBOX_ENABLE),11)
+CFLAGS += -DTIKU_PEER_JOB_ENABLE=1
+SRCS += services/peer/tiku_peer_job.c
+ifeq ($(TIKU_SHELL_ENABLE)$(call board_has,BOARD_CTL),1)
+SRCS += shell/tiku_shell_peer_job.c
+endif
+endif
+ifneq (,$(call board_has,BOARD_CTL))
+SRCS += shell/commands/tiku_shell_cmd_board.c
+endif
+ifneq (,$(call board_has,LINK_UART))
+SRCS += shell/commands/tiku_shell_cmd_uart.c
 endif
 ifneq (,$(findstring TIKU_SHELL_CMD_DELAY=1,$(EXTRA_CFLAGS)))
 SRCS += shell/commands/tiku_shell_cmd_delay.c
@@ -4067,6 +4350,13 @@ CFLAGS += $(EXP_CFLAGS)
 LDFLAGS += $(EXP_LDFLAGS)
 SRCS   += $(APPL_SRCS)
 CFLAGS += $(APPL_CFLAGS)
+ifeq ($(TIKU_PLATFORM),ra8p1)
+# RSIP-E50D self-test, seeding and random generation. The timeout exit
+# saves integer registers on builds that start with the FPU disabled.
+SRCS += $(wildcard third_party/renesas-rsip/*.c)
+$(BUILD_DIR)/third_party/renesas-rsip/%.o: CFLAGS += -include arch/ra8p1/tiku_rsip_wait.h -mgeneral-regs-only
+$(BUILD_DIR)/arch/ra8p1/tiku_trng_arch.o: CFLAGS += -mgeneral-regs-only
+endif
 # $(sort) also removes duplicates.  Some files are added by two blocks
 # (tikukits/crypto/p256 by the Nordic block for the stack's software
 # pairing and by the crypto kit; tiku_i2c_arch.c twice on RA8P1), and an
@@ -4135,7 +4425,7 @@ OBJS += $(TIKU_BUILD_ID_O)
 # ---------------------------------------------------------------------------
 # Output
 # ---------------------------------------------------------------------------
-ifneq ($(filter esp32c5 esp32p4,$(TIKU_PLATFORM)),)
+ifneq ($(filter esp32c5 esp32p4 esp32s31,$(TIKU_PLATFORM)),)
 ifeq ($(MINIMAL),1)
 TARGET = $(BUILD_DIR)/diagnostic.elf
 else
@@ -4152,8 +4442,8 @@ endif
 .PHONY: all clean flash run debug erase size monitor deploy docs docs-clean uf2 lint
 
 # Unselected firmware tests retain helpers and locals whose feature-gated
-# users are absent; the C5 and P4 build with -Werror.
-ifneq ($(filter esp32c5 esp32p4,$(TIKU_PLATFORM)),)
+# users are absent; the C5, P4 and S31 build with -Werror.
+ifneq ($(filter esp32c5 esp32p4 esp32s31,$(TIKU_PLATFORM)),)
 $(BUILD_DIR)/TikuBench/tests/%.o: CFLAGS += -Wno-error=unused-function -Wno-error=unused-parameter \
     -Wno-error=unused-variable -Wno-error=unused-but-set-variable
 endif
@@ -4211,6 +4501,9 @@ else ifeq ($(TIKU_PLATFORM),esp32c61)
 # bare binary; esptool writes it from the ELF.
 TARGET_BIN = main.bin
 all: $(TARGET) $(TARGET_BIN) size
+else ifeq ($(TIKU_PLATFORM),esp32s31)
+TARGET_BIN = $(BUILD_DIR)/main.bin
+all: $(TARGET) $(TARGET_BIN) $(TARGET_TABLE) size
 else ifeq ($(TIKU_PLATFORM),esp32p4)
 TARGET_BIN = $(BUILD_DIR)/main.bin
 TARGET_XIP = $(BUILD_DIR)/xip.bin
@@ -4227,7 +4520,7 @@ endif
 # platform of the last build and is a prerequisite of main.elf: a build for
 # another platform rewrites it, and its newer timestamp forces a relink.
 PLATFORM_STAMP = build/.platform-stamp
-ifneq ($(filter esp32c5 esp32p4,$(TIKU_PLATFORM)),)
+ifneq ($(filter esp32c5 esp32p4 esp32s31,$(TIKU_PLATFORM)),)
 PLATFORM_STAMP = $(BUILD_DIR)/.platform-stamp
 endif
 
@@ -4286,8 +4579,11 @@ $(shell mkdir -p $(BUILD_DIR) && \
 TIKU_LDSCRIPTS += $(TIKU_XIP_LD) $(TIKU_XIP_LDS) $(TIKU_PSRAM_LDS)
 endif
 
-$(TARGET): $(OBJS) $(PLATFORM_STAMP) $(NOSYS_FIXED) $(TIKU_LDSCRIPTS)
-	$(CC) $(LDFLAGS) $(EXTRA_LDFLAGS) -o $@ $(OBJS) $(LDLIBS)
+# An application manifest may add objects its own rules build
+# (APPL_EXTRA_OBJS) and a command run on the linked ELF (APPL_CHECK_ELF).
+$(TARGET): $(OBJS) $(APPL_EXTRA_OBJS) $(PLATFORM_STAMP) $(NOSYS_FIXED) $(TIKU_LDSCRIPTS) $(APPL_LINK_DEPS)
+	$(CC) $(LDFLAGS) $(EXTRA_LDFLAGS) -o $@ $(OBJS) $(APPL_EXTRA_OBJS) $(APPL_LIBS) $(LDLIBS)
+	$(APPL_CHECK_ELF)
 
 $(BUILD_DIR)/%.o: %.c
 	@mkdir -p $(dir $@)
@@ -4404,6 +4700,19 @@ $(TARGET_BIN) $(TARGET_XIP) $(BUILD_DIR)/main.paired.elf &: $(TARGET) \
     tools/esp32p4_xip.py tools/esp32p4_ram.py tools/esp32p4_layout.py arch/esp32p4/flash_layout.def
 	$(ESP_PYTHON) tools/esp32p4_xip.py --firmware --elf $(TARGET) \
 	    --boot $(TARGET_BIN) --xip $(TARGET_XIP) --objcopy $(OBJCOPY) --esptool $(ESPTOOL)
+endif
+
+# The S31 image is the application the board's second-stage bootloader
+# loads from 0x10000; esptool 5.6 or later knows the chip.
+ifeq ($(TIKU_PLATFORM),esp32s31)
+ESP_PYTHON ?= python3
+$(TARGET_BIN): $(TARGET)
+	$(ESP_PYTHON) -m esptool --chip esp32s31 elf2image --flash-size 16MB -o $@ $<
+ifneq ($(TARGET_TABLE),)
+# The TikuOS layout's partition table, written beside the image by make flash.
+$(TARGET_TABLE): tools/esp32s31_layout.py $(TARGET_BIN)
+	$(ESP_PYTHON) $< table --app $(TARGET_BIN) --output $@
+endif
 endif
 
 # C5 images have a validated SRAM boot part and an optional paired XIP part.
@@ -4760,6 +5069,8 @@ else ifeq ($(MCU),nrf54lm20b)
 JLINK_DEVICE_NORDIC ?= nRF54LM20B_M33
 else ifeq ($(MCU),nrf54lv10a)
 JLINK_DEVICE_NORDIC ?= nRF54LV10A_M33
+else ifeq ($(MCU),nrf54l10)
+JLINK_DEVICE_NORDIC ?= nRF54L10_M33
 else
 JLINK_DEVICE_NORDIC ?= nRF54L15_M33
 endif
@@ -4937,6 +5248,40 @@ run: flash
 erase:
 	@echo "esp32c61: not erased -- write-flash replaces the boot image, and"
 	@echo "  erasing /data or the durable mirror is not a build step."
+
+else ifeq ($(TIKU_PLATFORM),esp32s31)
+
+# flash installs main.bin as the board's application at 0x10000 in place of the
+# factory application, keeps /data and boots the image to the shell prompt; an
+# image without the shell, with the test runner or with a console rate other
+# than 115200 (the bootloader's) is reset and not monitored.  A tikuos-layout
+# image on a board with the factory table first moves /data and the partition
+# table to that layout (tools/esp32s31_install.py).
+# S31_BACKUP names a 16 MiB backup of the board's flash; its SHA-256 is
+# S31_BACKUP_SHA256 or the one in <name>.sha256 beside it.  ESP_PORT names the
+# board's CP2102N console port when more than one CP2102N is attached.  An
+# application's image carries its TIKU_APPLICATION_PROJECT, which the
+# installer then requires in place of tikuos.
+S31_BAUD ?= 230400
+S31_PROJECT := $(subst ",,$(subst ',,$(patsubst -DTIKU_APPLICATION_PROJECT=%,%,$(filter \
+    -DTIKU_APPLICATION_PROJECT=%,$(APPL_CFLAGS)))))
+flash: all
+	@test -n "$(S31_BACKUP)" || { \
+	    echo "esp32s31: flash replaces the board's application; name a backup of"; \
+	    echo "  the board's flash with S31_BACKUP= (see arch/esp32s31/README.md)."; \
+	    exit 1; }
+	$(ESP_PYTHON) tools/esp32s31_install.py --image $(TARGET_BIN) --backup "$(S31_BACKUP)" \
+	    $(if $(S31_BACKUP_SHA256),--backup-sha256 $(S31_BACKUP_SHA256)) \
+	    $(if $(ESP_PORT),--port "$(ESP_PORT)") --baud $(S31_BAUD) --log $(BUILD_DIR)/flash.log \
+	    $(if $(S31_PROJECT),--project $(S31_PROJECT)) \
+	    $(if $(TARGET_TABLE),--partition-table $(TARGET_TABLE)) \
+	    $(if $(and $(filter-out 0,$(TIKU_SHELL_ENABLE)),$(filter 0,$(HAS_TESTS)),$(filter 115200,$(or $(UART_BAUD),115200))),,--no-monitor)
+
+run: flash
+
+erase:
+	@echo "esp32s31: whole-chip erasure is refused; it would remove the bootloader."
+	@false
 
 else ifeq ($(TIKU_PLATFORM),esp32p4)
 

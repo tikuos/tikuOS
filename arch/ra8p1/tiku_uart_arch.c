@@ -103,15 +103,28 @@ static void icu_ack(unsigned slot)
  * IELSR clear is enough. */
 
 /**
- * @brief SCI error interrupt: count the overrun and restart reception.
+ * @brief SCI error interrupt: count overruns and clear receive error flags.
  *
- * An overrun latches ORER and stops the receiver until ORER is cleared.
+ * ORER, PER and FER all assert SCI_ERI; leaving any set re-enters the handler
+ * continuously and stalls reception.
  */
 void tiku_ra8p1_sci_eri_handler(void)
 {
-    if (TIKU_REG32(RA8P1_SCI_CSR(SCI)) & RA8P1_SCI_CSR_ORER) {
+    uint32_t csr = TIKU_REG32(RA8P1_SCI_CSR(SCI));
+    uint32_t clr = 0UL;
+
+    if (csr & RA8P1_SCI_CSR_ORER) {
         uart_overruns++;
-        TIKU_REG32(RA8P1_SCI_CFCLR(SCI)) = RA8P1_SCI_CFCLR_ORERC;
+        clr |= RA8P1_SCI_CFCLR_ORERC;
+    }
+    if (csr & RA8P1_SCI_CSR_PER) {
+        clr |= RA8P1_SCI_CFCLR_PERC;
+    }
+    if (csr & RA8P1_SCI_CSR_FER) {
+        clr |= RA8P1_SCI_CFCLR_FERC;
+    }
+    if (clr != 0UL) {
+        TIKU_REG32(RA8P1_SCI_CFCLR(SCI)) = clr;
     }
     icu_ack(UART_ERI_SLOT);
 }
@@ -184,6 +197,9 @@ void tiku_uart_init(void)
      * internal clock (UM 39: MOD=000, CHR=10 for 8-bit, STP=0). */
     uart_rx_head = 0U;
     uart_rx_tail = 0U;
+    TIKU_REG32(RA8P1_SCI_CFCLR(SCI)) = RA8P1_SCI_CFCLR_ORERC |
+                                       RA8P1_SCI_CFCLR_PERC |
+                                       RA8P1_SCI_CFCLR_FERC;
     icu_link(UART_RXI_SLOT, RA8P1_EVENT_SCI8_RXI);
     icu_link(UART_ERI_SLOT, RA8P1_EVENT_SCI8_ERI);
 

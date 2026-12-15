@@ -57,7 +57,16 @@
  * Number of file nodes inside each per-pid directory.  Must match the count
  * written by build_pid_files() and the width of the pid_files[][] array below.
  */
-#define PROC_FILES_PER_PID  9
+#if TIKU_PROCESS_RESOURCES_ENABLE
+#include "tiku_process_resources.h"
+#define PROC_FILES_PER_PID 10
+#define PROC_RESOURCE(idx) \
+    static int proc_read_resources_##idx(char *buf, size_t cap) \
+    { return tiku_process_resources_read(tiku_process_get(idx), buf, cap); }
+#else
+#define PROC_FILES_PER_PID 9
+#define PROC_RESOURCE(idx)
+#endif
 
 /*
  * Maximum catalog entries that get their own VFS directory.  Bounds the catalog
@@ -126,6 +135,13 @@ static const char * const pid_names[] = {
 static TIKU_RETAINED tiku_vfs_node_t
     proc_root;
 
+#if TIKU_PROCESS_RESOURCES_ENABLE
+static uint8_t proc_built;
+#endif
+#if TIKU_PROCESS_RESOURCES_ENABLE && TIKU_PROCESS_MODULE_STATS
+static tiku_vfs_node_t *assembled_proc;
+#endif
+
 /*---------------------------------------------------------------------------*/
 /* READER HELPERS                                                            */
 /*---------------------------------------------------------------------------*/
@@ -154,8 +170,7 @@ static TIKU_RETAINED tiku_vfs_node_t
 
 /*
  * Generate proc_read_state_<idx>(): backs /proc/<idx>/state.  Renders the
- * scheduler state name from tiku_process_state_str(), or "(none)" for an
- * empty slot.
+ * reported process state, or "(none)" for an empty slot.
  */
 #define PROC_READ_STATE(idx)                                                \
     static int proc_read_state_##idx(char *buf, size_t max)                 \
@@ -163,7 +178,7 @@ static TIKU_RETAINED tiku_vfs_node_t
         struct tiku_process *p = tiku_process_get(idx);                     \
         if (p == NULL) { return snprintf(buf, max, "(none)\n"); }           \
         return snprintf(buf, max, "%s\n",                                   \
-                        tiku_process_state_str(p->state));                  \
+                        tiku_process_reported_state(p));                    \
     }
 
 /*
@@ -281,7 +296,8 @@ static TIKU_RETAINED tiku_vfs_node_t
     PROC_READ_UPTIME(idx)                                                   \
     PROC_READ_WAKE(idx)                                                     \
     PROC_READ_EVENTS(idx)                                                   \
-    PROC_READ_RESTART(idx)
+    PROC_READ_RESTART(idx) \
+    PROC_RESOURCE(idx)
 
 /* Generate reader functions for all 8 pid slots (TIKU_PROCESS_MAX) */
 PROC_READERS(0)
@@ -660,7 +676,8 @@ static TIKU_RETAINED tiku_vfs_node_t
  * @brief Read handler for /proc/threads: one line per occupied worker slot.
  *
  * Each line is "<slot> <state> <cycles> <switches>", state being one of
- * unused|ready|run|done|blocked; "none" when no slot is occupied.
+ * unused|ready|run|done|blocked, and with more than one core " <core>", the
+ * core running it or "-"; "none" when no slot is occupied.
  */
 static int proc_threads_read(char *buf, size_t max)
 {
@@ -674,18 +691,40 @@ static int proc_threads_read(char *buf, size_t max)
     for (i = 0; i < cnt; i++) {
         tiku_thread_t *t = tiku_thread_get(i);
         size_t room = ((size_t)n < max) ? (max - (size_t)n) : 0u;
+        int w;
         unsigned s;
-        if (t == (tiku_thread_t *)0) {
+        if (t == (tiku_thread_t *)0 || room <= 1u) {
             continue;
         }
         s = (unsigned)tiku_thread_state(t);
-        n += snprintf(buf + n, room, "%u %s %llu %u\n", (unsigned)i,
-                      (s < sizeof st / sizeof st[0]) ? st[s] : "unknown",
-                      (unsigned long long)tiku_thread_cycles(t),
-                      (unsigned)tiku_thread_switches(t));
+#if TIKU_CPU_CORES > 1
+        {
+            int core = tiku_thread_core_of(t);
+            char on[4] = "-";
+
+            if (core >= 0 && core < 100) {
+                (void)snprintf(on, sizeof on, "%d", core);
+            }
+            w = snprintf(buf + n, room, "%u %s %llu %u %s\n", (unsigned)i,
+                         (s < sizeof st / sizeof st[0]) ? st[s] : "unknown",
+                         (unsigned long long)tiku_thread_cycles(t),
+                         (unsigned)tiku_thread_switches(t), on);
+        }
+#else
+        w = snprintf(buf + n, room, "%u %s %llu %u\n", (unsigned)i,
+                     (s < sizeof st / sizeof st[0]) ? st[s] : "unknown",
+                     (unsigned long long)tiku_thread_cycles(t),
+                     (unsigned)tiku_thread_switches(t));
+#endif
+        if (w > 0) {
+            n += ((size_t)w < room) ? w : (int)(room - 1u);
+        }
     }
     if (n == 0) {
-        n = snprintf(buf, max, "none\n");
+        int w = snprintf(buf, max, "none\n");
+        if (w > 0 && max > 0u) {
+            n = ((size_t)w < max) ? w : (int)(max - 1u);
+        }
     }
     return n;
 }
@@ -724,11 +763,33 @@ static void build_pid_files(uint8_t idx)
         "events",     TIKU_VFS_FILE, readers[idx].events, NULL, NULL, 0};
     f[8] = (tiku_vfs_node_t){
         "restarts",   TIKU_VFS_FILE, readers[idx].restart, NULL, NULL, 0};
+#if TIKU_PROCESS_RESOURCES_ENABLE
+    static const tiku_vfs_read_fn resources[] = {
+        proc_read_resources_0, proc_read_resources_1, proc_read_resources_2, proc_read_resources_3,
+        proc_read_resources_4, proc_read_resources_5, proc_read_resources_6, proc_read_resources_7
+    };
+    f[9] = (tiku_vfs_node_t){"resources", TIKU_VFS_FILE, resources[idx], NULL, NULL, 0};
+#endif
 }
 
 /*---------------------------------------------------------------------------*/
 /* PUBLIC FUNCTIONS                                                          */
 /*---------------------------------------------------------------------------*/
+
+#if TIKU_PROCESS_RESOURCES_ENABLE && TIKU_PROCESS_MODULE_STATS
+void tiku_proc_vfs_bind_root(tiku_vfs_node_t *node)
+{
+    assembled_proc = node;
+    (void)tiku_proc_vfs_get();
+}
+#endif
+
+#if TIKU_PROCESS_RESOURCES_ENABLE
+void tiku_proc_vfs_registry_changed(void)
+{
+    if (proc_built) (void)tiku_proc_vfs_get();
+}
+#endif
 
 const tiku_vfs_node_t *tiku_proc_vfs_get(void)
 {
@@ -805,8 +866,14 @@ const tiku_vfs_node_t *tiku_proc_vfs_get(void)
         "proc", TIKU_VFS_DIR, NULL, NULL, proc_children, child_idx
     };
 
+#if TIKU_PROCESS_RESOURCES_ENABLE && TIKU_PROCESS_MODULE_STATS
+    if (assembled_proc != NULL) *assembled_proc = proc_root;
+#endif
     tiku_mpu_lock_nvm(mpu_state);
 
+#if TIKU_PROCESS_RESOURCES_ENABLE
+    proc_built = 1;
+#endif
     return &proc_root;
 }
 

@@ -17,10 +17,37 @@
 #define S31_FRAME_CAUSE 136
 #define S31_FRAME_FCSR 140
 #define S31_FRAME_F0 144
+#ifndef TIKU_S31_CPU_MHZ
+#define TIKU_S31_CPU_MHZ 40
+#endif
 #ifndef __ASSEMBLER__
 #include <stdint.h>
+#if defined(TIKU_CPU_CORES) && TIKU_CPU_CORES > 1
+/** @brief Each core's flag: nonzero during its non-nested trap dispatcher. */
+extern volatile uint8_t tiku_s31_in_trap_core[TIKU_CPU_CORES];
+/** @brief The calling core's index (mhartid). */
+static inline uint8_t tiku_s31_hart(void)
+{
+    uint32_t hart;
+    __asm__ volatile ("csrr %0, mhartid" : "=r" (hart));
+    return (uint8_t)hart;
+}
+/** @brief Nonzero during the calling core's non-nested trap dispatcher. */
+#define tiku_s31_in_trap (tiku_s31_in_trap_core[tiku_s31_hart()])
+/**
+ * @brief On an additional core: its C-library states and its switch lines
+ *        (the local software interrupt and the other cores' signal).
+ */
+void tiku_s31_switch_core_init(void);
+/** @brief Stop the other core for a fatal report: CPU1 by a hardware stall,
+ *         CPU0 by tiku_s31_halt_request, which its switch lines obey. */
+void tiku_s31_cores_stall_others(void);
+/** @brief Nonzero once CPU1 has failed: CPU0 halts at its next switch. */
+extern volatile uint8_t tiku_s31_halt_request;
+#else
 /** @brief Nonzero during the non-nested trap dispatcher. */
 extern volatile uint8_t tiku_s31_in_trap;
+#endif
 /** @brief Initialize or reclaim the C-library state for a worker slot. */
 void tiku_s31_reent_init(uint8_t slot);
 /** @brief Initialize CPU0 clocks, interrupt routing and the system timer. */

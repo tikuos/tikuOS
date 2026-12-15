@@ -244,13 +244,21 @@ void tiku_ra8p1_sdram_retune(void)
 
 int tiku_ra8p1_sdram_attach(void)
 {
+    return tiku_ra8p1_sdram_attach_above(TIKU_RA8P1_SDRAM_ADDR);
+}
+
+int tiku_ra8p1_sdram_attach_above(uintptr_t base)
+{
+    uintptr_t end = TIKU_RA8P1_SDRAM_ADDR + TIKU_RA8P1_SDRAM_BYTES;
+    if (base < TIKU_RA8P1_SDRAM_ADDR || base >= end || (base & 63U)) {
+        return TIKU_RA8P1_SDRAM_ERR_INIT;
+    }
     int rc = tiku_ra8p1_sdram_init();
 
     if (rc != TIKU_RA8P1_SDRAM_OK) {
         return rc;
     }
-    if (tiku_tier_attach_psram((void *)TIKU_RA8P1_SDRAM_ADDR,
-                               (tiku_mem_arch_size_t)TIKU_RA8P1_SDRAM_BYTES)
+    if (tiku_tier_attach_psram((void *)base, (tiku_mem_arch_size_t)(end - base))
             != TIKU_MEM_OK) {
         return TIKU_RA8P1_SDRAM_ERR_INIT;
     }

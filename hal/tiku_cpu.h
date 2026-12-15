@@ -178,8 +178,8 @@ void tiku_cpu_icache_invalidate(void);
  * @brief Generic idle modes, each mapped by the port to a native state.
  *
  * MSP430: OFF busy-waits, LIGHT is LPM0, DEEP LPM3, DEEPEST LPM4 (GPIO wake).
- * RP2350, Ambiq, nRF54L and RA8P1 use WFI for every mode, ESP32-C61 WFI for
- * LIGHT and PMU light sleep below it; STM32N6 busy-waits in every mode.
+ * RP2350, Ambiq, nRF54L, RA8P1 and ESP32-S31 use WFI for every mode, ESP32-C61
+ * WFI for LIGHT and PMU light sleep below it; STM32N6 busy-waits in every mode.
  */
 typedef enum {
     TIKU_CPU_IDLE_OFF      = 0,

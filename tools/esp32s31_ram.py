@@ -11,6 +11,7 @@
 
 import argparse
 import json
+import re
 import os
 from pathlib import Path
 import subprocess
@@ -32,19 +33,23 @@ def validate_image(image, radio=False):
 
 
 def validate_port(port, identity, ports):
-    """Require the selected CP2102N identity and an unused Linux port."""
-    matches = [p for p in ports if os.path.realpath(p.device) ==
-               os.path.realpath(port)]
+    """Require the selected CP2102N identity and a port no process holds."""
+    resolved = os.path.realpath(port)
+    matches = [p for p in ports if os.path.realpath(p.device) == resolved]
     if len(matches) != 1 or matches[0].serial_number != identity:
         raise ValueError("port does not match the requested bridge serial")
     if (matches[0].vid, matches[0].pid) != (0x10C4, 0xEA60):
         raise ValueError("requires a CP2102N UART bridge")
-    result = subprocess.run(["fuser", port], capture_output=True)
-    if result.returncode != 1:
+    # Linux fuser returns 1 and prints nothing for an idle file; macOS fuser
+    # returns 0 and prints "<path>:".  Both print owner PIDs after that, so
+    # once the path is removed any remaining text is an owner or an error.
+    result = subprocess.run(["fuser", resolved], capture_output=True, text=True)
+    report = (result.stdout + result.stderr).replace(resolved + ":", "")
+    if result.returncode > 1 or report.strip():
         raise ValueError("port ownership check did not establish an unused port")
 
 
-def capture(wire, seconds, prefix=b"TIMER", end_marker=None, stream=None):
+def capture(wire, seconds, prefix=b"TIMER", end_marker=None, stream=None, stop_markers=()):
     """Capture UART bytes and host elapsed time between timer markers."""
     if end_marker is None:
         end_marker = prefix + b" end\r\n"
@@ -61,6 +66,8 @@ def capture(wire, seconds, prefix=b"TIMER", end_marker=None, stream=None):
             begin = time.monotonic()
         if finish is None and end_marker in data:
             finish = time.monotonic()
+        if any(marker in data for marker in stop_markers):
+            break
     elapsed = finish - begin if begin is not None and finish is not None else None
     return bytes(data), elapsed
 
@@ -77,13 +84,32 @@ def check_result(data, elapsed):
             and elapsed is not None and 0.9 < elapsed < 1.1)
 
 
-def check_kernel_result(data, elapsed):
-    """Require completed worker and kernel assertions with a two-second run."""
+CORES_MARKER = b"TIKU-S31-CORES-v1:2"
+
+
+def check_kernel_result(data, elapsed, cores=1):
+    """Require completed worker and kernel assertions with a two-second run;
+    a two-core image adds 18 checks of CPU1 against the kernel on CPU0."""
+    count = b"checks=0x00000024\r\n" if cores == 2 else b"checks=0x00000012\r\n"
     required = (b"TIKU S31 kernel test v1\r\n", b"failures=0x00000000\r\n",
-                b"checks=0x00000010\r\n", b"worker_a=0x00000040\r\n",
+                count, b"worker_a=0x00000040\r\n",
                 b"worker_b=0x00000040\r\n", b"PASS S31 kernel test\r\n")
+    if cores == 2:
+        required += (CORES_MARKER + b"\r\n",)
     return (all(marker in data for marker in required) and b"FAIL" not in data
             and elapsed is not None and 1.8 < elapsed < 2.2)
+
+
+def check_posix_result(data, elapsed):
+    """Require the time group's checks from a process and a worker, and a
+    monotonic interval that matches the host's within 20 ms."""
+    required = (b"TIKU S31 posix test v1\r\n", b"failures=0x00000000\r\n",
+                b"checks=0x00000013\r\n", b"wall_moves=0x00000018\r\n",
+                b"worker_reads_nonzero=0x00000001\r\n", b"PASS S31 posix test\r\n")
+    interval = re.search(rb"\r\ninterval_us=0x([0-9a-f]{8})\r\n", data)
+    return (all(marker in data for marker in required) and b"FAIL" not in data
+            and interval is not None and elapsed is not None and 0.9 < elapsed < 1.1
+            and abs(int(interval.group(1), 16) / 1e6 - elapsed) < 0.02)
 
 
 def check_board_result(data, elapsed):
@@ -164,6 +190,7 @@ def check_display_result(data, elapsed=None, soak_seconds=0):
     fixed = {b"lcd_underruns": 0, b"lcd_dma_errors": 0, b"lcd_touch_errors": 0,
              b"lcd_updates": 8, b"lcd_rectangle_cases": 19, b"lcd_refusals": 5, b"lcd_context_refusals": 2,
              b"lcd_fault_recovery": 1, b"display_errors": 0, b"lcd_pair_refusals": 5,
+             b"lcd_scanout_released": 1,
              b"lcd_flip_pad_errors": 0, b"lcd_flip_timeout": 1,
              b"lcd_flip_underruns": 0, b"lcd_flip_dma_errors": 0,
              b"lcd_soak_requested": soak_seconds}
@@ -326,6 +353,115 @@ def check_audio_result(data, elapsed=None):
     return checksum == value(b"audio_pcm_hash")
 
 
+def check_media_result(data, phase=0):
+    """Require complete file audits and the deterministic write fixture when selected."""
+    import hashlib
+    import re
+    if b"FATAL" in data or b"FAIL" in data or phase not in (0, 1, 2):
+        return False
+    required = (b"TIKU S31 media test v1\r\n", b"PASS S31 media\r\n",
+                b"media_errors=0x00000000\r\n",
+                f"media_test_phase=0x{phase:08x}\r\n".encode())
+    if any(data.count(marker) != 1 for marker in required):
+        return False
+    counts = re.findall(rb"^media_existing_files=0x([0-9a-f]{8})\r?$", data, re.M)
+    if len(counts) != (2 if phase else 1) or not int(counts[0], 16) or len(set(counts)) != 1:
+        return False
+    pairs = re.findall(rb"^media_file=([^\r\n]+)\r?\nmedia_sha256=([0-9a-f]{64})\r?$", data, re.M)
+    count = int(counts[0], 16)
+    if len(pairs) != count * (2 if phase else 1) + bool(phase):
+        return False
+    if len({name for name, _ in pairs[:count]}) != count:
+        return False
+    if phase:
+        expected = hashlib.sha256(bytes(((i*29+3) ^ (i>>8)) & 255 for i in range(131089))).hexdigest().encode()
+        if pairs[count][1] != expected or pairs[:count] != pairs[count+1:]:
+            return False
+        if data.count(b"media_test_bytes=0x00020011\r\n") != 1:
+            return False
+    return True
+
+
+def check_camera_result(data, elapsed=None):
+    """Require the SC101IOT, whole frames and a picture stream beside
+    scanout, refusals, reopen and the frame's JPEG file."""
+    import re
+    del elapsed
+    if b"FAIL" in data or any(data.count(marker) != 1 for marker in
+            (b"TIKU S31 camera test v1\r\n", b"PASS S31 camera\r\n")):
+        return False
+    fixed = {b"cam_open": 0, b"cam_model": 0xda4a, b"cam_refusals": 9, b"cam_whole": 6,
+             b"cam_frames": 6, b"cam_dma_errors": 0, b"cam_lcd_underruns": 0,
+             b"cam_lcd_dma_errors": 0, b"cam_reopen": 1, b"cam_alone": 1, b"camera_errors": 0,
+             b"jpeg_room": 1, b"jpeg_refusals": 5, b"jpeg_rc": 0, b"jpeg_again": 1,
+             b"stream_rc": 0, b"stream_notify_ok": 1, b"stream_halves_ok": 1,
+             b"stream_dma_errors": 0, b"stream_lcd_underruns": 0, b"stream_switch": 1,
+             b"stream_refusals": 3}
+    limits = [(name, value, value) for name, value in fixed.items()]
+    limits += [(b"cam_frame_us_max", 100000, 400000), (b"cam_y_max", 16, 255),
+               (b"jpeg_len", 10000, 524288), (b"jpeg_us", 1, 2000000),
+               (b"stream_pictures", 25, 40), (b"stream_diff", 0, 16)]
+    for name, low, high in limits:
+        values = re.findall(rb"(?:^|\r\n)" + name + rb"=0x([0-9a-f]{8})\r\n", data)
+        if len(values) != 1 or not low <= int(values[0], 16) <= high:
+            return False
+    length = int(re.findall(rb"(?:^|\r\n)jpeg_len=0x([0-9a-f]{8})\r\n", data)[0], 16)
+    jpeg = camera_jpeg(data)
+    return len(camera_thumbnail(data)) == 90 and len(jpeg) == length and jpeg_frame(jpeg) == (1280, 720)
+
+
+def camera_jpeg(data):
+    """Return the base64 JPEG between its markers, or b"" when absent or bad."""
+    import base64
+    import binascii
+    begin, end = data.find(b"CAM_JPEG begin\r\n"), data.find(b"CAM_JPEG end\r\n")
+    if begin < 0 or end < begin:
+        return b""
+    try:
+        return base64.b64decode(b"".join(data[begin:end].split(b"\r\n")[1:-1]), validate=True)
+    except (ValueError, binascii.Error):
+        return b""
+
+
+def jpeg_frame(jpeg):
+    """Return a baseline colour 4:2:2 file's (width, height), or None: SOI,
+    marker segments up to the scan, SOF0 with luma 2x1 and chroma 1x1, a
+    scan whose 0xFF bytes are stuffed or restart markers, then EOI."""
+    if jpeg[:2] != b"\xff\xd8" or jpeg[-2:] != b"\xff\xd9":
+        return None
+    at, size = 2, None
+    while at + 4 <= len(jpeg):
+        if jpeg[at] != 0xFF:
+            return None
+        marker, length = jpeg[at + 1], int.from_bytes(jpeg[at + 2:at + 4], "big")
+        if marker == 0xC0:
+            seg = jpeg[at + 4:at + 2 + length]
+            if len(seg) != 15 or seg[0] != 8 or seg[5] != 3 or seg[7] != 0x21 or \
+                    seg[10] != 0x11 or seg[13] != 0x11:
+                return None
+            size = (int.from_bytes(seg[3:5], "big"), int.from_bytes(seg[1:3], "big"))
+        at += 2 + length
+        if marker == 0xDA:
+            scan = jpeg[at:-2]
+            for i in range(len(scan) - 1):
+                if scan[i] == 0xFF and scan[i + 1] != 0 and not 0xD0 <= scan[i + 1] <= 0xD7:
+                    return None
+            return size if scan and scan[-1] != 0xFF else None
+    return None
+
+
+def camera_thumbnail(data):
+    """Return the luma thumbnail's rows of 160 samples, or [] when absent."""
+    begin, end = data.find(b"CAM_THUMB begin\r\n"), data.find(b"CAM_THUMB end\r\n")
+    if begin < 0 or end < begin:
+        return []
+    rows = data[begin:end].split(b"\r\n")[1:-1]
+    try:
+        return [bytes.fromhex(row.decode()) for row in rows if len(row) == 320]
+    except ValueError:
+        return []
+
+
 def main():
     """Run requested warm-reset probes and restore the installed firmware."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -342,10 +478,15 @@ def main():
     profile.add_argument("--board-test", action="store_true")
     profile.add_argument("--shell-test", action="store_true")
     profile.add_argument("--watchdog-test", action="store_true")
+    profile.add_argument("--posix-test", action="store_true")
     profile.add_argument("--psram-test", action="store_true")
     profile.add_argument("--memory-test", action="store_true")
     profile.add_argument("--display-test", action="store_true")
+    profile.add_argument("--camera-test", action="store_true")
     profile.add_argument("--sd-test", action="store_true")
+    profile.add_argument("--media-test", action="store_true")
+    parser.add_argument("--media-phase", type=int, choices=(0,1,2), default=0,
+                        help="0 reads only; 1 creates the CID-bound test file; 2 verifies and deletes it")
     profile.add_argument("--audio-test", action="store_true")
     profile.add_argument("--radio-os-test", action="store_true")
     profile.add_argument("--phy-test", action="store_true")
@@ -358,12 +499,16 @@ def main():
         parser.error("display soak must be 0..1800 seconds")
     if args.display_soak_seconds and (not args.display_test or args.runs != 1):
         parser.error("display soak requires --display-test and one run")
+    if args.media_phase and not args.media_test:
+        parser.error("--media-phase requires --media-test")
+    if args.media_test and args.runs != 1:
+        parser.error("media qualification requires one run per log")
     if args.audio_test and args.runs != 1:
         parser.error("audio qualification requires one run per log")
     minimum = 80 if args.audio_test else args.display_soak_seconds + 35 if args.display_soak_seconds else 3
-    maximum = 120 if args.audio_test else args.display_soak_seconds + 60
+    maximum = 600 if args.media_test else 120 if args.audio_test else args.display_soak_seconds + 60
     if not 1 <= args.runs <= 100 or not minimum <= args.seconds <= maximum:
-        parser.error("runs must be 1..100; capture must be 3..60 seconds, audio 80..120, or soak duration plus 35..60")
+        parser.error("runs must be 1..100; capture must be 3..60 seconds, audio 80..120, display soak plus 35..60, or media 3..600")
 
     import esptool
     from esptool.bin_image import LoadFirmwareImage
@@ -373,7 +518,14 @@ def main():
     if esptool.__version__ != "5.6.0":
         raise ValueError("requires esptool==5.6.0")
     data = args.image.read_bytes()
-    validate_image(LoadFirmwareImage("esp32s31", data), radio=args.radio_os_test or args.phy_test)
+    validate_image(LoadFirmwareImage("esp32s31", data), radio=args.radio_os_test or args.phy_test or args.media_test)
+    cores = 2 if data.count(CORES_MARKER) == 1 else 1
+    if data.count(CORES_MARKER) > 1 or (cores == 2 and not args.kernel_test):
+        raise ValueError("the two-core marker belongs to one kernel-test image")
+    if args.media_test:
+        mode = (b"S31_MEDIA_READ_ONLY", b"S31_MEDIA_CREATE", b"S31_MEDIA_VERIFY_DELETE")[args.media_phase]
+        if mode not in data:
+            raise ValueError("media image mode does not match --media-phase")
     validate_port(args.port, args.serial, list(list_ports.comports()))
     summary_path = args.log.with_suffix(".json")
     factory_path = args.log.with_suffix(".factory.log")
@@ -398,7 +550,10 @@ def main():
                     raise ValueError("diagnostic is qualified for S31 revision 0.0")
                 esptool.load_ram(esp, data)
                 log.write(f"RUN {run + 1}\n".encode())
-                if args.display_soak_seconds:
+                if args.media_test:
+                    received, elapsed = capture(wire, args.seconds, stream=log,
+                                                stop_markers=(b"PASS S31 media\r\n", b"FATAL"))
+                elif args.display_soak_seconds:
                     received, elapsed = capture(wire, args.seconds, b"LCD_SOAK", stream=log)
                 elif args.audio_test:
                     received, elapsed = capture(wire, args.seconds, b"AUDIO_RECORD", stream=log)
@@ -408,20 +563,25 @@ def main():
                     received, elapsed = capture(wire, args.seconds, b"WDT", b"(HP_SYS_HP_WDT0_RESET)")
                 else:
                     received, elapsed = capture(wire, args.seconds,
+                                                b"POSIX" if args.posix_test else
                                                 b"KERNEL" if args.kernel_test or args.board_test else b"TIMER")
-                if not args.display_soak_seconds and not args.audio_test:
+                if not args.display_soak_seconds and not args.audio_test and not args.media_test:
                     log.write(received)
                 log.flush()
                 checker = (check_phy_result if args.phy_test else check_radio_os_result if args.radio_os_test else
                            check_audio_result if args.audio_test else
                            check_display_result if args.display_test else
+                           check_camera_result if args.camera_test else
                            check_memory_result if args.memory_test else
                            check_psram_result if args.psram_test else
                            check_watchdog_result if args.watchdog_test else
                            check_shell_result if args.shell_test else
                            check_board_result if args.board_test else
-                           check_kernel_result if args.kernel_test else check_result)
-                passed = (check_display_result(received, elapsed, args.display_soak_seconds)
+                           check_posix_result if args.posix_test else
+                           (lambda received, elapsed: check_kernel_result(received, elapsed, cores))
+                           if args.kernel_test else check_result)
+                passed = (check_media_result(received,args.media_phase) if args.media_test else
+                          check_display_result(received, elapsed, args.display_soak_seconds)
                           if args.display_test else
                           check_sd_result(received, elapsed, args.allow_no_card_response)
                           if args.sd_test else checker(received, elapsed))
@@ -438,6 +598,16 @@ def main():
                     results[-1]["wav_excerpt"] = str(wav_path)
                 if args.sd_test:
                     results[-1]["card_qualified"] = check_sd_result(received)
+                jpeg = camera_jpeg(received) if args.camera_test else b""
+                if jpeg:
+                    photo = args.log.with_suffix(f".{run + 1}.jpg")
+                    photo.write_bytes(jpeg)
+                    results[-1]["photo"] = str(photo)
+                rows = camera_thumbnail(received) if args.camera_test else []
+                if rows:
+                    thumb = args.log.with_suffix(f".{run + 1}.pgm")
+                    thumb.write_bytes(b"P5 160 90 255\n" + b"".join(rows))
+                    results[-1]["thumbnail"] = str(thumb)
                 print(json.dumps(results[-1]), flush=True)
                 if not passed:
                     preview = received.split(b"AUDIO PCM begin\r\n")[0] if args.audio_test else received

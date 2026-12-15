@@ -20,6 +20,10 @@
 #include "tiku_cpu_common.h"
 #include "tiku_cpu_freq_boot_arch.h"
 #include <kernel/fs/tiku_nvm_backend.h>
+#if (TIKU_RA8P1_NOR_DATA + 0)
+#include <kernel/timers/tiku_htimer.h>
+#endif
+
 
 /*
  * OSPI unit 0: the flash pins, on PORT1 and PORT8, carry OM_0_* functions at
@@ -74,6 +78,9 @@ void tiku_ra8p1_xflash_init(void)
         return;
     }
 
+#if (TIKU_RA8P1_NOR_DATA + 0)
+    tiku_htimer_arch_init();
+#endif
     /* Module stop is released first: no OSPI register answers while set. */
     TIKU_REG32(RA8P1_MSTPCRB) &= ~RA8P1_MSTPB_OSPI0;
     (void)TIKU_REG32(RA8P1_MSTPCRB);
@@ -124,14 +131,25 @@ int tiku_ra8p1_xflash_in_opi(void)
     return (int)xf_opi;
 }
 
+/** @brief Wait for a flash protocol delay using the running timebase. */
+static void xflash_delay(unsigned int us)
+{
+#if (TIKU_RA8P1_NOR_DATA + 0)
+    tiku_htimer_clock_t start = tiku_htimer_arch_now();
+    while ((tiku_htimer_clock_t)(tiku_htimer_arch_now() - start) <= us) { }
+#else
+    tiku_cpu_ra8p1_delay_us(us);
+#endif
+}
+
 void tiku_ra8p1_xflash_reset(void)
 {
     TIKU_REG32(RA8P1_OSPI_LIOCTL(XF_UNIT)) &= ~RA8P1_OSPI_LIOCTL_RSTCS0;
     __asm__ volatile ("dsb" ::: "memory");
-    tiku_cpu_ra8p1_delay_us(100U);
+    xflash_delay(100U);
     TIKU_REG32(RA8P1_OSPI_LIOCTL(XF_UNIT)) |= RA8P1_OSPI_LIOCTL_RSTCS0;
     __asm__ volatile ("dsb" ::: "memory");
-    tiku_cpu_ra8p1_delay_us(1000U);
+    xflash_delay(1000U);
 }
 
 /*
@@ -180,19 +198,13 @@ static void xflash_mstp_restart(int stopped)
  * protocol and DQS delay survive it.
  *
  * @param sel  OCTACKCR source select
+ * @param divcode  OCTACKDIVCR divider code
  * @return TIKU_RA8P1_XFLASH_OK, or ERR_TIMEOUT if the handshake stalled
  */
-static int xflash_set_clock(uint8_t sel)
+static int xflash_set_clock(uint8_t sel, uint8_t divcode)
 {
     uint32_t spins;
-    uint8_t  divcode;
     int      stopped = 0;
-
-    /* /1 for MOCO.  For PLL1P, the divider for the live core rate, which is
-     * PLL1P since CPUCK0 divides it by one. */
-    divcode = (sel == RA8P1_OCTACKCR_SEL_MOCO)
-                  ? (uint8_t)RA8P1_CKDIV_1
-                  : xflash_octa_div(tiku_cpu_ra8p1_clock_get_hz());
 
     if ((TIKU_REG8(RA8P1_OCTACKDIVCR) & 0x0FU) !=
         (uint8_t)RA8P1_OCTACKDIV_1) {
@@ -366,7 +378,7 @@ static int xflash_wait_idle(uint32_t ms)
         if ((sr & 0x01U) == 0U) {          /* WIP clear */
             return TIKU_RA8P1_XFLASH_OK;
         }
-        tiku_cpu_ra8p1_delay_us(1000U);
+        xflash_delay(1000U);
     }
     return TIKU_RA8P1_XFLASH_ERR_BUSY;
 }
@@ -553,6 +565,9 @@ static int xflash_dqs_calibrate(void)
 
 int tiku_ra8p1_xflash_opi_enter(void)
 {
+#if (TIKU_RA8P1_NOR_DATA + 0)
+    return TIKU_RA8P1_XFLASH_ERR_BUSY;
+#endif
     int rc;
     unsigned ex;
     int got_slow = 0;
@@ -592,7 +607,8 @@ int tiku_ra8p1_xflash_opi_enter(void)
 
     /* Stage two: raise the clock and calibrate again; the slow-clock result
      * does not carry over to the full rate. */
-    rc = xflash_set_clock(RA8P1_OCTACKCR_SEL_PLL1P);
+    rc = xflash_set_clock(RA8P1_OCTACKCR_SEL_PLL1P,
+                          xflash_octa_div(tiku_cpu_ra8p1_clock_get_hz()));
     if (rc != TIKU_RA8P1_XFLASH_OK) {
         goto fail;
     }
@@ -615,7 +631,7 @@ fail:
      * Back out: slow the clock, reset the device, which returns it to SPI as
      * the mode bits are volatile, then set the controller to single-bit.
      */
-    (void)xflash_set_clock(RA8P1_OCTACKCR_SEL_MOCO);
+    (void)xflash_set_clock(RA8P1_OCTACKCR_SEL_MOCO, RA8P1_CKDIV_1);
     tiku_ra8p1_xflash_reset();
     xf_opi = 0U;
     xflash_set_protocol(RA8P1_LIOCFG_PRTMD_1S1S1S, 0U);
@@ -627,7 +643,7 @@ int tiku_ra8p1_xflash_opi_exit(void)
     if (!xf_opi) {
         return TIKU_RA8P1_XFLASH_OK;
     }
-    (void)xflash_set_clock(RA8P1_OCTACKCR_SEL_MOCO);
+    (void)xflash_set_clock(RA8P1_OCTACKCR_SEL_MOCO, RA8P1_CKDIV_1);
     tiku_ra8p1_xflash_reset();
     xf_opi = 0U;
     xflash_set_protocol(RA8P1_LIOCFG_PRTMD_1S1S1S, 0U);
@@ -653,6 +669,29 @@ int tiku_ra8p1_xflash_dqs_margin(void)
 {
     return (int)xf_dqs_width;
 }
+
+#if (TIKU_RA8P1_NOR_DATA + 0)
+int tiku_ra8p1_xflash_spi_clock(int fast)
+{
+    /* PLL1P / 8 / 2 limits SCLK to 62.5 MHz at the 1 GHz rung. */
+    if (fast && tiku_cpu_ra8p1_clock_get_hz() > TIKU_RA8P1_MOCO_HZ) {
+        return xflash_set_clock(RA8P1_OCTACKCR_SEL_PLL1P, RA8P1_CKDIV_8);
+    }
+    return xflash_set_clock(RA8P1_OCTACKCR_SEL_MOCO, RA8P1_CKDIV_1);
+}
+
+int tiku_ra8p1_xflash_refresh(void)
+{
+    for (unsigned i = 0; i < 100000u; i++) {
+        if (!(TIKU_REG32(RA8P1_OSPI_COMSTT(XF_UNIT)) & RA8P1_COMSTT_MEMACCCH0)) {
+            TIKU_REG32(RA8P1_OSPI_BMCTL1(XF_UNIT)) = RA8P1_BMCTL1_PBUFCLRCH0;
+            __asm__ volatile ("dsb" ::: "memory");
+            return TIKU_RA8P1_XFLASH_OK;
+        }
+    }
+    return TIKU_RA8P1_XFLASH_ERR_TIMEOUT;
+}
+#endif
 
 int tiku_ra8p1_xflash_mmap_enable(void)
 {
@@ -682,8 +721,7 @@ int tiku_ra8p1_xflash_mmap_enable(void)
 
     /* Prefetch on: without it every burst re-sends the command, address and
      * latency cycles. */
-    TIKU_REG32(RA8P1_OSPI_BMCFG(XF_UNIT, 0U)) =
-        TIKU_REG32(RA8P1_OSPI_BMCFG(XF_UNIT, 0U)) | RA8P1_BMCFG_PREEN;
+    TIKU_REG32(RA8P1_OSPI_BMCFG(XF_UNIT, 0U)) |= RA8P1_BMCFG_PREEN;
 
     /* Read enable only: the bridge refuses a stray store into the window,
      * so it cannot start a program cycle. */

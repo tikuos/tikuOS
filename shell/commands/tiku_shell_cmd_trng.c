@@ -27,11 +27,8 @@
 /* nRF54L CRACEN ring-oscillator TRNG (AES-conditioned). */
 #include <arch/nordic/tiku_trng_arch.h>
 #define TIKU_SHELL_TRNG_HAVE 1
-#elif defined(PLATFORM_RA8P1) && TIKU_KIT_CRYPTO_ENABLE
-/* Software source: the CAC counts MOCO against LOCO, two independent RC
- * oscillators, and the crypto kit's SHA-256 conditions the counts.  The
- * part's hardware generator sits inside the RSIP, which only the vendor
- * library drives. */
+#elif defined(PLATFORM_RA8P1)
+/* RSIP-E50D seeds its random generator during startup. */
 #define TIKU_SHELL_TRNG_HAVE 1
 #include <arch/ra8p1/tiku_trng_arch.h>
 

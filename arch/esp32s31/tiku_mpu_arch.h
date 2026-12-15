@@ -17,4 +17,8 @@
 int tiku_s31_durable_guard_off(void);
 /** @brief Return one when the readonly durable range and PMA permissions read back. */
 int tiku_s31_mpu_ready(void);
+#if defined(TIKU_CPU_CORES) && TIKU_CPU_CORES > 1
+/** @brief Arm PMA entries 1 and 2 read-only over durable SRAM on an additional core. */
+void tiku_s31_mpu_core_init(void);
+#endif
 #endif

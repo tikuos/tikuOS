@@ -31,6 +31,8 @@ REVISION = 103
 ROM_ECO = 2
 RAM_START = 0x4FF00000
 RAM_LIMIT = 0x4FF0F000
+P4X_RAM_START = 0x4FF50000
+P4X_RAM_LIMIT = 0x4FF8F000  # final 4 KiB reserved for the stack
 FAULT_START = 0x5010FA40
 FAULT_SIZE = 64
 KERNEL_LOW_END = 0x4FF2BBD0
@@ -44,6 +46,7 @@ SCRATCH_WRITE_MARKER = b"TIKU-P4-SCRATCH-WRITE-v1:00ff8000:00001000"
 STORAGE_TEST_MARKER = b"TIKU-P4-STORAGE-TEST-v1:00400000:00bf8000"
 PSRAM_TEST_MARKER = b"TIKU-P4-PSRAM-TEST-v1:32MiB:200MHz"
 FIRMWARE_MARKER = b"TIKU-P4-FIRMWARE-v1:00400000:00bf8000"
+CORES_MARKER = b"TIKU-P4-CORES-v1:2"
 
 
 def has_firmware(image):
@@ -61,10 +64,13 @@ def has_storage_writer(image):
     return sum(payload.count(STORAGE_TEST_MARKER) for _, payload in image["segments"])
 
 
-def validate_image(data, kernel_test=False):
-    """Check the exact P4 v1.3 SRAM profile, checksum and appended digest."""
-    limit = KERNEL_LOW_END if kernel_test else RAM_LIMIT
-    if not 24 <= len(data) <= limit - RAM_START + 256:
+def validate_image(data, kernel_test=False, *, revision=REVISION):
+    """Check the selected P4 SRAM profile, checksum and appended digest."""
+    if kernel_test and revision != REVISION:
+        raise ValueError("unsupported P4 kernel profile revision")
+    start = P4X_RAM_START if revision == 302 else RAM_START
+    limit = KERNEL_LOW_END if kernel_test else (P4X_RAM_LIMIT if revision == 302 else RAM_LIMIT)
+    if not 24 <= len(data) <= limit - start + 256:
         raise ValueError("invalid P4 diagnostic image size")
     magic, count, mode, geometry, entry = struct.unpack_from("<BBBBI", data)
     if magic != 0xE9 or not 1 <= count <= 16:
@@ -73,8 +79,8 @@ def validate_image(data, kernel_test=False):
         raise ValueError("diagnostic requires DIO, 40 MHz, 16 MiB header")
     if struct.unpack_from("<H", data, 12)[0] != CHIP_ID:
         raise ValueError("image must target ESP32-P4")
-    if struct.unpack_from("<HH", data, 15) != (REVISION, REVISION):
-        raise ValueError("image must target exactly P4 silicon v1.3")
+    if struct.unpack_from("<HH", data, 15) != (revision, revision):
+        raise ValueError(f"image must target exactly P4 silicon v{revision // 100}.{revision % 100}")
     if data[23] != 1:
         raise ValueError("image requires an appended SHA-256")
     offset, checksum, segments = 24, 0xEF, []
@@ -83,7 +89,7 @@ def validate_image(data, kernel_test=False):
             raise ValueError("truncated segment header")
         address, size = struct.unpack_from("<II", data, offset)
         offset += 8
-        if (not size or address % 4 or size % 4 or address < RAM_START or
+        if (not size or address % 4 or size % 4 or address < start or
                 address + size > limit or offset + size > len(data)):
             raise ValueError("segment outside diagnostic SRAM or malformed")
         if any(address < base + len(payload) and address + size > base
@@ -104,7 +110,7 @@ def validate_image(data, kernel_test=False):
         raise ValueError("invalid checksum or nonzero padding")
     if hashlib.sha256(data[:digest_at]).digest() != data[digest_at:]:
         raise ValueError("SHA-256 mismatch")
-    return {"entry": entry, "segments": segments, "kernel_test": kernel_test}
+    return {"entry": entry, "segments": segments, "kernel_test": kernel_test, "ram_start": start}
 
 
 def validate_elf(data, image):
@@ -122,6 +128,8 @@ def validate_elf(data, image):
     fault_section = False
     kernel = image.get("kernel_test", False)
     firmware = image.get("firmware", False)
+    start = image.get("ram_start", RAM_START)
+    limit = KERNEL_LOW_END if kernel else (P4X_RAM_LIMIT if start == P4X_RAM_START else RAM_LIMIT)
     stack_size = 16384 if firmware else 4096
     guard = KERNEL_STACK - stack_size - 64
     if firmware and (not kernel or has_firmware(image) != 1):
@@ -149,8 +157,7 @@ def validate_elf(data, image):
         device_stage = (firmware and kind == 8 and flags == 3 and
                         address == KERNEL_HIGH_START and size % 64 == 0 and
                         size <= FIRMWARE_IPC_MAX)
-        if not (stack_section or retained or device_stage) and (address < RAM_START or address + size >
-                                  (KERNEL_LOW_END if kernel else RAM_LIMIT)):
+        if not (stack_section or retained or device_stage) and (address < start or address + size > limit):
             raise ValueError("allocated ELF section overlaps reserved memory")
         if any(address < end and address + size > start
                for start, end in allocated):
@@ -264,16 +271,16 @@ def require_port(port, serial_number, ports):
     require_idle_usb_port(port, ports)
 
 
-def validate_target(esp):
-    """Require the measured v1.3/ECO2 unsecured P4 ROM, never a stub."""
+def validate_target(esp, *, revision=REVISION, eco=ROM_ECO):
+    """Require the selected P4 silicon revision and its unsecured ROM loader."""
     if (esp.CHIP_NAME != "ESP32-P4" or esp.IS_STUB or
             esp.secure_download_mode):
         raise ValueError("requires unsecured ESP32-P4 ROM loader")
     if (esp.read_reg(0x4FC00010) != CHIP_ID or
-            esp.read_reg(0x4FC00014) != ROM_ECO or
+            esp.read_reg(0x4FC00014) != eco or
             esp.get_major_chip_version() * 100 +
-            esp.get_minor_chip_version() != REVISION):
-        raise ValueError("only P4 silicon v1.3 and ROM ECO2 are supported")
+            esp.get_minor_chip_version() != revision):
+        raise ValueError(f"requires P4 v{revision // 100}.{revision % 100} and ROM ECO{eco}")
     security = esp.get_security_info()
     if (security["chip_id"] != CHIP_ID or security["flags"] != 0 or
             security["flash_crypt_cnt"] != 0):
@@ -371,9 +378,45 @@ KERNEL_CHECKS = (
     "both stack guard corruptions detected", "all SRAM capacity restored",
     "timer IRQ and console health",
 )
+# A TIKU_CPU_CORES=2 kernel test: workers run on CPU1, so CPU0's interrupts
+# never meet one, and the core checks follow the worker section.
+CORES_CHECKS = (
+    "CPU1 online, kernel on CPU0", "AMO add across cores",
+    "LR/SC add across cores", "interrupt mask alone loses updates",
+    "atomic section holds across cores", "CPU1 duties start",
+    "CPU1 duties joined", "events posted from CPU1",
+    "CPU1 call runs on the kernel thread", "CPU1 PMP NULL guard armed",
+    "CPU1 floating point", "timer snapshots from both cores",
+    "CPU1 cycle accounting", "CPU1 sees only its own trap flag",
+    "CPU1 wakes a waiting kernel at once", "placed spinners start",
+    "CPU1 offline: workers continue on CPU0",
+    "CPU1 online again: workers back on CPU1", "back-to-back online changes",
+    "a pause holds CPU1's workers", "placed spinners joined",
+    "a pause holds CPU1 waiting for the lock",
+    "worker slots released after cores",
+)
 
 
-def validate_kernel_capture(data):
+def kernel_checks(cores):
+    """Return the ordered check names of a one- or two-core kernel test."""
+    if cores == 1:
+        return KERNEL_CHECKS
+    checks = list(KERNEL_CHECKS)
+    checks[checks.index("interrupt exercised worker libc state")] = (
+        "interrupts stay on CPU0 off the workers")
+    at = checks.index("worker slot release") + 1
+    return tuple(checks[:at]) + CORES_CHECKS + tuple(checks[at:])
+
+
+def image_cores(image):
+    """Return 2 for a kernel test built with TIKU_CPU_CORES=2, else 1."""
+    count = sum(payload.count(CORES_MARKER) for _, payload in image["segments"])
+    if count > 1:
+        raise ValueError("P4 core marker repeated")
+    return 2 if count else 1
+
+
+def validate_kernel_capture(data, cores=1):
     """Require the ordered RAM-kernel assertions and advancing timer IRQs."""
     grammar = (rb"P4K (?:BEGIN [0-9a-f]{8}|(?:PASS|FAIL) [0-9a-f]{8} [^\r\n]+|"
                rb"END total=[0-9a-f]{8} fail=[0-9a-f]{8} run=[0-9a-f]{8}|"
@@ -388,7 +431,7 @@ def validate_kernel_capture(data):
     rows = [tuple(int(v, 16) for v in row) for row in re.findall(
         rb"P4K LIVE ticks=([0-9a-f]{8}) irqs=([0-9a-f]{8})\r?\n", data)]
     expected = [(f"{i:08x}".encode(), name.encode())
-                for i, name in enumerate(KERNEL_CHECKS, 1)]
+                for i, name in enumerate(kernel_checks(cores), 1)]
     if (len(begins) != 1 or len(ends) != 1 or checks != expected or
             any(marker in data for marker in (b"FAIL", b"TRAP", b"ESP-ROM:")) or
             len(rows) < 3 or any(b[0] <= a[0] or b[1] <= a[1]
@@ -424,7 +467,9 @@ def capture(wire, seconds, log, kernel_test=False):
             if log is not None:
                 log.write(chunk)
                 log.flush()
-    return validate_kernel_capture(data) if kernel_test else validate_capture(data)
+    if kernel_test:
+        return validate_kernel_capture(data, int(kernel_test))
+    return validate_capture(data)
 
 
 FAULT_FIELDS = ("version", "sequence", "cause", "pc", "value", "sp", "status",
@@ -440,7 +485,8 @@ def fault_bytes(record):
                        0, 0, 0, record["crc"])
 
 
-def validate_fault(data, cause=3, flags=0, kernel_test=False, prefix=b"TRAP"):
+def validate_fault(data, cause=3, flags=0, kernel_test=False, prefix=b"TRAP",
+                   hart=0):
     """Require one complete, checksummed record with the expected exception context."""
     pattern = prefix + b"".join(b" " + name.encode() + rb"=0x([0-9a-f]{8})"
                                 for name in FAULT_FIELDS) + rb"\r?\n"
@@ -455,7 +501,7 @@ def validate_fault(data, cause=3, flags=0, kernel_test=False, prefix=b"TRAP"):
                 (RAM_START + 144 <= sp < limit or stack_top - 4096 + 144 <= sp <= stack_top))
     if (record["cause"] & 0x80000FFF != cause or not RAM_START <= pc < limit or
             pc % 2 or record["flags"] != flags or not valid_sp or
-            record["hart"] != 0 or record["version"] != 1 or not record["sequence"] or
+            record["hart"] != hart or record["version"] != 1 or not record["sequence"] or
             record["status"] & 8 or record["crc"] != zlib.crc32(fault_bytes(record)[4:60]) or
             b"FAIL:" in data or b"ESP-ROM:" in data):
         raise ValueError("unexpected fault context, checksum or reset")
@@ -484,12 +530,16 @@ def capture_command(wire, log, command, seconds=2):
 
 
 def check_faults(wire, log, esptool, image, seconds, kernel_test):
-    """Inject five exceptions, verify retained bytes in ROM, then reload and query."""
+    """Inject five exceptions, and on a two-core image a breakpoint on CPU1,
+    verify retained bytes in ROM, then reload and query."""
     capture_command(wire, log, b"d")
     validate_fault_clear(capture_command(wire, log, b"D"))
-    for sequence, (command, cause, flags) in enumerate(FAULT_CASES, 1):
+    cases = [(command, cause, flags, 0) for command, cause, flags in FAULT_CASES]
+    if kernel_test == 2:
+        cases.append((b"c", 3, 0, 1))
+    for sequence, (command, cause, flags, hart) in enumerate(cases, 1):
         record = validate_fault(capture_command(wire, log, command),
-                                cause, flags, kernel_test)
+                                cause, flags, kernel_test, hart=hart)
         if record["sequence"] != sequence:
             raise ValueError("fault record sequence did not advance")
         esp = connect_rom(esptool, wire)
@@ -501,7 +551,7 @@ def check_faults(wire, log, esptool, image, seconds, kernel_test):
         esptool.load_ram(esp, image)
         capture(wire, seconds, log, kernel_test)
         replay = validate_fault(capture_command(wire, log, b"d"), cause, flags,
-                                kernel_test, b"P4FAULT")
+                                kernel_test, b"P4FAULT", hart)
         if replay != record:
             raise ValueError("fault record changed across RAM reload")
         line = f"PASS: fault {command.decode()} retained across ROM reset and RAM reload\n"
@@ -680,7 +730,7 @@ def main():
     parser.add_argument("--seconds", type=float, default=5)
     parser.add_argument("--reopen", type=int, default=2)
     parser.add_argument("--fault-check", action="store_true",
-                        help="inject five faults; reset/reload RAM and verify retained records")
+                        help="inject five faults (six with one on CPU1 in a two-core image); reset/reload RAM and verify retained records")
     parser.add_argument("--no-reset", action="store_true",
                         help="connect to an already waiting ROM loader without resetting")
     parser.add_argument("--watchdog-check", action="store_true",
@@ -714,6 +764,10 @@ def main():
             raise ValueError("storage-write image requires tools/esp32p4_storage_test.py")
         if args.psram_check:
             require_psram_image(meta)
+        if args.kernel_test:
+            args.kernel_test = image_cores(meta)
+            if args.kernel_test > 1 and (args.psram_check or args.flash_check):
+                raise ValueError("the two-core kernel test takes no flash or PSRAM check")
         with args.elf.open("rb") as stream:
             elf = stream.read(4 * 1024 * 1024 + 1)
         if len(elf) > 4 * 1024 * 1024:

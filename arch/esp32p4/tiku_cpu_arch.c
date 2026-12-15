@@ -5,22 +5,29 @@
  *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
  *
- * tiku_cpu_arch.c - CPU0 atomic sections and shallow idle on the P4.
+ * tiku_cpu_arch.c - Atomic sections and shallow idle on the P4.
  *
- * Atomic sections nest, restore the outermost entry's interrupt state and
- * halt on an unbalanced exit.  The light to deepest idle modes execute WFI,
- * which the tick or htimer ends, and leave the USB PHY powered.
+ * Atomic sections nest, restore the outermost state and halt on an unbalanced
+ * exit (hal/tiku_cpu_cores.c's on two cores).  The light to deepest idle modes
+ * execute WFI, which the tick or htimer ends; the USB PHY stays powered.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
 #include <stddef.h>
 #include <hal/tiku_cpu.h>
+#include <hal/tiku_cpu_cores.h>
 #include <hal/tiku_wake_hal.h>
 #include "tiku_irq_arch.h"
 #include "tiku_timer_arch.h"
 #include "tiku_systimer_arch.h"
 #include "tiku_sleep_arch.h"
 
+#if TIKU_CPU_CORES > 1
+/* Atomic sections are hal/tiku_cpu_cores.c's; these are its port calls. */
+uint32_t tiku_cpu_core_irq_save(void) { return TIKU_P4_IRQ_SAVE(); }
+void tiku_cpu_core_irq_restore(uint32_t state) { TIKU_P4_IRQ_RESTORE(state); }
+void tiku_cpu_core_fatal(const char *reason) { tiku_p4_fatal(reason); }
+#else
 static unsigned nesting;
 static uint32_t outer_state;
 
@@ -35,6 +42,7 @@ void tiku_atomic_exit(void)
     if (nesting == 0) tiku_p4_fatal("unbalanced atomic exit");
     if (--nesting == 0) TIKU_P4_IRQ_RESTORE(outer_state);
 }
+#endif
 
 void tiku_cpu_irq_enable(void) { TIKU_P4_IRQ_RESTORE(8u); }
 void tiku_cpu_irq_disable(void) { (void)TIKU_P4_IRQ_SAVE(); }

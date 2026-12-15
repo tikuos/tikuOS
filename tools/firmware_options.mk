@@ -46,7 +46,7 @@ opt_value = $(strip \
 # --- System ------------------------------------------------------------------
 $(eval $(call tiku_option,TIKU_SHELL_ENABLE,bool,System,all,\
   Interactive shell on the console))
-$(eval $(call tiku_option,TIKU_SHELL_BASIC_ENABLE,bool,System,all,\
+$(eval $(call tiku_option,TIKU_SHELL_BASIC_ENABLE,bool,System,arm,\
   Tiku BASIC interpreter in the shell))
 $(eval $(call tiku_option,TIKU_INIT_ENABLE,bool,System,all,\
   Init system: boot configuration kept in NVM (needs the shell)))
@@ -156,7 +156,8 @@ $(foreach o,$(C5_UNAVAILABLE_OPTIONS),$(eval opt_where_$(o) := unavailable))
 endif
 
 # The boards this platform builds for, the one this build targets first.
-opt_boards = $(BOARD) $(filter-out $(BOARD),$(foreach b,$(KNOWN_BOARDS), \
+opt_boards = $(BOARD) $(filter-out $(BOARD) $(REFUSED_BOARDS), \
+  $(foreach b,$(KNOWN_BOARDS), \
   $(if $(filter $(TIKU_PLATFORM),$(BOARD_PLATFORM_$(b))),$(b))))
 
 TAB := $(shell printf '\t')

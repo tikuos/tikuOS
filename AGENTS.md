@@ -13,6 +13,10 @@ works; read it before changing files there.
   (`tools/check_kernel_dependencies.py`) refuses an include or a symbol
   reference that does.
 - `services/`: console framing, links, USB device classes, the init table.
+- `compat/posix/`: the POSIX library, POSIX calls answered by the VFS, the
+  stores, the kernel clock and kernel threads, for programs written for
+  POSIX.  It sits above the kernel: `kernel/`, `hal/` and `arch/` include
+  nothing from it, and `make lint` refuses an include that does.
 - `shell/` and `basic/`: the shell with its commands; the interpreter with
   its native modules.
 - `boot/` and `main.c` choose the components and assemble the VFS
@@ -67,6 +71,16 @@ system is and does, in the project's voice, with every command, path and
 claim checked against the code; its Banned table lists the words of
 reassurance, praise and hedging it leaves out.  `make lint` matches them.
 
+## No heap in the kernel
+
+The kernel and its services call no allocator, and none is added to them:
+`kernel/memory` has arenas and pools, and the C library's `_sbrk()` refuses.
+A program written for POSIX that needs `malloc` selects `compat/posix`'s
+heap group (`TIKU_POSIX_HEAP=1`) and gives it memory it holds from the
+kernel (`tiku_posix_heap_memory()`); the allocator is that program's.
+Operating-system state stays out of that heap.  `compat/posix/AGENTS.md`
+has the group.
+
 ## Durable data
 
 Never write a raw `__attribute__((section(".persistent")))` outside
@@ -91,8 +105,8 @@ per-platform semantics and the NVM region layout.
 - Commit as the repository's configured identity with plain `git commit`;
   no `-c user.email=` override.
 - Before `git commit`, present the subject, author and body and wait for
-  approval.  Push only when asked.  Check `git branch -r --contains`
-  before amending.
+  approval.  An approval commits and pushes together unless the user asks
+  not to push.  Check `git branch -r --contains` before amending.
 - Each nested checkout (`TikuBench/`, `tikukits/`, `tinymcp/`,
   `applications/`, `drivers/`, `experiment/`) is its own repository: commit
   inside it.
@@ -127,13 +141,18 @@ per-platform semantics and the NVM region layout.
 | shared arithmetic and compute providers | `hal/compute/README.md` |
 | the VFS, nodes, watch, rules, persist cells | `kernel/vfs/AGENTS.md` |
 | memory tiers, NVM region, `/data`, layout knobs, the medium descriptor | `kernel/memory/AGENTS.md` |
+| worker threads, the worker contract, a second core and its pause | `kernel/threads/AGENTS.md` |
 | database tables in place on NVM, the media descriptor | `kernel/db/AGENTS.md` |
 | the console line, frames and channels | `services/console/AGENTS.md` |
 | message links over the console, IP or BLE | `services/link/AGENTS.md` |
+| the microphone as /dev/mic, the Opus encoder | `services/audio/AGENTS.md` |
+| peers: a board's other processors and their endpoints | `services/peer/AGENTS.md` |
+| the FRAM mailbox two processors share | `services/mailbox/AGENTS.md` |
 | tinymcp, the board as an MCP server | `services/tinymcp/AGENTS.md` |
 | the shell, a new command, an I/O backend | `shell/AGENTS.md` |
 | BASIC, modules, the module layout | `basic/AGENTS.md` |
 | drivers and the driver registry | `drivers.md`, `drivers/README.md` |
 | the ESP32-C61 radios | `drivers/wifi/esp/README.md` |
 | tests, suites, the board runner | `TikuBench/docs/RUNNER.md` |
+| POSIX calls for programs written for POSIX | `compat/posix/AGENTS.md` |
 | the desktop and board GUI | `applications/README.md` |

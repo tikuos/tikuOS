@@ -7,13 +7,15 @@
  *
  * tiku_systimer_arch.c - P4 crystal-derived counter and tick alarm.
  *
- * The board's 40 MHz crystal supplies the fixed divide-by-2.5 timebase.
- * Comparator 0 on interrupt line 0 raises the 128 Hz tick; the ISR counts
- * ticks it missed before it rearms.
+ * The board's 40 MHz crystal supplies the fixed divide-by-2.5 timebase; a
+ * snapshot is one core's at a time.  Comparator 0 on interrupt line 0 raises
+ * the 128 Hz tick; the ISR counts ticks it missed before it rearms.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
 #include <stddef.h>
+#include <hal/tiku_cpu.h>
+#include <hal/tiku_cpu_cores.h>
 #include "tiku_esp32p4_regs.h"
 #include "tiku_irq_arch.h"
 #include "tiku_systimer_arch.h"
@@ -28,26 +30,35 @@ __attribute__((weak)) void tiku_p4_tick_notify(void)
 {
 }
 
+#if TIKU_CPU_CORES > 1
+/* The UPDATE-then-VALID handshake is one at a time across the cores. */
+#define SNAPSHOT_ENTER(state) ((void)(state), tiku_atomic_enter())
+#define SNAPSHOT_EXIT(state) tiku_atomic_exit()
+#else
+#define SNAPSHOT_ENTER(state) ((state) = TIKU_P4_IRQ_SAVE())
+#define SNAPSHOT_EXIT(state) TIKU_P4_IRQ_RESTORE(state)
+#endif
+
 int tiku_p4_systimer_read(uint64_t *value)
 {
-    uint32_t state, tries;
+    uint32_t state = 0, tries;
 
     if (value == NULL) {
         return -1;
     }
-    state = TIKU_P4_IRQ_SAVE();
+    SNAPSHOT_ENTER(state);
     TIKU_P4_REG_WRITE(TIKU_P4_SYSTIMER_OP, TIKU_P4_SYSTIMER_UPDATE);
     for (tries = 0; tries < 4096u; tries++) {
         if (TIKU_P4_REG_READ(TIKU_P4_SYSTIMER_OP) & TIKU_P4_SYSTIMER_VALID) {
             uint32_t low = TIKU_P4_REG_READ(TIKU_P4_SYSTIMER_VALUE_LO);
             uint32_t high = TIKU_P4_REG_READ(TIKU_P4_SYSTIMER_VALUE_HI);
             *value = ((uint64_t)(high & 0xFFFFFu) << 32) | low;
-            TIKU_P4_IRQ_RESTORE(state);
+            SNAPSHOT_EXIT(state);
             return 0;
         }
     }
     errors++;
-    TIKU_P4_IRQ_RESTORE(state);
+    SNAPSHOT_EXIT(state);
     return -1;
 }
 

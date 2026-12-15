@@ -37,24 +37,29 @@ done
 
 SHELL_FLAGS="TIKU_SHELL_ENABLE=1 TIKU_SHELL_BASIC_ENABLE=1"
 
-# "<mcu>|<extra make flags>".  fr6989 builds without BASIC: BASIC's arena does
-# not fit in that part's 128 KB of FRAM.
+# "<mcu>|<extra make flags>".  The MSP430 takes no BASIC: the Makefile
+# refuses it there.
 TARGETS="
 nrf54lm20a|$SHELL_FLAGS
 nrf54lm20b|$SHELL_FLAGS
 nrf54l15|$SHELL_FLAGS
+nrf54l10|$SHELL_FLAGS
+nrf54l10|$SHELL_FLAGS TIKU_CONSOLE=rtt
 nrf54lv10a|$SHELL_FLAGS
 apollo4l|$SHELL_FLAGS
 apollo4p|$SHELL_FLAGS
 apollo510|$SHELL_FLAGS
 apollo510b|$SHELL_FLAGS
+apollo510|$SHELL_FLAGS BOARD=tikucomputer_apollo
+apollo510|$SHELL_FLAGS BOARD=tikucomputer_apollo TIKU_CONSOLE=uart
 rp2350|$SHELL_FLAGS
 stm32n6|$SHELL_FLAGS
 ra8p1|$SHELL_FLAGS
 esp32c61|$SHELL_FLAGS
 esp32c5|$SHELL_FLAGS
-msp430fr5994|$SHELL_FLAGS
-msp430fr6989|TIKU_SHELL_ENABLE=1
+msp430fr5994|TIKU_SHELL_ENABLE=1
+msp430fr5994|TIKU_SHELL_ENABLE=1 BOARD=tikucomputer_msp
+msp430fr5994|TIKU_SHELL_ENABLE=1 BOARD=tikucomputer_msp EXTRA_CFLAGS=-DTIKU_BOARD_CONSOLE_SEL=1
 "
 
 # The `... | while read` loop below runs in a subshell, where a counter does

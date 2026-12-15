@@ -109,9 +109,9 @@
 
 /** @brief Native SD volume and object operations on the P4. */
 #ifndef TIKU_SHELL_CMD_MEDIA
-#define TIKU_SHELL_CMD_MEDIA ((TIKU_P4_SDCARD_ENABLE + 0) && (TIKU_MEDIA_FS_ENABLE + 0))
+#define TIKU_SHELL_CMD_MEDIA (((TIKU_P4_SDCARD_ENABLE + 0) || (TIKU_S31_SDCARD_ENABLE + 0)) && (TIKU_MEDIA_FS_ENABLE + 0))
 #endif
-#if !(TIKU_P4_SDCARD_ENABLE + 0) || !(TIKU_MEDIA_FS_ENABLE + 0)
+#if !((TIKU_P4_SDCARD_ENABLE + 0) || (TIKU_S31_SDCARD_ENABLE + 0)) || !(TIKU_MEDIA_FS_ENABLE + 0)
 #undef TIKU_SHELL_CMD_MEDIA
 #define TIKU_SHELL_CMD_MEDIA 0
 #endif
@@ -500,6 +500,48 @@
 #ifndef TIKU_SHELL_CMD_I2C
 #define TIKU_SHELL_CMD_I2C    0  /**< i2c    - Bus scan / read / write */
 #endif
+/* SPI is opt-in the same way: EXTRA_CFLAGS="-DTIKU_SHELL_CMD_SPI=1". */
+#ifndef TIKU_SHELL_CMD_SPI
+#define TIKU_SHELL_CMD_SPI    0  /**< spi    - Transfers with a GPIO select */
+#endif
+/* `fram` reads and writes the board's external FRAM parts.  It defaults from
+ * TIKU_BOARD_HAS_FRAM_SPI and TIKU_BOARD_HAS_FRAM_I2C, Makefile BOARD_CAPS
+ * -D flags; -DTIKU_SHELL_CMD_FRAM=0 drops it. */
+#ifndef TIKU_SHELL_CMD_FRAM
+#  if (TIKU_BOARD_HAS_FRAM_SPI + 0) || (TIKU_BOARD_HAS_FRAM_I2C + 0)
+#    define TIKU_SHELL_CMD_FRAM 1  /**< fram   - External FRAM parts */
+#  else
+#    define TIKU_SHELL_CMD_FRAM 0
+#  endif
+#endif
+/* `board` switches the rail, the bus and the coprocessor on a board that has
+ * those controls (BOARD_CAPS BOARD_CTL); -DTIKU_SHELL_CMD_BOARD=0 drops it. */
+#ifndef TIKU_SHELL_CMD_BOARD
+#  if (TIKU_BOARD_HAS_BOARD_CTL + 0)
+#    define TIKU_SHELL_CMD_BOARD 1  /**< board  - Rail, bus, coprocessor */
+#  else
+#    define TIKU_SHELL_CMD_BOARD 0
+#  endif
+#endif
+/* `uart` drives the UART wired to a board's other processor (BOARD_CAPS
+ * LINK_UART); -DTIKU_SHELL_CMD_UART=0 drops it. */
+#ifndef TIKU_SHELL_CMD_UART
+#  if (TIKU_BOARD_HAS_LINK_UART + 0)
+#    define TIKU_SHELL_CMD_UART 1  /**< uart   - Link UART to the other side */
+#  else
+#    define TIKU_SHELL_CMD_UART 0
+#  endif
+#endif
+/* `mailbox` formats and checks the shared FRAM mailbox; it comes with
+ * TIKU_MAILBOX_ENABLE=1, a Makefile -D. */
+#ifndef TIKU_SHELL_CMD_MAILBOX
+#define TIKU_SHELL_CMD_MAILBOX (TIKU_MAILBOX_ENABLE + 0)  /**< mailbox */
+#endif
+/* `peer` lists and switches the board's peers; it comes with
+ * TIKU_PEER_ENABLE=1, a Makefile -D. */
+#ifndef TIKU_SHELL_CMD_PEER
+#define TIKU_SHELL_CMD_PEER (TIKU_PEER_ENABLE + 0)  /**< peer - Other processors */
+#endif
 #ifndef TIKU_SHELL_CMD_TREE
 #define TIKU_SHELL_CMD_TREE   1  /**< tree   - Recursive VFS dump */
 #endif
@@ -700,6 +742,37 @@
 #if TIKU_SHELL_CMD_MRAMBENCH && !defined(PLATFORM_AMBIQ)
 #undef  TIKU_SHELL_CMD_MRAMBENCH
 #define TIKU_SHELL_CMD_MRAMBENCH 0
+#endif
+
+/* fram drives the board's FRAM parts (board capabilities). */
+#if TIKU_SHELL_CMD_FRAM && !(TIKU_BOARD_HAS_FRAM_SPI + 0) && \
+    !(TIKU_BOARD_HAS_FRAM_I2C + 0)
+#undef  TIKU_SHELL_CMD_FRAM
+#define TIKU_SHELL_CMD_FRAM 0
+#endif
+
+/* board drives the board's controls (a board capability). */
+#if TIKU_SHELL_CMD_BOARD && !(TIKU_BOARD_HAS_BOARD_CTL + 0)
+#undef  TIKU_SHELL_CMD_BOARD
+#define TIKU_SHELL_CMD_BOARD 0
+#endif
+
+/* uart drives the board's link UART (a board capability). */
+#if TIKU_SHELL_CMD_UART && !(TIKU_BOARD_HAS_LINK_UART + 0)
+#undef  TIKU_SHELL_CMD_UART
+#define TIKU_SHELL_CMD_UART 0
+#endif
+
+/* mailbox needs the mailbox in the build. */
+#if TIKU_SHELL_CMD_MAILBOX && !(TIKU_MAILBOX_ENABLE + 0)
+#undef  TIKU_SHELL_CMD_MAILBOX
+#define TIKU_SHELL_CMD_MAILBOX 0
+#endif
+
+/* peer needs the board's peers in the build. */
+#if TIKU_SHELL_CMD_PEER && !(TIKU_PEER_ENABLE + 0)
+#undef  TIKU_SHELL_CMD_PEER
+#define TIKU_SHELL_CMD_PEER 0
 #endif
 
 /* lcd drives the segment-LCD controller (a board capability). */

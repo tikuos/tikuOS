@@ -126,6 +126,8 @@ extern struct tiku_process tiku_shell_process;
  * @note Call once from main(), before the scheduler loop starts.
  */
 void tiku_shell_init(void);
+/** @brief Print the current prompt and the buffered input to the active backend. */
+void tiku_shell_redisplay(void);
 
 /*---------------------------------------------------------------------------*/
 /* PUMPS                                                                     */

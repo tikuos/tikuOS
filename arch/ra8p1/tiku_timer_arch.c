@@ -22,8 +22,17 @@
 #include "tiku_cpu_watchdog_arch.h"
 #endif
 
+#if (TIKU_RA8P1_SYSTICK_REFCLK + 0)
+#define SYSTICK_CTRL (RA8P1_SYST_CSR_TICKINT | RA8P1_SYST_CSR_ENABLE)
+#else
+#define SYSTICK_CTRL (RA8P1_SYST_CSR_CLKSOURCE | RA8P1_SYST_CSR_TICKINT | \
+                      RA8P1_SYST_CSR_ENABLE)
+#endif
+
 /** @brief Monotonic tick counter, advanced by the SysTick exception. */
 static volatile tiku_clock_arch_time_t clock_ticks;
+static volatile uint32_t clock_epochs;
+static uint64_t clock_usec_floor;
 
 /** @brief Reload in SysTick, which fine() uses to invert the down-counter. */
 static uint32_t clock_reload = TIKU_CLOCK_ARCH_INTERVAL;
@@ -53,14 +62,31 @@ static uint8_t fine_shift_for(uint32_t reload)
     return sh;
 }
 
+/** @brief Start SysTick with @p reload counts per tick. */
+static void systick_arm(uint32_t reload)
+{
+    TIKU_REG32(RA8P1_SYST_CSR) = 0UL;
+    clock_reload = reload;
+    clock_fine_shift = fine_shift_for(reload);
+    TIKU_REG32(RA8P1_SYST_RVR) = reload - 1UL;
+    TIKU_REG32(RA8P1_SYST_CVR) = 0UL;
+    TIKU_REG32(RA8P1_SYST_CSR) = SYSTICK_CTRL;
+}
+
 void tiku_clock_arch_init(void)
 {
-    /*
-     * The reload comes from the live clock, since the kernel starts the tick
-     * after the frequency request.  TIKU_CLOCK_ARCH_INTERVAL, the 8 MHz boot
-     * figure, is used only when the live clock gives no valid reload.
-     */
-    unsigned long hz = tiku_cpu_ra8p1_clock_get_hz();
+#if (TIKU_RA8P1_SYSTICK_REFCLK + 0)
+    /* SysTick counts MOCO/8. Measure MOCO over 8192 crystal cycles. */
+    uint16_t count = 0U;
+    if (TIKU_REG8(RA8P1_OSCSF) & RA8P1_OSCSF_MOSCSF) {
+        count = tiku_cpu_ra8p1_cac_measure(RA8P1_CAC_CLK_MOCO,
+                                          RA8P1_CAC_CLK_MAIN, 3U);
+    }
+    const unsigned long hz = count == 0U ? TIKU_RA8P1_MOCO_HZ / 8UL :
+        (unsigned long)((uint64_t)count * TIKU_BOARD_MOSC_HZ / (8192UL * 8UL));
+#else
+    const unsigned long hz = tiku_cpu_ra8p1_clock_get_hz();
+#endif
     unsigned long reload = hz / (unsigned long)TIKU_CLOCK_ARCH_SECOND;
 
     if (reload == 0UL || reload > 0x01000000UL) {
@@ -68,19 +94,16 @@ void tiku_clock_arch_init(void)
     }
 
     clock_ticks = 0UL;
-    clock_reload = (uint32_t)reload;
-    clock_fine_shift = fine_shift_for(clock_reload);
-
-    TIKU_REG32(RA8P1_SYST_CSR) = 0UL;               /* stop before re-arming */
-    TIKU_REG32(RA8P1_SYST_RVR) = clock_reload - 1UL;
-    TIKU_REG32(RA8P1_SYST_CVR) = 0UL;               /* any write clears it   */
-    TIKU_REG32(RA8P1_SYST_CSR) = RA8P1_SYST_CSR_CLKSOURCE |
-                                 RA8P1_SYST_CSR_TICKINT |
-                                 RA8P1_SYST_CSR_ENABLE;
+    clock_epochs = 0U;
+    clock_usec_floor = 0U;
+    systick_arm((uint32_t)reload);
 }
 
 int tiku_ra8p1_clock_arch_retune(unsigned long iclk_hz)
 {
+#if (TIKU_RA8P1_SYSTICK_REFCLK + 0)
+    (void)iclk_hz;
+#else
     unsigned long reload = iclk_hz / (unsigned long)TIKU_CLOCK_ARCH_SECOND;
 
     /* SysTick's reload is 24 bits; a reload that does not fit is refused and
@@ -89,20 +112,29 @@ int tiku_ra8p1_clock_arch_retune(unsigned long iclk_hz)
         return -1;
     }
 
-    TIKU_REG32(RA8P1_SYST_CSR) = 0UL;
-    clock_reload = (uint32_t)reload;
-    clock_fine_shift = fine_shift_for(clock_reload);
-    TIKU_REG32(RA8P1_SYST_RVR) = clock_reload - 1UL;
-    TIKU_REG32(RA8P1_SYST_CVR) = 0UL;
-    TIKU_REG32(RA8P1_SYST_CSR) = RA8P1_SYST_CSR_CLKSOURCE |
-                                 RA8P1_SYST_CSR_TICKINT |
-                                 RA8P1_SYST_CSR_ENABLE;
+    systick_arm((uint32_t)reload);
+#endif
     return 0;
 }
 
 tiku_clock_arch_time_t tiku_clock_arch_time(void)
 {
     return clock_ticks;
+}
+
+uint64_t tiku_clock_arch_usec(void)
+{
+    uint32_t primask;
+    __asm__ volatile ("mrs %0, primask\n\tcpsid i" : "=r" (primask) :: "memory");
+    uint64_t tick = ((uint64_t)clock_epochs << 32) | (uint32_t)clock_ticks;
+    uint32_t counter = TIKU_REG32(RA8P1_SYST_CVR) & 0x00ffffffUL;
+    uint32_t cycles = counter && counter < clock_reload ? clock_reload - counter : 0U;
+    uint64_t now = (tick * 1000000U + (uint64_t)cycles * 1000000U / clock_reload) /
+                   TIKU_CLOCK_ARCH_SECOND;
+    if (now > clock_usec_floor) clock_usec_floor = now;
+    now = clock_usec_floor;
+    __asm__ volatile ("msr primask, %0" :: "r" (primask) : "memory");
+    return now;
 }
 
 int tiku_ra8p1_clock_arch_running(void)
@@ -132,10 +164,7 @@ int tiku_clock_arch_fine_max(void)
 
 unsigned char tiku_clock_arch_fault(void)
 {
-    /* The tick runs on the processor clock, which has no lower-accuracy
-     * source to fall back to, so there is no fault to report.  A PLL that
-     * fails to lock leaves the tree on MOCO, which the clock probe reports as
-     * its source. */
+    /* SysTick has no clock-failure flag. */
     return TIKU_CLOCK_ARCH_FAULT_NONE;
 }
 
@@ -190,6 +219,7 @@ void tiku_clock_arch_delay(unsigned int i)
 void tiku_ra8p1_systick_handler(void)
 {
     clock_ticks++;
+    if ((uint32_t)clock_ticks == 0U) clock_epochs++;
 #ifndef TIKU_MINIMAL
     tiku_cpu_ra8p1_watchdog_tick_arch();
     tiku_sched_notify();

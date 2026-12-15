@@ -18,6 +18,7 @@
 #include "tiku_cache_arch.h"
 #include "tiku_irq_arch.h"
 #include "tiku_esp32p4_regs.h"
+#include <hal/tiku_cpu_cores.h>
 
 #define MSPI_AXI 0x5008c03cu
 #define MSPI_CMD 0x5008c000u
@@ -80,9 +81,11 @@ int tiku_p4_mspi_flash_begin(uint32_t offset, uint32_t length)
     unsigned tries;
     if (!length || offset >= TIKU_P4_FLASH_SIZE ||
         length > TIKU_P4_FLASH_SIZE - offset || tiku_p4_in_isr()) return -1;
+    tiku_cpu_cores_pause();
     state = TIKU_P4_IRQ_SAVE();
     if (active || !tiku_p4_cache_layout_ok()) {
         TIKU_P4_IRQ_RESTORE(state);
+        tiku_cpu_cores_resume();
         return -1;
     }
     active = 1;
@@ -113,4 +116,5 @@ void tiku_p4_mspi_flash_end(int readable)
     TIKU_P4_MSPI_PREDICT_RESTORE(saved_predict);
     active = 0;
     TIKU_P4_IRQ_RESTORE(saved_irq);
+    tiku_cpu_cores_resume();
 }

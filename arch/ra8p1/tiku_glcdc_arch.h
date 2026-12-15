@@ -92,6 +92,9 @@ uint32_t tiku_glcdc_arch_pixel_hz(void);
  */
 int tiku_glcdc_arch_panel_start(const void *fb);
 
+/** @brief Turn off the panel backlight and request scanout stop. */
+void tiku_glcdc_arch_panel_stop(void);
+
 /**
  * @brief Point the running layer at a different framebuffer; the change
  *        takes effect at the next frame boundary.
@@ -101,6 +104,9 @@ int tiku_glcdc_arch_panel_start(const void *fb);
  *         @p fb is NULL
  */
 int tiku_glcdc_arch_rebind(const void *fb);
+
+/** @brief Non-zero while the layer's pending registers await frame reflection. */
+int tiku_glcdc_arch_rebind_pending(void);
 
 /** @brief The parallel panel's visible geometry. */
 #define TIKU_GLCDC_PANEL_W  1024U

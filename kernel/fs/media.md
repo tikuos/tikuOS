@@ -417,3 +417,113 @@ missing media, active writers and failures during begin, append, checkpoint
 and finalization, including an error reported after publication. Mutation
 checks require weakened publication, length,
 overwrite and writer-release guards to fail.
+
+## Versioned name enumeration
+
+`TIKU_MEDIA_NAMES_ENABLE=1` adds a boot-scoped version for visible names and
+object bindings. Mount/format and visible publication, finalization or deletion
+advance it. Content-only sync preserves it. Versions are distinct across context
+initialization within the boot; exhaustion refuses further version changes.
+The on-card format is unchanged.
+
+`tiku_mfs_enumerate()` checks an expected version, resolves an inclusive or
+exclusive lower-bound name, and returns one object, its zero-based catalog rank
+and the validated version in one serialized call. Version zero begins a view.
+`TIKU_MEDIA_ENUMERATE` exposes this operation through the service queue with READ
+permission. It does not expose a commit-sensitive cursor between seek and fetch.
+`TIKU_MEDIA_OPEN_VERSION` validates version, exact name and rank before acquiring
+a reader snapshot. With this feature enabled, CLOSE requests remain available
+on a failed service so accepted readers can retire without media access.
+
+One service step can perform multiple backend reads. The operation count does
+not establish a wall-clock bound for the backend's acquisition and I/O waits.
+
+
+## Resumable read queries
+
+`TIKU_MEDIA_ASYNC_ENABLE=1` requires namespace versions and adds caller-owned
+queries in `tiku_mfs_query.h`. Enumeration retains the mount, catalog sequence
+and visible-name version until completion. The caller serializes the filesystem
+while the query is active. Supply the requested 512-byte sector once, then
+advance a metadata or payload-checksum step. A step checks at most 512 payload
+bytes and copies at most one validated 4096-byte slice. Reads retain an existing
+snapshot token and accept up to 65536 output bytes. A later error can leave a
+validated prefix in output. A completed enumeration can pin its checked object
+without rereading metadata.
+
+`services/storage/tiku_media_async.h` drives ENUMERATE, OPEN_VERSION, READ_AT
+and CLOSE through the shared FIFO using a caller-provided polled transport.
+An active query excludes synchronous execution and permits enqueue. Transport
+release precedes result publication and snapshot acquisition. Cancellation
+retains request storage until close succeeds. Unsupported heads remain queued
+for their existing owner; the read worker does not execute writes or maintenance.
+On S31, `tiku_media_card_read_size/init/step/idle/cancel` bind this worker to
+CID-bound SD sessions in caller storage. Mount and write operations retain the
+synchronous API. Media format and default-disabled instruction paths are unchanged.
+
+## File rename
+
+`tiku_mfs_rename()` changes one completed visible file's relative path in one
+catalog publication. The caller supplies its object ID, expected source name
+and unused destination. An existing destination, a file/directory prefix
+conflict or a pending replacement returns `TIKU_MFS_BUSY`. A source ID/name
+mismatch returns `TIKU_MFS_STALE`; a missing ID returns `TIKU_MFS_NOENT`.
+The object ID, extent root and payload digest remain unchanged. Existing readers
+retain their snapshots. Successful publication invalidates listing cursors and,
+when enabled, advances the visible namespace version. Recovery selects either
+the previous catalog roots or the renamed roots through the existing journal.
+
+`TIKU_MEDIA_RENAME` queues the operation with WRITE permission. The request's
+`id` and `name` identify the expected source; `buffer` borrows the terminated
+destination path until completion. The synchronous store owner executes it in
+one call; the polled mutation owner advances it across sector operations. The
+read owner leaves write requests queued for a mutation owner. Directory subtrees,
+empty directories and overwrite confirmation are not part of this operation.
+
+## Polled checkpoints and file mutations
+
+`TIKU_MEDIA_ASYNC_ENABLE=1` enables caller-owned checkpoint and mutation
+state. `tiku_mfs_checkpoint.h` publishes one bitmap sector or barrier per
+step. `tiku_mfs_mutation.h` renames or deletes one completed visible file
+matching its ID and source path. Rename refuses occupied destinations and
+file/directory-prefix conflicts. Both operations refuse active writers and
+pending replacements at the source. Snapshot readers retain their contents.
+
+`tiku_mfs_mutation_rename_over_begin()` renames a completed file onto a name
+whose visible file has the caller's expected ID, and removes that file's ID in
+the same publication. A different visible ID, or none, returns
+`TIKU_MFS_STALE`; an upload pending at the destination returns
+`TIKU_MFS_BUSY`; a directory at either end is refused. After a cut, recovery
+shows the old destination with the source still present, or the moved file
+alone. `tiku_mfs_mutation_discard_begin()` removes an unfinished object: an
+atomic upload pending at its name, whose visible file stays, or a stream that
+was never finalized. A completed file returns `TIKU_MFS_STALE`. Neither
+operation changes the on-disk format.
+
+Mutation traversal and AVL rotations issue one sector request at a time.
+Allocation examines at most 64 segment bits per step. Checkpoint rollover,
+root records and commit barriers use the same sector protocol. The caller
+performs the requested read, write or barrier and supplies its result after
+retiring the borrowed sector. Core progression does not call a block provider.
+The caller serializes the filesystem through completion or cancellation.
+
+An interrupted allocation or write freezes the mount until remount. Once a
+commit reaches the medium, cancellation cannot undo it. Transport ownership
+must retire before cancellation releases caller memory. Recovery selects the
+old or new transaction using the existing on-disk format.
+
+`services/storage/tiku_media_checkpoint.h` owns queued CHECKPOINT requests.
+`services/storage/tiku_media_mutation.h` owns RENAME, DELETE_VERSION,
+REPLACE, DISCARD and RENAME_OVER. RENAME_OVER borrows the destination in
+`buffer` and takes the expected destination ID in `offset`. Each
+service step invokes at most one transport callback. Other clients may enqueue
+while an owner runs; synchronous queue stepping is excluded. DELETE_VERSION
+requires WRITE permission and checks both the expected ID and source path.
+The existing DELETE operation retains its ID-only semantics.
+
+The S31 card mutation binding verifies the configured CID and extent, then
+explicitly enables writes. CMD24 payloads advance in 64-byte SPI batches;
+programming and CMD13 status checks are polled. Cancellation after a data token
+retains the input while programming completes. Failed programming powers the
+card off for 20 ms before releasing its pins. These interfaces do not mount,
+format or select a different card on behalf of a caller.

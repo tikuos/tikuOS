@@ -109,6 +109,21 @@ void tiku_mpu_arch_init_segments(void)
     tiku_mpu_arch_set_sam(TIKU_MPU_DEFAULT_SAM);
 }
 
+#if defined(TIKU_CPU_CORES) && TIKU_CPU_CORES > 1
+void tiku_p4_mpu_core_init(void)
+{
+    uint32_t config;
+
+    TIKU_P4_MPU_CSR_READ(pmpcfg0, config);
+    TIKU_P4_MPU_CSR_WRITE(pmpaddr0, 511u);
+    TIKU_P4_MPU_CSR_WRITE(pmpcfg0, (config & ~255u) | 0x98u);
+    TIKU_P4_MPU_CSR_ZERO2(0xBC1, 0xBC0);
+    TIKU_P4_MPU_CSR_WRITE_ADDR(0xBD0, (uint32_t)__uninit_start >> 2);
+    TIKU_P4_MPU_CSR_WRITE_ADDR(0xBD1, (uint32_t)__uninit_end >> 2);
+    apply();
+}
+#endif
+
 void tiku_mpu_arch_set_default_protection(void)
 {
     tiku_mpu_arch_set_sam(TIKU_MPU_DEFAULT_SAM);

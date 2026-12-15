@@ -26,7 +26,9 @@ SECTIONS {
         */basic/*.o(.text .text.* .rodata .rodata.* .srodata .srodata.*)
         */shell/*.o(.text .text.* .rodata .rodata.* .srodata .srodata.*)
         */applications/*.o(.text .text.* .rodata .rodata.* .srodata .srodata.*)
-        */TikuBench/tests/*.o(.text .text.* .rodata .rodata.* .srodata .srodata.*)
+        /* The 1-Wire test times microsecond slots around its own code, which
+         * a cold flash line would stretch: it executes from SRAM. */
+        EXCLUDE_FILE (*test_onewire_p4.o) */TikuBench/tests/*.o(.text .text.* .rodata .rodata.* .srodata .srodata.*)
         */kernel/vfs/tree/*.o(.text .text.* .rodata .rodata.* .srodata .srodata.*)
         *tiku_proc_vfs.o(.text .text.* .rodata .rodata.* .srodata .srodata.*)
         */drivers/wifi/ipc/*.o(.text .text.* .rodata .rodata.* .srodata .srodata.*)

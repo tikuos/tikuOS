@@ -20,6 +20,7 @@
 /* INCLUDES                                                                  */
 /*---------------------------------------------------------------------------*/
 
+#include <stdint.h>
 #include <hal/tiku_clock_hal.h>
 
 /*---------------------------------------------------------------------------*/
@@ -131,6 +132,18 @@ tiku_clock_time_t tiku_clock_time(void);
  *         keep it apart from the tick count, so it does not wrap with it
  */
 unsigned long tiku_clock_seconds(void);
+
+/**
+ * @brief Microseconds since the clock started
+ *
+ * Read from the port's fine counter, not from the tick count.  Defined only
+ * on ports whose tiku_timer_arch.h defines TIKU_CLOCK_ARCH_USEC as 1; on
+ * other ports a call does not link.
+ *
+ * @return A count that only grows, until the port's counter wraps; callable
+ *         from any context, a worker thread included
+ */
+uint64_t tiku_clock_usec(void);
 
 /**
  * @brief Busy-wait for specified clock ticks

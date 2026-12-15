@@ -290,6 +290,9 @@ typedef struct tiku_process {
     uint16_t restart_total;         /**< lifetime restarts */
     tiku_clock_time_t restart_at;   /**< tick of the last restart */
     tiku_event_data_t init_data;    /**< INIT payload, replayed on restart */
+#if TIKU_PROCESS_RESOURCES_ENABLE
+    const struct tiku_process_resources *resources; /**< Owner's static resource bindings. */
+#endif
 } tiku_process_t;
 
 #if TIKU_PROCESS_OBSERVERS_ENABLE
@@ -747,6 +750,13 @@ uint8_t tiku_process_count(void);
  *         "unknown" for a value out of range
  */
 const char *tiku_process_state_str(tiku_process_state_t state);
+
+/** @brief State shown by process observers, including a requested worker shutdown. */
+#if TIKU_PROCESS_MODULE_STATS
+const char *tiku_process_reported_state(const tiku_process_t *process);
+#else
+#define tiku_process_reported_state(process) tiku_process_state_str((process)->state)
+#endif
 
 /*---------------------------------------------------------------------------*/
 /* PROCESS CATALOG                                                           */

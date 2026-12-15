@@ -5,221 +5,169 @@
  *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
  *
- * tiku_trng_arch.c - RA8P1 software entropy source.
+ * tiku_trng_arch.c - RA8P1 RSIP-E50D random generator.
  *
- * Entropy comes from the CAC measuring MOCO against LOCO, two independent RC
- * oscillators, and the DWT cycle count at each measurement, conditioned with
- * SHA-256.  The RSIP's hardware generator is not used.
+ * Startup runs the Renesas self-test and seeds the CTR-DRBG. Each
+ * generation request returns four words through the same engine.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
 
 #include "tiku_trng_arch.h"
-
+#include "tiku_cpu_freq_boot_arch.h"
+#include "tiku_ra8p1_regs.h"
+#include "tiku_rsip_wait.h"
+#include <third_party/renesas-rsip/r_rsip_primitive.h>
+#include <third_party/renesas-rsip/r_rsip_reg.h>
 #include <string.h>
 
-#include "tiku_ra8p1_regs.h"
-#include "tiku_cpu_freq_boot_arch.h"
-#include <tikukits/crypto/sha256/tiku_kits_crypto_sha256.h>
+/* FSP p82 uses this workspace during seeding. */
+uint32_t S_RAM[RSIP_PRV_WORD_SIZE_S_RAM];
 
-/*---------------------------------------------------------------------------*/
-/* CONFIGURATION                                                             */
-/*---------------------------------------------------------------------------*/
+static uint8_t rsip_busy;
+static enum { RSIP_COLD, RSIP_READY, RSIP_FAILED } rsip_state;
 
-/*
- * Rounds folded into each 32-byte block.  A single ratio takes only a
- * handful of values, so a round contributes a few bits at most; the count
- * favours margin over throughput.
- */
-#define TRNG_POOL_ROUNDS    128u
-#define TRNG_BLOCK_BYTES    32u          /* SHA-256 digest */
+/* FSP polls inside nested void functions. A timeout must leave the
+ * sequence before the next register write. The engine owner holds this
+ * GCC nonlocal jump buffer from entry through the last status read. */
+static intptr_t rsip_abort[5];
 
-/* MOCO against LOCO: two independent RC oscillators.  The reference
- * divider sets the measurement window; a wider window leaves more of the
- * count's low bits free to move. */
-#define TRNG_TARGET         RA8P1_CAC_CLK_MOCO
-#define TRNG_REFERENCE      RA8P1_CAC_CLK_LOCO
-#define TRNG_REF_DIV        0u
-
-/* DWT cycle counter; TRCENA gates the whole trace unit. */
-#define TRNG_DEMCR          0xE000EDFCUL
-#define TRNG_DEMCR_TRCENA   (1UL << 24)
-#define TRNG_DWT_CTRL       0xE0001000UL
-#define TRNG_DWT_CYCCNT     0xE0001004UL
-#define TRNG_DWT_CYCCNTENA  (1UL << 0)
-
-/*---------------------------------------------------------------------------*/
-/* STATE                                                                     */
-/*---------------------------------------------------------------------------*/
-
-static uint8_t trng_ready;
-static uint8_t trng_chain[TRNG_BLOCK_BYTES];   /* chains block to block */
-
-/*---------------------------------------------------------------------------*/
-/* PRIVATE                                                                   */
-/*---------------------------------------------------------------------------*/
-
-/** @brief One ratio measurement; 0 when the CAC did not complete. */
-static uint16_t
-trng_ratio(void)
+void
+tiku_ra8p1_rsip_wait(volatile uint32_t *reg, unsigned bit, unsigned value)
 {
-    return tiku_cpu_ra8p1_cac_measure(TRNG_TARGET, TRNG_REFERENCE,
-                                      TRNG_REF_DIV);
+    for (unsigned left = 1000000u; left; --left) {
+        if (((*reg >> bit) & 1u) == value) {
+            return;
+        }
+    }
+    __builtin_longjmp(rsip_abort, 1);
 }
 
-/** @brief Free-running core cycle count, for the phase against LOCO. */
-static uint32_t
-trng_cycles(void)
+/** @brief Run the FSP E5xx open sequence while the core and bus clocks match. */
+static int
+rsip_open(void)
 {
-    return TIKU_REG32(TRNG_DWT_CYCCNT);
-}
+    uint32_t life_cycle;
+    uint16_t protect;
+    rsip_ret_t status;
+    unsigned ick = (TIKU_REG32(RA8P1_SCKDIVCR) >> RA8P1_SCKDIVCR_ICK_SHIFT) & 15u;
+    unsigned cpu = (TIKU_REG16(RA8P1_SCKDIVCR2) >> RA8P1_SCKDIVCR2_CPUCK0_SHIFT) & 15u;
 
-/*---------------------------------------------------------------------------*/
-/* PUBLIC                                                                    */
-/*---------------------------------------------------------------------------*/
+    if (cpu != ick) {
+        return TIKU_TRNG_ERR_NOT_READY;
+    }
+    protect = RA8P1_PRCR_KEY | (TIKU_REG16(RA8P1_PRCR_S) & 0xffu);
+    TIKU_REG16(RA8P1_PRCR_S) = protect | RA8P1_PRCR_PRC4;
+    TIKU_REG32(RA8P1_MSTPCRC) &= ~RA8P1_MSTPC_RSIP;
+    TIKU_REG16(RA8P1_PRCR_S) = protect;
+    if (TIKU_REG32(RA8P1_MSTPCRC) & RA8P1_MSTPC_RSIP) {
+        return TIKU_TRNG_ERR_NOT_READY;
+    }
+
+    if (__builtin_setjmp(rsip_abort)) {
+        return TIKU_TRNG_ERR_TIMEOUT;
+    }
+    r_rsip_p00();
+    if (r_rsip_p81() != RSIP_RET_PASS) {
+        return TIKU_TRNG_ERR_NOT_READY;
+    }
+    WR1_PROG(REG_1424H, RSIP_PRV_CMD_REG_1424H);
+    WR1_PROG(REG_1428H, RSIP_PRV_CMD_REG_1428H);
+    for (unsigned attempt = 0; attempt < 3; ++attempt) {
+        status = r_rsip_p82();
+        if (status != RSIP_RET_RETRY) {
+            break;
+        }
+    }
+    if (status != RSIP_RET_PASS) {
+        return TIKU_TRNG_ERR_NOT_READY;
+    }
+    life_cycle = TIKU_REG32(RA8P1_PSCU_DLMMON);
+    return r_rsip_p40(&life_cycle) == RSIP_RET_PASS ?
+           TIKU_TRNG_OK : TIKU_TRNG_ERR_NOT_READY;
+}
 
 void
 tiku_trng_arch_init(void)
 {
-    if (trng_ready) {
+    if (__atomic_test_and_set(&rsip_busy, __ATOMIC_ACQUIRE)) {
         return;
     }
-    /* The cycle counter counts only with TRCENA set as well as CYCCNTENA. */
-    TIKU_REG32(TRNG_DEMCR)    |= TRNG_DEMCR_TRCENA;
-    TIKU_REG32(TRNG_DWT_CTRL) |= TRNG_DWT_CYCCNTENA;
-
-    memset(trng_chain, 0, sizeof trng_chain);
-    trng_ready = 1u;
+    if (rsip_state == RSIP_COLD) {
+        rsip_state = rsip_open() == TIKU_TRNG_OK ? RSIP_READY : RSIP_FAILED;
+        memset(S_RAM, 0, sizeof S_RAM);
+    }
+    __atomic_clear(&rsip_busy, __ATOMIC_RELEASE);
 }
 
-int
-tiku_trng_arch_raw_counts(uint16_t *out, size_t n)
-{
-    size_t i;
-
-    if (out == NULL || n == 0u) {
-        return TIKU_TRNG_ERR_INVALID;
-    }
-    tiku_trng_arch_init();
-
-    for (i = 0u; i < n; i++) {
-        out[i] = trng_ratio();
-        if (out[i] == 0u) {
-            return TIKU_TRNG_ERR_TIMEOUT;   /* CAC never completed */
-        }
-    }
-    return TIKU_TRNG_OK;
-}
-
-/**
- * @brief Condition one 32-byte block out of TRNG_POOL_ROUNDS measurements.
- *
- * @param out  Receives TRNG_BLOCK_BYTES
- * @return TIKU_TRNG_OK, or TIKU_TRNG_ERR_TIMEOUT when the CAC stalls or the
- *         ratio never changes across the pool
- */
+/** @brief Copy whole and partial blocks from word-aligned engine output. */
 static int
-trng_block(uint8_t *out)
+rsip_generate(uint8_t *buf, size_t len, uint32_t block[4])
 {
-    tiku_kits_crypto_sha256_ctx_t sha;
-    uint16_t first = 0u;
-    uint8_t  varied = 0u;
-    uint32_t perturb = 0u;
-    size_t   i;
-
-    tiku_kits_crypto_sha256_init(&sha);
-    /* Chain the previous block so one weak round cannot expose this one. */
-    (void)tiku_kits_crypto_sha256_update(&sha, trng_chain, sizeof trng_chain);
-
-    for (i = 0u; i < TRNG_POOL_ROUNDS; i++) {
-        uint16_t cnt = trng_ratio();
-        uint32_t cyc = trng_cycles();
-        uint8_t  sample[6];
-
-        if (cnt == 0u) {
-            return TIKU_TRNG_ERR_TIMEOUT;   /* CAC stalled mid-pool */
-        }
-        if (i == 0u) {
-            first = cnt;
-        } else if (cnt != first) {
-            varied = 1u;
-        }
-
-        sample[0] = (uint8_t)cnt;
-        sample[1] = (uint8_t)(cnt >> 8);
-        sample[2] = (uint8_t)cyc;
-        sample[3] = (uint8_t)(cyc >> 8);
-        sample[4] = (uint8_t)(cyc >> 16);
-        sample[5] = (uint8_t)(cyc >> 24);
-        (void)tiku_kits_crypto_sha256_update(&sha, sample, sizeof sample);
-
-        /* Decorrelate rounds: spin a noise-dependent number of cycles so the
-         * next measurement does not start at a fixed phase. */
-        perturb = (perturb ^ cnt ^ cyc) & 0x1Fu;
-        {
-            volatile uint32_t d = perturb;
-            while (d-- != 0u) {
-                __asm__ volatile ("nop");
-            }
-        }
-    }
-
-    /*
-     * Health test.  A ratio that never moved across the whole pool means the
-     * two oscillators are locked, one is stopped, or the measurement returns
-     * a constant.  The block is refused: a hash of a constant looks random
-     * but is predictable.
-     */
-    if (!varied) {
+    if (__builtin_setjmp(rsip_abort)) {
+        rsip_state = RSIP_FAILED;
         return TIKU_TRNG_ERR_TIMEOUT;
     }
+    while (len) {
+        size_t take = len < 16u ? len : 16u;
+        rsip_ret_t status = r_rsip_p20(block);
 
-    (void)tiku_kits_crypto_sha256_final(&sha, out);
-    memcpy(trng_chain, out, sizeof trng_chain);
+        if (status != RSIP_RET_PASS) {
+            if (status != RSIP_RET_RESOURCE_CONFLICT) {
+                rsip_state = RSIP_FAILED;
+            }
+            return TIKU_TRNG_ERR_NOT_READY;
+        }
+        memcpy(buf, block, take);
+        buf += take;
+        len -= take;
+    }
     return TIKU_TRNG_OK;
 }
 
 int
 tiku_trng_arch_read_bytes(uint8_t *buf, size_t len)
 {
-    uint8_t block[TRNG_BLOCK_BYTES];
-    size_t done = 0u;
+    uint32_t block[4];
+    int rc = TIKU_TRNG_ERR_NOT_READY;
 
     if (buf == NULL || len == 0u) {
         return TIKU_TRNG_ERR_INVALID;
     }
-    tiku_trng_arch_init();
-
-    while (done < len) {
-        size_t take = len - done;
-        int rc = trng_block(block);
-
-        if (rc != TIKU_TRNG_OK) {
-            return rc;
-        }
-        if (take > TRNG_BLOCK_BYTES) {
-            take = TRNG_BLOCK_BYTES;
-        }
-        memcpy(buf + done, block, take);
-        done += take;
+    if (__atomic_test_and_set(&rsip_busy, __ATOMIC_ACQUIRE)) {
+        return TIKU_TRNG_ERR_NOT_READY;
     }
-    return TIKU_TRNG_OK;
+    if (rsip_state == RSIP_READY) {
+        rc = rsip_generate(buf, len, block);
+        for (unsigned i = 0; i < 4; ++i) {
+            ((volatile uint32_t *)block)[i] = 0;
+        }
+        if (rc != TIKU_TRNG_OK) {
+            memset(buf, 0, len);
+        }
+    }
+    __atomic_clear(&rsip_busy, __ATOMIC_RELEASE);
+    return rc;
 }
 
 int
 tiku_trng_arch_read_u32(uint32_t *out)
 {
-    uint8_t b[4];
-    int rc;
+    return tiku_trng_arch_read_bytes((uint8_t *)out, sizeof *out);
+}
 
-    if (out == NULL) {
+int
+tiku_trng_arch_raw_counts(uint16_t *out, size_t n)
+{
+    if (out == NULL || n == 0u) {
         return TIKU_TRNG_ERR_INVALID;
     }
-    rc = tiku_trng_arch_read_bytes(b, sizeof b);
-    if (rc != TIKU_TRNG_OK) {
-        return rc;
+    for (size_t i = 0; i < n; ++i) {
+        out[i] = tiku_cpu_ra8p1_cac_measure(RA8P1_CAC_CLK_MOCO,
+                                            RA8P1_CAC_CLK_LOCO, 0u);
+        if (out[i] == 0u) {
+            return TIKU_TRNG_ERR_TIMEOUT;
+        }
     }
-    *out = ((uint32_t)b[0]) | ((uint32_t)b[1] << 8) |
-           ((uint32_t)b[2] << 16) | ((uint32_t)b[3] << 24);
     return TIKU_TRNG_OK;
 }

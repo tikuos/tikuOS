@@ -344,6 +344,7 @@ typedef struct {
     uint8_t  addr_type;
     uint8_t  evt_type;
     int8_t   rssi_dbm;
+    uint8_t hid; /**< HID service UUID or appearance advertised */
     uint8_t  name_len;
     char     name[TIKU_BT_SCAN_NAME_MAX];
 #if (TIKU_BT_EXTENDED + 0)
@@ -415,6 +416,12 @@ void tiku_bt_scan_filter(const char *prefix);
  */
 uint8_t tiku_bt_scan_results(tiku_bt_scan_entry_t *out,
                                    uint8_t max);
+
+/**
+ * @brief Copy cached scan result @p index (0 .. count() - 1) into @p out.
+ * @return 1 when there is one, 0 otherwise
+ */
+int tiku_bt_scan_entry(uint8_t index, tiku_bt_scan_entry_t *out);
 
 /**
  * @brief Drain pending HCI events and ACL packets from the transport.
@@ -594,6 +601,15 @@ int tiku_bt_set_coded_phy(uint16_t handle, uint8_t coding);
  *         controller without the data length extension
  */
 int tiku_bt_set_data_length(uint16_t handle, uint16_t octets);
+
+/**
+ * @brief Ask for a link's connection interval to become @p units of
+ *        1.25 ms (6..3200, 7.5 ms to 4 s), its latency kept and its
+ *        supervision timeout raised where the interval needs it; the LE
+ *        Connection Update Complete event updates tiku_bt_connections().
+ * @return As tiku_bt_set_phy()
+ */
+int tiku_bt_set_interval(uint16_t handle, uint16_t units);
 
 /**
  * @brief Send @p bytes of notifications of the built-in uptime
@@ -803,6 +819,21 @@ int tiku_bt_register_service(const tiku_bt_service_t *svc);
 int tiku_bt_connect_to(const uint8_t peer_addr[6],
                              uint8_t peer_addr_type);
 
+/** @brief Receive a client response or notification during the Bluetooth poll. */
+typedef void (*tiku_bt_client_receiver_t)(uint16_t connection, const uint8_t *pdu, uint16_t length);
+void tiku_bt_client_receiver(tiku_bt_client_receiver_t receiver);
+/** @brief Send an ATT client PDU within the negotiated MTU. */
+int tiku_bt_client_request(uint16_t connection, const uint8_t *pdu, uint16_t length);
+/** @brief Return one for an encrypted connection. */
+int tiku_bt_link_encrypted(uint16_t connection);
+/** @brief Encrypt a central link using its bond, or initiate pairing. */
+int tiku_bt_secure_link(uint16_t connection);
+/** @brief Cancel an outstanding LE Create Connection command. */
+int tiku_bt_cancel_connect(void);
+/** @brief Return the bond slot matching an on-air address, including a resolvable private address.
+ */
+int tiku_bt_peer_bond(uint8_t type, const uint8_t address[6]);
+
 /**
  * @brief Send ATT Read Request on a connection.
  *
@@ -922,12 +953,15 @@ int tiku_bt_security(void);
  *         @p peer_addr its identity address. */
 #define TIKU_BT_BOND_F_IRK       (1UL << 9)
 
+/** @brief A subscribed HID input report accepts keyboard keys. */
+#define TIKU_BT_BOND_F_KEYBOARD  (1UL << 10)
+
 /**
  * @brief One stored LE bond: its LTK, and the identity address (MSB-first)
  *        and IRK the peer distributed, else the address it paired from.
  *
  * `flags` holds the AuthReq in bits 7:0 (MITM after a passkey or numeric
- * comparison), Service Changed on in bit 8, TIKU_BT_BOND_F_IRK, and a digest
+ * comparison), Service Changed on in bit 8, IRK and keyboard flags, and a digest
  * of the attribute layout the peer last saw in bits 31:16.
  */
 typedef struct {

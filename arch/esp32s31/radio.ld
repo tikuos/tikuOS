@@ -11,11 +11,16 @@
  */
 ENTRY(tiku_s31_diagnostic_entry)
 MEMORY { SRAM (rwx) : ORIGIN = 0x2f000000, LENGTH = 128K }
+/* The SRAM's bounds, which /sys/mem/sram_map measures the bank and places
+ * the tier by. */
+__sram_start = ORIGIN(SRAM);
+__sram_end = ORIGIN(SRAM) + LENGTH(SRAM);
 SECTIONS
 {
     .text : ALIGN(64) {
         KEEP(*(.text.entry))
         *(.text .text.* .iram1 .iram1.*)
+        _etext = .;
         *(.rodata .rodata.* .srodata .srodata.*)
     } > SRAM
     .data : ALIGN(4) {

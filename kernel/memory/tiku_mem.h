@@ -1846,9 +1846,9 @@ tiku_mem_err_t tiku_mem_workspace_close(tiku_mem_workspace_t *workspace);
 /**
  * @brief Size in bytes of the HIFRAM tier array.
  *
- * Compiled in only for a large-model build on a part that has HIFRAM; below
- * 64 KB, since tiku_mem_arch_size_t is 16-bit on MSP430.  4 KB on the FR6989,
- * whose code shares its 68 KB of HIFRAM.
+ * Compiled in only for a large-model build on a part with HIFRAM; below 64 KB
+ * (tiku_mem_arch_size_t is 16-bit on MSP430).  32 KB on the FR5994, for
+ * process arenas; 4 KB on the FR6989.
  */
 #ifndef TIKU_TIER_HIFRAM_SIZE
 #if defined(TIKU_DEVICE_MSP430FR6989)

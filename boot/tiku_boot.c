@@ -32,14 +32,24 @@
 #elif defined(PLATFORM_ESP32C5)
 #include <arch/esp32c5/tiku_flash_arch.h>
 #include <services/console/tiku_usb_serial_jtag.h>
+#elif defined(PLATFORM_ESP32S31)
+#include <arch/esp32s31/tiku_mem_arch.h>
+#include <arch/esp32s31/tiku_runtime_arch.h>
 #endif
 #include <kernel/cpu/tiku_stack.h>   /* stack-paint for /sys/mem/stack_free */
 #include "kernel/cpu/tiku_common.h"
 #include "kernel/memory/tiku_mem.h"
 #include "kernel/timers/tiku_clock.h"
 #include "kernel/scheduler/tiku_sched.h"
+#include <hal/tiku_cpu_cores.h>
+#if TIKU_CPU_CORES > 1 && (TIKU_THREADS_ENABLE + 0)
+#include "kernel/threads/tiku_thread.h"
+#endif
 #if TIKU_IPC_ENABLE
 #include "tiku_boot_ipc.h"
+#endif
+#if (TIKU_MAILBOX_ENABLE + 0)
+#include <services/mailbox/tiku_mailbox_vfs.h>
 #endif
 #include "hal/tiku_cpu.h"        /* tiku_cpu_irq_enable() at boot-complete */
 #if defined(PLATFORM_MSP430)
@@ -127,6 +137,10 @@ tiku_cpu_full_init(unsigned int cpu_freq)
      * the clock and peripherals start.  On Nordic the call does nothing: that
      * port picks its rate earlier, from RRAM. */
     tiku_cpu_freq_boot_apply();
+#if TIKU_CPU_CORES > 1 && (TIKU_THREADS_ENABLE + 0)
+    /* The online core count /sys/cpu/online saved, before a worker starts. */
+    tiku_thread_online_boot();
+#endif
 
     /* Peripheral initialization stage */
     current_boot_stage = TIKU_BOOT_STAGE_PERIPHERALS;
@@ -153,7 +167,8 @@ tiku_cpu_full_init(unsigned int cpu_freq)
 
 #if defined(PLATFORM_AMBIQ) || defined(PLATFORM_RP2350) || \
     defined(PLATFORM_NORDIC) || defined(PLATFORM_STM32N6) || \
-    defined(PLATFORM_RA8P1) || defined(PLATFORM_ESP32C61) || defined(PLATFORM_ESP32C5) || defined(PLATFORM_ESP32P4)
+    defined(PLATFORM_RA8P1) || defined(PLATFORM_ESP32C61) || defined(PLATFORM_ESP32C5) || \
+    defined(PLATFORM_ESP32P4) || defined(PLATFORM_ESP32S31)
     /* Interrupts stay masked from reset to here (cpsid i in each Cortex-M
      * tiku_crt_early.c, mstatus.MIE clear on the RISC-V ports), so no ISR
      * runs against half-built kernel state.  Everything an ISR touches exists
@@ -211,8 +226,9 @@ tiku_boot_init_cpu(unsigned int cpu_freq)
 
 /**
  * @brief Durable-memory backends, tiku_mem_init(), then the tier allocator.
- * @return TIKU_BOOT_SUCCESS, or TIKU_BOOT_ERROR when the ESP32-C5 flash, or
- *         the ESP32-P4 PSRAM or its tier attach, fails
+ * @return TIKU_BOOT_SUCCESS, or TIKU_BOOT_ERROR when the ESP32-C5 flash, the
+ *         ESP32-P4 PSRAM or its tier attach, or the ESP32-S31 memory
+ *         start-up fails
  */
 static int
 tiku_boot_init_memory(void)
@@ -231,6 +247,28 @@ tiku_boot_init_memory(void)
 #elif defined(PLATFORM_ESP32P4)
     /* A corrupt mirror keeps commits disabled; do not replace it at boot. */
     (void)tiku_p4_nvm_init();
+#elif defined(PLATFORM_ESP32S31)
+    /* tiku_s31_memory_init() does the work of tiku_mem_init() and
+     * tiku_tier_init() below: PSRAM, flash storage with the durable mirrors,
+     * the MPU, moved persist cells and the tier allocator.  The region
+     * registry goes first, as there: persist and arena registrations check
+     * their buffers against it. */
+    {
+        tiku_mem_arch_size_t count;
+        const tiku_mem_region_t *table = tiku_region_arch_get_table(&count);
+        tiku_region_init(table, count);
+        int result = tiku_s31_memory_init();
+        if (result != 0) tiku_s31_report("memory_result", (uint32_t)result);
+#if TIKU_S31_SERVICES_TEST
+        /* The durable guard's probe (TikuBench/tests/esp32s31/test_services.c)
+         * needs the store and the MPU this stage set up. */
+        else {
+            extern void tiku_s31_services_test(void);
+            tiku_s31_services_test();
+        }
+#endif
+        return result == 0 ? TIKU_BOOT_SUCCESS : TIKU_BOOT_ERROR;
+    }
 #endif
 
     /* Initialize memory subsystem (arch-specific setup + module state) */
@@ -270,6 +308,8 @@ tiku_boot_init_peripherals(void)
      * which unlocks the pins. */
 #if defined(TIKU_CONSOLE_JTAG)
     tiku_usb_serial_jtag_init();
+#elif defined(PLATFORM_ESP32S31)
+    /* tiku_cpu_boot_init() started UART0. */
 #else
     tiku_uart_init();
 #if defined(PLATFORM_ESP32C5)
@@ -320,6 +360,10 @@ tiku_boot_init_services(void)
 #if TIKU_IPC_ENABLE
     if (tiku_boot_ipc_init() != 0)
         return TIKU_BOOT_ERROR;
+#endif
+#if (TIKU_MAILBOX_ENABLE + 0)
+    /* After the peers start, so the bus goes to a peer already powered. */
+    tiku_mailbox_start();
 #endif
 
     return TIKU_BOOT_SUCCESS;

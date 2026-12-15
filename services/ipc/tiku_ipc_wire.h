@@ -15,8 +15,24 @@
 #include <services/link/tiku_link.h>
 #if TIKU_IPC_ENABLE
 #define TIKU_IPC_WIRE_HEADER 40u
+/**
+ * @brief Largest frame a session takes and largest block it stages; each
+ *        session holds three frames and two blocks.
+ * @note Both ends are built with the same two values: a hello that names a
+ *       larger frame or block is refused.  A build whose sessions carry
+ *       copied messages only sets the frame to its carrier's and the block
+ *       to a few bytes.
+ */
+#ifndef TIKU_IPC_WIRE_FRAME
 #define TIKU_IPC_WIRE_FRAME 256u
+#endif
+#ifndef TIKU_IPC_WIRE_BLOCK
 #define TIKU_IPC_WIRE_BLOCK 512u
+#endif
+#if TIKU_IPC_WIRE_FRAME < 80 || TIKU_IPC_WIRE_FRAME > 256 || \
+    TIKU_IPC_WIRE_BLOCK < 1 || TIKU_IPC_WIRE_BLOCK > 65535
+#error "TIKU_IPC_WIRE_FRAME is 80 to 256 and TIKU_IPC_WIRE_BLOCK 1 to 65535"
+#endif
 
 /**
  * @brief Process one staged block; callbacks retain no pointer on return.
@@ -69,6 +85,7 @@ typedef struct {
     } control;
     uint32_t control_seen;
     tiku_ipc_err_t control_result;
+    uint32_t rate;
 } tiku_ipc_wire_t;
 
 /**
@@ -80,6 +97,14 @@ typedef struct {
 tiku_ipc_err_t tiku_ipc_wire_init(tiku_ipc_wire_t *context, tiku_link_t *link,
     const char *name, uint16_t endpoint, uint64_t epoch, uint16_t frame_size,
     const tiku_ipc_wire_sink_t *sink);
+/**
+ * @brief Tell a session its carrier's speed, in message bytes a second.
+ * @note With a rate, a frame is sent again only after the time that frame,
+ * its answer and one frame of the peer's take at it, and a copied message's
+ * deadline grows by twice that time.  0, the value after init, keeps the
+ * fixed waits, for a carrier that moves a frame within a clock tick.
+ */
+void tiku_ipc_wire_rate(tiku_ipc_wire_t *context, uint32_t rate);
 /** @brief Service a peer with no local submissions; budget bounds frame handling. */
 void tiku_ipc_wire_pump(tiku_ipc_wire_t *context, uint16_t budget);
 extern const tiku_ipc_backend_ops_t tiku_ipc_wire_ops;

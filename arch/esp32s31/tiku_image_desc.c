@@ -23,7 +23,14 @@ static const struct {
 } image_descriptor __attribute__((section(".app_desc"), used)) = {
     .magic = 0xabcd5432u,
     .version = "0.06-s31-sram",
-#if TIKU_S31_WIFI_ENABLE
+#ifdef TIKU_APPLICATION_HEADER
+#ifndef TIKU_APPLICATION_PROJECT
+#error "An application manifest defines TIKU_APPLICATION_PROJECT, the image's project name"
+#endif
+    .project = TIKU_APPLICATION_PROJECT,
+#elif defined(TIKU_S31_OS)
+    .project = "tikuos",
+#elif TIKU_S31_WIFI_ENABLE
     .project = "tikuos_s31_wifi",
 #elif defined(TIKU_S31_RADIO_TEST)
     .project = "tikuos_s31_radio",

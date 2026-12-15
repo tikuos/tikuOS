@@ -23,10 +23,19 @@ tree/tiku_vfs_tree_data.c     /data (the file store) and /sys/fs/data
 ```
 
 The other modules under `tree/` serve /sys/mem/layout, /sys/net,
-/sys/net/wifi, /sys/usb, /sys/store, /sys/psram, /sys/gpu, /sys/flash,
-/sys/emmc, /sys/npu, /sys/coproc and /dev/sensors where the build has them.
+/sys/net/wifi, /sys/radio/154, /sys/usb, /sys/store, /sys/psram, /sys/gpu,
+/sys/flash, /sys/emmc, /sys/npu, /sys/coproc and /dev/sensors where the
+build has them.  `/dev/mic` and `/sys/audio/mic` are the microphone
+service's (`services/audio/AGENTS.md`).
 
-`/proc` is `kernel/process/tiku_proc_vfs.c`.
+`/proc` is `kernel/process/tiku_proc_vfs.c`.  `/mnt/<name>`, another
+processor's tree, is `services/peer/tiku_peer_mount.c`
+(`services/peer/AGENTS.md`).
+
+The S31 registers `/dev/random` and `/dev/urandom` under `/dev`. A text
+read renders a hardware word in hex. A byte read at offset zero samples
+up to 64 bytes. A positive offset ends that sample. Both nodes carry
+`TIKU_VFS_DF_READ_CONSUMES` and `TIKU_VFS_DF_CHAR`.
 
 ## Boot assembly
 
@@ -35,14 +44,18 @@ selects no optional providers.  `boot/tiku_boot_vfs.c` selects them: the
 shell's `/sys/rules` and `/sys/jobs` (`shell/tiku_shell_vfs.c`), the init
 table's `/sys/init` (`services/init/tiku_init_vfs.c`), tinymcp's
 `/sys/mcp` (`services/tinymcp/tiku_mcp_vfs.c`), BASIC's `/data/basic`
-(`basic/tiku_basic_vfs.c`) and the applications overlay's `/gui`.  Provider nodes and child tables must have static lifetime.  Rules,
+(`basic/tiku_basic_vfs.c`), the applications overlay's `/gui` and the
+microphone's `/dev/mic` and `/sys/audio` (`services/audio/tiku_mic_vfs.c`).
+A boot node mounts under `/`, `/sys` or `/dev`; a name a static child of
+that parent holds is refused (ECONFLICT).  Provider nodes and child tables must have static lifetime.  Rules,
 jobs and init are mounts and list after the static `/sys` children; BASIC
 is a static `/data` child ahead of the dynamic files; a runtime mount under
 a dynamic directory is refused (EACCES).  An invalid configuration, a
 failed mount or a failed NVM relock leaves no root published and halts
 boot before the drivers start.  The mount table has `TIKU_VFS_MOUNT_MAX`
-entries: 22 by default, one additional slot for IPC and two for SD FAT
-providers. Seventeen slots cover the driver registry; five cover the other
+entries: 22 by default, one additional slot for IPC, two for a board's
+peers (`/sys/peer` and `/mnt`), two for SD FAT providers, two for the
+native media store's and two for the microphone's. Seventeen slots cover the driver registry; five cover the other
 boot providers.
 Subtree hardware initialization runs once; a later call rebuilds the
 namespace.  `tiku_boot_vfs_restore()` rebuilds it and remounts the drivers
@@ -95,6 +108,14 @@ per boot.  An event means "touched, re-read for the value": no coalescing,
 and a write of an unchanged value still posts one.  The shell's rules and
 `watch` command sit on this primitive (`shell/AGENTS.md`).
 
+Every notify also appends `{node, op, seq}` to a change ring that keeps
+the last `TIKU_VFS_EVENTS_MAX` (16) records.  Reading `/sys/vfs/events`
+drains it (`tiku_vfs_events_take()`): each record once, with drops counted
+when 16 records wait.  A reader joined with `tiku_vfs_events_join()` reads
+every record from its own position (`tiku_vfs_events_read()`) whatever the
+drain and other readers take, and counts in `lost` the records overwritten
+before it reached them; it needs no watch slot.
+
 ## Manifest and ids
 
 `/sys/vfs/manifest` lists every node, boot mounts included and a dynamic
@@ -107,7 +128,9 @@ because a link reply is bounded.
 
 `tiku_vfs_read_at(path, offset, buf, max, &total)` copies a node's bytes
 from `offset` on, with no NUL, and reports the full length; 0 bytes means
-the end.  A node whose descriptor carries a `read_at` producer
+the end.  It reads only a file with a text `read` handler: a node that has
+a producer and no text handler is refused (EACCES), so a character device
+carries both.  A node whose descriptor carries a `read_at` producer
 (`TIKU_VFS_DESC_STREAM`) and a dynamic file whose directory has a `read_at`
 op serve every offset, so a reader holding one small buffer walks content
 of any length.  `/sys/vfs/manifest` (`tiku_vfs_manifest_at()`) and the

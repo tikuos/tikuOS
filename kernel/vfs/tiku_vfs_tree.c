@@ -59,7 +59,8 @@ static int config_valid(const tiku_vfs_tree_config_t *config)
             return TIKU_VFS_EINVAL;
         }
         at_root = strcmp(entry->parent, "/") == 0;
-        if (!at_root && strcmp(entry->parent, "/sys") != 0) {
+        if (!at_root && strcmp(entry->parent, "/sys") != 0 &&
+            strcmp(entry->parent, "/dev") != 0) {
             return TIKU_VFS_EINVAL;
         }
         if (tiku_vfs_validate_node(entry->node, at_root ? 0u : 4u) != 0) {
@@ -72,7 +73,8 @@ static int config_valid(const tiku_vfs_tree_config_t *config)
                 return TIKU_VFS_ECONFLICT;
             }
         } else {
-            parent = tiku_vfs_tree_sys_get();
+            parent = strcmp(entry->parent, "/dev") == 0 ?
+                tiku_vfs_tree_dev_get() : tiku_vfs_tree_sys_get();
             for (j = 0; j < parent->child_count; j++) {
                 if (!strcmp(entry->node->name, parent->children[j].name)) {
                     return TIKU_VFS_ECONFLICT;
@@ -111,7 +113,11 @@ int tiku_vfs_tree_init(const tiku_vfs_tree_config_t *config)
     saved = tiku_mpu_unlock_nvm();
     root_children[0] = *tiku_vfs_tree_sys_get();
     root_children[1] = *tiku_vfs_tree_dev_get();
+#if TIKU_PROCESS_RESOURCES_ENABLE && TIKU_PROCESS_MODULE_STATS
+    tiku_proc_vfs_bind_root(&root_children[2]);
+#else
     root_children[2] = *tiku_proc_vfs_get();
+#endif
     root_children[3] = *tiku_vfs_tree_data_get();
     if (config != NULL) {
         root_children[3].children = config->data_children;

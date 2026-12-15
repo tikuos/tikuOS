@@ -1,8 +1,9 @@
 # services/console/
 
-The console line (the UART, or the USB CDC port on a native-USB build)
-carries the shell's text and, between `0xC0` delimiters, SLIP-escaped
-frames whose first byte names a channel.  `tiku_console.c` is the one
+The console line (the UART, the USB CDC port on a native-USB build, or
+SEGGER RTT over the debugger on a Nordic `TIKU_CONSOLE=rtt` build) carries
+the shell's text and, between `0xC0` delimiters, SLIP-escaped frames whose
+first byte names a channel.  `tiku_console.c` is the one
 decoder and encoder: it un-escapes a frame once and hands it whole to the
 channel registered for its first byte; bytes outside a frame are text.
 Nothing here includes a kit header: a registrant brings its handler and
@@ -32,6 +33,15 @@ carrier, the process services frames during a shell-owned nested wait.
 Physical text is buffered in the injection ring with its physical origin;
 GUI-injected text retains its separate origin. A full text ring stops the
 pump until the shell consumes bytes.
+
+On a port whose UART driver reports received bytes
+(`TIKU_UART_HAS_RX_HOOK`: MSP430, and the nRF54L's UARTE), the driver polls
+the `Console` process from an interrupt, so a frame is served when it
+arrives and the timer is the fallback.  The nRF54L's driver reports a byte
+queued into an empty ring.  The MSP430's, whose ring a DMA channel fills,
+reports once a burst's last byte is in the ring, and at each start bit
+while the ring is half full.  The process sets the hook when it starts and
+clears it when it ends.
 
 ## Decoder rules that must not change
 

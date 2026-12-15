@@ -19,7 +19,7 @@
 #if defined(TIKU_CONSOLE_JTAG)
 #include "tiku_usb_serial_jtag.h"
 #endif
-
+#define CONSOLE_CARRIER ((TIKU_IPC_CONSOLE_ENABLE + 0) || (TIKU_PEER_ON_CONSOLE + 0))
 #if defined(TIKU_CONSOLE_USB)
 #if defined(PLATFORM_NORDIC)
 #include <arch/nordic/tiku_usb_cdc_arch.h>
@@ -27,7 +27,7 @@
 #include <arch/arm-rp2350/tiku_usb_cdc_arch.h>
 #endif
 #endif
-#if !TIKU_SHELL_ENABLE || (TIKU_IPC_CONSOLE_ENABLE + 0)
+#if !TIKU_SHELL_ENABLE || CONSOLE_CARRIER
 #include <kernel/process/tiku_process.h>
 #include <kernel/timers/tiku_timer.h>
 #endif
@@ -92,7 +92,7 @@ static struct {
 /* THE PUMP WITHOUT A SHELL                                                  */
 /*---------------------------------------------------------------------------*/
 
-#if !TIKU_SHELL_ENABLE || (TIKU_IPC_CONSOLE_ENABLE + 0)
+#if !TIKU_SHELL_ENABLE || CONSOLE_CARRIER
 
 /*
  * A registered listener starts this process without a shell or with the IPC
@@ -102,6 +102,23 @@ static struct {
 static struct tiku_timer pump_timer;
 
 TIKU_PROCESS(tiku_console_process, "Console");
+
+/* The wire is the UART and its driver reports received bytes from an
+ * interrupt: the pump runs on that report, and the timer is what remains
+ * for a wire a test installed or a byte the report missed. */
+#if defined(TIKU_UART_HAS_RX_HOOK) && !defined(TIKU_CONSOLE_JTAG) && \
+    !(defined(TIKU_CONSOLE_USB) && !defined(TIKU_CONSOLE_BOTH))
+#define CONSOLE_RX_HOOK 1
+
+/** @brief In an interrupt of the UART driver: bytes wait, so poll the pump. */
+static void
+rx_arrived(void)
+{
+    tiku_process_poll(&tiku_console_process);
+}
+#else
+#define CONSOLE_RX_HOOK 0
+#endif
 
 /** @brief Whether anyone would take what the wire carries. */
 static uint8_t
@@ -122,7 +139,8 @@ service(void)
 
 /**
  * @brief The pump: drain the wire every TIKU_CONSOLE_POLL_TICKS and on a
- *        poll, until no one listens.
+ *        poll, until no one listens.  A UART that reports received bytes
+ *        polls it for the time it runs.
  */
 TIKU_PROCESS_THREAD(tiku_console_process, ev, data)
 {
@@ -130,6 +148,11 @@ TIKU_PROCESS_THREAD(tiku_console_process, ev, data)
 
     TIKU_PROCESS_BEGIN();
     tiku_timer_set_event(&pump_timer, TIKU_CONSOLE_POLL_TICKS);
+#if CONSOLE_RX_HOOK
+    /* The poll takes the bytes that came before the hook was set. */
+    tiku_uart_rx_hook(rx_arrived);
+    tiku_process_poll(&tiku_console_process);
+#endif
     while (listening()) {
         TIKU_PROCESS_WAIT_EVENT();
         if (ev == TIKU_EVENT_TIMER) {
@@ -141,6 +164,9 @@ TIKU_PROCESS_THREAD(tiku_console_process, ev, data)
         }
         service();
     }
+#if CONSOLE_RX_HOOK
+    tiku_uart_rx_hook((void (*)(void))0);
+#endif
     tiku_timer_stop(&pump_timer);
     TIKU_PROCESS_END();
 }
@@ -496,7 +522,7 @@ sort_byte(uint8_t b)
 static uint8_t  inject_ring[INJECT_CAP];
 static uint16_t inject_head, inject_tail;
 static uint8_t  from_inject;
-#if TIKU_SHELL_ENABLE && (TIKU_IPC_CONSOLE_ENABLE + 0)
+#if TIKU_SHELL_ENABLE && CONSOLE_CARRIER
 static uint8_t inject_origin[INJECT_CAP / 8u];
 #endif
 
@@ -512,7 +538,7 @@ tiku_console_inject(const uint8_t *bytes, size_t len)
             break;
         }
         inject_ring[inject_head] = bytes[i];
-#if TIKU_SHELL_ENABLE && (TIKU_IPC_CONSOLE_ENABLE + 0)
+#if TIKU_SHELL_ENABLE && CONSOLE_CARRIER
         inject_origin[inject_head / 8u] |= (uint8_t)(1u << (inject_head % 8u));
 #endif
         inject_head = next;
@@ -522,7 +548,7 @@ tiku_console_inject(const uint8_t *bytes, size_t len)
 
 void tiku_console_inject_clear(void)
 {
-#if TIKU_SHELL_ENABLE && (TIKU_IPC_CONSOLE_ENABLE + 0)
+#if TIKU_SHELL_ENABLE && CONSOLE_CARRIER
     uint16_t read=inject_tail,write=inject_tail;
     while(read!=inject_head){
         if(!(inject_origin[read/8u]&(1u<<(read%8u)))){
@@ -550,7 +576,7 @@ tiku_console_getc(void)
     if (inject_head != inject_tail) {
         uint8_t c = inject_ring[inject_tail];
 
-#if TIKU_SHELL_ENABLE && (TIKU_IPC_CONSOLE_ENABLE + 0)
+#if TIKU_SHELL_ENABLE && CONSOLE_CARRIER
         from_inject = (uint8_t)((inject_origin[inject_tail / 8u] >> (inject_tail % 8u)) & 1u);
 #else
         from_inject = 1u;
@@ -595,14 +621,14 @@ tiku_console_pump(void)
     }
     while (wire->rx_ready()) {
         int ch;
-#if TIKU_SHELL_ENABLE && (TIKU_IPC_CONSOLE_ENABLE + 0)
+#if TIKU_SHELL_ENABLE && CONSOLE_CARRIER
         if (!text_fn && (uint16_t)((inject_head+1u)%INJECT_CAP) == inject_tail) break;
 #endif
         ch = wire->getc();
         if (ch < 0) break;
         if (!sort_byte((uint8_t)ch)) {
             if (text_fn) (void)text_fn(text_ctx,ch);
-#if TIKU_SHELL_ENABLE && (TIKU_IPC_CONSOLE_ENABLE + 0)
+#if TIKU_SHELL_ENABLE && CONSOLE_CARRIER
             else {
                 inject_ring[inject_head] = (uint8_t)ch;
                 inject_origin[inject_head / 8u] &= (uint8_t)~(1u << (inject_head % 8u));

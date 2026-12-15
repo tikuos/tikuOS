@@ -25,6 +25,7 @@
 #include "kernel/memory/tiku_reclaim_internal.h"
 #include "../timers/tiku_htimer.h"
 #include <hal/tiku_cpu.h>
+#include <hal/tiku_cpu_cores.h>           /* idle without the cores' lock */
 #include <kernel/cpu/tiku_hang.h>          /* check-in watchdog heartbeat */
 #include <kernel/memory/tiku_nvm_sync.h>   /* interval sync points */
 #include <kernel/energy/tiku_energy.h>       /* energy waiters */
@@ -102,7 +103,16 @@ uint8_t tiku_sched_run_once(void)
     tiku_ipc_progress(TIKU_IPC_PROGRESS_BUDGET);
 #endif
     tiku_energy_watcher_poll();
+#if defined(TIKU_THREADS_ENABLE) && TIKU_THREADS_ENABLE
+    {
+        /* Workers' calls into the kernel run between processes. */
+        uint8_t called = tiku_thread_call_service();
+
+        return (uint8_t)(tiku_process_run() | called);
+    }
+#else
     return tiku_process_run();
+#endif
 }
 
 #if TIKU_IPC_ENABLE
@@ -232,7 +242,7 @@ void tiku_sched_loop(void)
 
                 idle_count++;
                 if (idle_hook != (tiku_sched_idle_hook_t)0) {
-                    idle_hook();
+                    tiku_atomic_idle(idle_hook);
                 }
                 if (stretched) {
                     tiku_clock_tickless_end();
@@ -263,6 +273,12 @@ uint8_t tiku_sched_has_pending(void)
     if (tiku_timer_work_pending()) {
         return 1;
     }
+
+#if defined(TIKU_THREADS_ENABLE) && TIKU_THREADS_ENABLE
+    if (tiku_thread_call_pending()) {
+        return 1;
+    }
+#endif
 
     return 0;
 }
@@ -297,6 +313,7 @@ void tiku_sched_notify(void)
 #if defined(TIKU_THREADS_ENABLE) && TIKU_THREADS_ENABLE
     /* A spinning worker is displaced only by this wake, timer or no timer. */
     tiku_thread_kernel_wake();
+    tiku_thread_tick();
 #endif
 }
 

@@ -30,6 +30,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SKIP_DIRS = {"build", ".git"}
 NESTED = {"drivers", "TikuBench", "tikukits", "hygiene"}
 SKIP_PATHS = ("arch/ambiq/cmsis", "arch/nordic/mdk", "third_party/opus/",
+              "third_party/renesas-rsip/",
               # This file quotes the banned patterns in order to define them.
               "tools/check_comment_style.py")
 

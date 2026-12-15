@@ -1,0 +1,143 @@
+/*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
+ * Authors: Ambuj Varshney <ambuj@tiku-os.org>
+ *
+ * tiku_board_tikucomputer_apollo.h - the Apollo510 of TikuComputer-Apollo 0.1.
+ *
+ * The board's compute processor, an AP510NFA beside an always-on
+ * MSP430FR5994.  Every pad is 1.8 V and reaches the MSP430 side through level
+ * translators.  The 32.768 kHz crystal is not fitted.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#ifndef TIKU_BOARD_TIKUCOMPUTER_APOLLO_H_
+#define TIKU_BOARD_TIKUCOMPUTER_APOLLO_H_
+
+#include <arch/ambiq/tiku_gpio_arch.h>
+
+/*---------------------------------------------------------------------------*/
+/* BOARD IDENTIFICATION                                                      */
+/*---------------------------------------------------------------------------*/
+
+/** @brief Human-readable board name. */
+#define TIKU_BOARD_NAME             "TikuComputer-Apollo (Apollo510)"
+
+/*---------------------------------------------------------------------------*/
+/* CLOCKS                                                                    */
+/*---------------------------------------------------------------------------*/
+
+/**
+ * @brief 0: no 32.768 kHz crystal.  The system timer counts the internal
+ *        oscillator, divided to 32,787 Hz (arch/ambiq/tiku_htimer_arch.c).
+ */
+#define TIKU_BOARD_STIMER_XTAL      0
+
+/*---------------------------------------------------------------------------*/
+/* LED                                                                       */
+/*---------------------------------------------------------------------------*/
+
+/**
+ * @name LED D1 (green), on pad 43 through a level translator, active high.
+ * TIKU_BOARD_LEDn counts from 1 and backs /dev/led(n-1).
+ * @{
+ */
+#define TIKU_BOARD_LED_COUNT        1
+#define TIKU_BOARD_LED1_PIN         43U
+#define TIKU_BOARD_LED1_INIT()      tiku_ambiq_gpio_init_output(TIKU_BOARD_LED1_PIN)
+#define TIKU_BOARD_LED1_ON()        tiku_ambiq_gpio_set(TIKU_BOARD_LED1_PIN, 1)
+#define TIKU_BOARD_LED1_OFF()       tiku_ambiq_gpio_set(TIKU_BOARD_LED1_PIN, 0)
+#define TIKU_BOARD_LED1_TOGGLE()    tiku_ambiq_gpio_toggle(TIKU_BOARD_LED1_PIN)
+/** @} */
+
+/*---------------------------------------------------------------------------*/
+/* CONSOLE UART                                                              */
+/*---------------------------------------------------------------------------*/
+
+/*
+ * The console is RTT by default (the Makefile's choice for this board) and
+ * uses no pads.  A build with TIKU_CONSOLE=uart puts it on UART1, which the
+ * board brings to J5 at 3.3 V: TX on pad 66, RX on pad 68, FUNCSEL 5.
+ */
+#define TIKU_BOARD_UART_TX_PIN      66U     /**< UART1 TX pad, J5 pin 1. */
+#define TIKU_BOARD_UART_RX_PIN      68U     /**< UART1 RX pad, J5 pin 2. */
+#define TIKU_BOARD_UART_PIN_FUNCSEL 5U      /**< FUNCSEL for pads 66/68. */
+/** @brief Empty: the UART driver muxes the console pads itself. */
+#define TIKU_BOARD_UART_PINS_INIT() do { } while (0)
+
+/*---------------------------------------------------------------------------*/
+/* BUTTONS                                                                   */
+/*---------------------------------------------------------------------------*/
+
+/**
+ * @name Buttons
+ * The board has none: INIT does nothing and PRESSED returns 0.
+ * @{
+ */
+#define TIKU_BOARD_BTN1_INIT()      do { } while (0)
+#define TIKU_BOARD_BTN1_PRESSED()   (0)
+#define TIKU_BOARD_BTN2_INIT()      do { } while (0)
+#define TIKU_BOARD_BTN2_PRESSED()   (0)
+/** @} */
+
+/*---------------------------------------------------------------------------*/
+/* BIT-BANG PIN                                                              */
+/*---------------------------------------------------------------------------*/
+
+/**
+ * @brief Default bit-bang pad for the tiku_bitbang demo: port 4 pin 1.
+ *
+ * The (port, pin) GPIO API maps to pad (port - 1) * 8 + pin, so this is pad
+ * 25, on J12.  Override either value from the build.
+ */
+#ifndef TIKU_BOARD_BSCAT_PORT
+#define TIKU_BOARD_BSCAT_PORT       4U   /**< Port 4 -> pad base 24. */
+#endif
+#ifndef TIKU_BOARD_BSCAT_PIN
+#define TIKU_BOARD_BSCAT_PIN        1U   /**< pin 1 -> pad 25. */
+#endif
+
+/*---------------------------------------------------------------------------*/
+/* BUS GATES                                                                 */
+/*---------------------------------------------------------------------------*/
+
+/*
+ * The portable ADC and I2C layers build when their gate macro is defined,
+ * whatever its value.  This port's ADC driver works; its I2C and 1-Wire
+ * drivers touch no hardware, and their init calls return -1.  No Ambiq code
+ * reads the 1-Wire, I2C0 or SPI0 pad macros.
+ */
+/** @brief ADC driver is available. */
+#define TIKU_BOARD_ADC_AVAILABLE    1
+/** @brief I2C gate: defined, so the I2C bus API builds on the stub driver. */
+#define TIKU_BOARD_I2C_BRW_100K     1
+/** @brief No 1-Wire bus: /dev/sensors carries no ds18b20 node. */
+#define TIKU_BOARD_OW_AVAILABLE     0
+/** @brief 1-Wire pad (unused). */
+#define TIKU_BOARD_OW_PIN           13U
+
+/** @brief I2C0 SDA pad (unused). */
+#define TIKU_BOARD_I2C0_SDA_PIN     0U
+/** @brief I2C0 SCL pad (unused). */
+#define TIKU_BOARD_I2C0_SCL_PIN     1U
+
+/** @brief SPI0 MISO pad (unused). */
+#define TIKU_BOARD_SPI0_MISO_PIN    2U
+/** @brief SPI0 SCK pad (unused). */
+#define TIKU_BOARD_SPI0_SCK_PIN     3U
+/** @brief SPI0 MOSI pad (unused). */
+#define TIKU_BOARD_SPI0_MOSI_PIN    4U
+
+/*---------------------------------------------------------------------------*/
+/* PARTS NOT FITTED                                                          */
+/*---------------------------------------------------------------------------*/
+
+/*
+ * The board wires no eMMC, PSRAM, NOR flash or USB.  This header defines none
+ * of their pad blocks, and the Makefile refuses their drivers for this board.
+ */
+
+#endif /* TIKU_BOARD_TIKUCOMPUTER_APOLLO_H_ */

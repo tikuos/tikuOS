@@ -17,8 +17,18 @@
 #include "tiku_boot_vfs.h"
 #include <kernel/vfs/tiku_vfs_tree.h>
 #include <kernel/drivers/tiku_drv_registry.h>
+#ifdef TIKU_APPLICATION_HEADER
+#include TIKU_APPLICATION_HEADER
+#endif
 #if (TIKU_IPC_ENABLE + 0)
 #include <kernel/vfs/tree/tiku_vfs_tree_ipc.h>
+#if (TIKU_PEER_ENABLE + 0)
+#include <services/peer/tiku_peer_vfs.h>
+#include <services/peer/tiku_peer_mount.h>
+#endif
+#endif
+#if (TIKU_MAILBOX_ENABLE + 0)
+#include <services/mailbox/tiku_mailbox_vfs.h>
 #endif
 #if TIKU_SHELL_ENABLE
 #include <shell/tiku_shell_vfs.h>
@@ -38,6 +48,9 @@
 #if TIKU_MEDIA_FS_ENABLE
 #include <services/storage/tiku_media_vfs.h>
 #endif
+#if TIKU_MIC_ENABLE
+#include <services/audio/tiku_mic_vfs.h>
+#endif
 #if TIKU_APPL_GUI
 #include "tiku_gui.h"
 #include "tiku_draw.h"
@@ -50,13 +63,30 @@
  */
 static int assemble(void)
 {
-    tiku_vfs_boot_node_t nodes[TIKU_VFS_BOOT_NODES_MAX];
+    tiku_vfs_boot_node_t nodes[TIKU_VFS_BOOT_NODES_MAX
+#ifdef TIKU_APPLICATION_HEADER
+        + 1u
+#endif
+    ];
     tiku_vfs_tree_config_t config = {0};
 
     config.nodes = nodes;
 #if (TIKU_IPC_ENABLE + 0)
     nodes[config.node_count++] = (tiku_vfs_boot_node_t){
         "/sys", tiku_vfs_tree_ipc_get()
+    };
+#endif
+#if (TIKU_PEER_ENABLE + 0)
+    nodes[config.node_count++] = (tiku_vfs_boot_node_t){
+        "/sys", tiku_peer_vfs_get()
+    };
+    nodes[config.node_count++] = (tiku_vfs_boot_node_t){
+        "/", tiku_peer_mount_get()
+    };
+#endif
+#if (TIKU_MAILBOX_ENABLE + 0)
+    nodes[config.node_count++] = (tiku_vfs_boot_node_t){
+        "/", tiku_mailbox_vfs_get()
     };
 #endif
 #if TIKU_SHELL_ENABLE
@@ -93,6 +123,15 @@ static int assemble(void)
 #if TIKU_MEDIA_FS_ENABLE
     nodes[config.node_count++] = (tiku_vfs_boot_node_t){"/", tiku_media_vfs_files()};
     nodes[config.node_count++] = (tiku_vfs_boot_node_t){"/sys", tiku_media_vfs_status()};
+#endif
+#if TIKU_MIC_ENABLE
+    nodes[config.node_count++] = (tiku_vfs_boot_node_t){"/dev", tiku_mic_vfs_dev()};
+    nodes[config.node_count++] = (tiku_vfs_boot_node_t){"/sys", tiku_mic_vfs_sys()};
+#endif
+#ifdef TIKU_APPLICATION_HEADER
+    nodes[config.node_count++] = (tiku_vfs_boot_node_t){
+        "/", tiku_application_vfs_get()
+    };
 #endif
     return tiku_vfs_tree_init(&config);
 }

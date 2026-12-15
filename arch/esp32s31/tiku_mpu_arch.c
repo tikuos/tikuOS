@@ -115,6 +115,18 @@ void tiku_mpu_arch_init_segments(void)
     TIKU_S31_MPU_CSR_WRITE_ADDR(0xBD2, (uint32_t)(uintptr_t)__uninit_end >> 2);
     tiku_mpu_arch_set_sam(TIKU_MPU_DEFAULT_SAM);
 }
+#if defined(TIKU_CPU_CORES) && TIKU_CPU_CORES > 1
+void tiku_s31_mpu_core_init(void)
+{
+    if (!control) {
+        return;
+    }
+    TIKU_S31_MPU_CSR_ZERO2(0xBC2, 0xBC1);
+    TIKU_S31_MPU_CSR_WRITE_ADDR(0xBD1, (uint32_t)(uintptr_t)__uninit_start >> 2);
+    TIKU_S31_MPU_CSR_WRITE_ADDR(0xBD2, (uint32_t)(uintptr_t)__uninit_end >> 2);
+    TIKU_S31_MPU_CSR_WRITE(0xBC2, PMA_TOR | PMA_EN | PMA_R | PMA_NONCACHEABLE);
+}
+#endif
 void tiku_mpu_arch_set_default_protection(void)
 {
     tiku_mpu_arch_set_sam(TIKU_MPU_DEFAULT_SAM);

@@ -45,6 +45,13 @@ struct tiku_nvm_backend;
  *         mode.  Idempotent. */
 void tiku_ra8p1_xflash_init(void);
 
+#if (TIKU_RA8P1_NOR_DATA + 0)
+/** @brief Select the SPI clock from PLL1P (fast) or MOCO while PLL1P changes. */
+int tiku_ra8p1_xflash_spi_clock(int fast);
+/** @brief Discard prefetched mapped reads after a successful erase or program. */
+int tiku_ra8p1_xflash_refresh(void);
+#endif
+
 /**
  * @brief Issue one manual-command transaction.
  *

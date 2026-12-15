@@ -29,6 +29,10 @@
 #endif
 #if (TIKU_BT_HOST + 0)
 #include <interfaces/bluetooth/tiku_bt.h>  /* /sys/bt, /sys/radio/backend */
+#include <string.h>                        /* memcmp: /sys/bt/scan write  */
+#endif
+#if (TIKU_HAS_154_LISTEN + 0)
+#include "tiku_vfs_tree_radio154.h"        /* /sys/radio/154              */
 #endif
 #if (TIKU_HAS_COPROC + 0)
 #include "tiku_vfs_tree_coproc.h"
@@ -70,6 +74,13 @@
 #include "tiku_vfs_tree_usb.h"
 #endif
 #include "tiku_vfs_tree_watch.h"
+#include <hal/tiku_cpu_cores.h>
+#if TIKU_CPU_CORES > 1 && (TIKU_THREADS_ENABLE + 0)
+#include <kernel/threads/tiku_thread.h>   /* /sys/cpu/online, core1/ */
+#define SYS_CPU_CORES 1
+#else
+#define SYS_CPU_CORES 0
+#endif
 #include "tiku.h"
 #include <kernel/timers/tiku_clock.h>
 #include <kernel/cpu/tiku_common.h>
@@ -275,7 +286,9 @@ nvm_writes_read(char *buf, size_t max)
 #if TIKU_NVM_SYNC_ENABLE
 /**
  * @brief Read handler for /sys/mem/sync: the syncs since boot, the last
- *        one's reason, then each hook's interval in seconds a line.
+ *        one's reason, the supply warning's level in mV (0 when none is
+ *        armed), then each hook's interval in seconds a line, tagged
+ *        power-fail where the warning runs it.
  */
 static int
 mem_sync_read(char *buf, size_t max)
@@ -284,13 +297,16 @@ mem_sync_read(char *buf, size_t max)
     size_t at;
     int n;
 
-    n = snprintf(buf, max, "syncs\t%lu\nlast\t%s\n",
+    n = snprintf(buf, max, "syncs\t%lu\nlast\t%s\nwarning_mv\t%u\n",
                  (unsigned long)tiku_nvm_sync_count(),
-                 tiku_nvm_sync_reason_name(tiku_nvm_sync_last()));
+                 tiku_nvm_sync_reason_name(tiku_nvm_sync_last()),
+                 (unsigned)tiku_nvm_sync_warning_mv());
     at = (n > 0) ? (size_t)n : 0u;
     for (h = tiku_nvm_sync_hooks(); h != NULL; h = h->next) {
         n = snprintf(buf + (at < max ? at : max), at < max ? max - at : 0u,
-                     "%s\t%lu\n", h->name, (unsigned long)h->every_s);
+                     "%s\t%lu%s\n", h->name, (unsigned long)h->every_s,
+                     (h->on_power_fail && tiku_nvm_sync_warning_mv() != 0u)
+                         ? "\tpower-fail" : "");
         at += (n > 0) ? (size_t)n : 0u;
     }
     return (int)at;
@@ -835,6 +851,52 @@ static int cpu_mode_read(char *buf, size_t max)
     return snprintf(buf, max, "%s\n", tiku_cpu_freq_change_mode());
 }
 
+#if SYS_CPU_CORES
+/** @brief Read handler for /sys/cpu/cores: the main cores built in. */
+static int cpu_cores_read(char *buf, size_t max)
+{
+    return snprintf(buf, max, "%u\n", (unsigned)TIKU_CPU_CORES);
+}
+
+/** @brief Read handler for /sys/cpu/online: the cores chosen for workers,
+ *         in use from the first worker start. */
+static int cpu_online_read(char *buf, size_t max)
+{
+    return snprintf(buf, max, "%u\n", (unsigned)tiku_thread_cores_chosen());
+}
+
+/** @brief Take one core count 1..cores into use and keep it for the next
+ *         boot. */
+static int cpu_online_write(const char *buf, size_t len)
+{
+    if (len && buf[len - 1] == '\n') len--;
+    if (len != 1 || buf[0] < '1' || buf[0] > (char)('0' + TIKU_CPU_CORES)) {
+        return -1;
+    }
+    return tiku_thread_online_save((uint8_t)(buf[0] - '0'));
+}
+
+/** @brief Read handler for /sys/cpu/core1/state: off, idle or run. */
+static int cpu_core1_state_read(char *buf, size_t max)
+{
+    static const char *const names[] = { "off", "idle", "run" };
+
+    return snprintf(buf, max, "%s\n", names[tiku_thread_core_state(1u)]);
+}
+
+/** @brief Read handler for /sys/cpu/core1/cycles: cycles spent on workers. */
+static int cpu_core1_cycles_read(char *buf, size_t max)
+{
+    return snprintf(buf, max, "%llu\n", tiku_thread_core_cycles(1u));
+}
+
+/** /sys/cpu/core1 directory table */
+static const tiku_vfs_node_t sys_cpu_core1_children[] = {
+    { "state",  TIKU_VFS_FILE, cpu_core1_state_read,  NULL, NULL, 0 },
+    { "cycles", TIKU_VFS_FILE, cpu_core1_cycles_read, NULL, NULL, 0 },
+};
+#endif
+
 #if defined(PLATFORM_NORDIC) || defined(PLATFORM_RP2350) || \
     defined(PLATFORM_AMBIQ) || defined(PLATFORM_MSP430) || \
     defined(PLATFORM_STM32N6) || defined(PLATFORM_RA8P1) || \
@@ -1242,6 +1304,13 @@ static const tiku_vfs_node_t sys_cpu_children[] = {
     { "freq_target", TIKU_VFS_FILE, cpu_target_read, CPU_TARGET_WRITE,
       NULL, 0, &desc_freq, NULL, TIKU_VFS_CAP_SYS },
     { "freq_change_mode", TIKU_VFS_FILE, cpu_mode_read, NULL, NULL, 0 },
+#if SYS_CPU_CORES
+    { "cores", TIKU_VFS_FILE, cpu_cores_read, NULL, NULL, 0 },
+    { "online", TIKU_VFS_FILE, cpu_online_read, cpu_online_write, NULL, 0,
+      NULL, NULL, TIKU_VFS_CAP_SYS },
+    { "core1", TIKU_VFS_DIR, NULL, NULL, sys_cpu_core1_children,
+      sizeof sys_cpu_core1_children / sizeof sys_cpu_core1_children[0] },
+#endif
 };
 
 /** /sys/sched directory table */
@@ -1558,7 +1627,13 @@ radio_caps_read(char *buf, size_t max)
 #endif
 }
 
+#endif /* TIKU_HAS_BLE_ADV */
+
+#if (TIKU_HAS_BLE_ADV + 0) || (TIKU_HAS_154_LISTEN + 0)
+/* /sys/radio: the broadcast facade's files where the build has it, and the
+ * 802.15.4 radio's under 154 where its PHY listens in the background. */
 static const tiku_vfs_node_t sys_radio_children[] = {
+#if (TIKU_HAS_BLE_ADV + 0)
     { "beacon",  TIKU_VFS_FILE, radio_beacon_read, radio_beacon_write,
       NULL, 0 },
     { "bursts",  TIKU_VFS_FILE, radio_bursts_read,  NULL, NULL, 0 },
@@ -1569,8 +1644,13 @@ static const tiku_vfs_node_t sys_radio_children[] = {
     { "scan",    TIKU_VFS_FILE, radio_scan_read,    NULL, NULL, 0 },
     { "txpower", TIKU_VFS_FILE, radio_txpower_read, radio_txpower_write,
       NULL, 0 },
+#endif
+#if (TIKU_HAS_154_LISTEN + 0)
+    { "154",     TIKU_VFS_DIR,  NULL, NULL, tiku_vfs_tree_radio154_children,
+      TIKU_VFS_TREE_RADIO154_NCHILD },
+#endif
 };
-#endif /* TIKU_HAS_BLE_ADV */
+#endif
 
 #if (TIKU_BT_HOST + 0)
 /*---------------------------------------------------------------------------*/
@@ -1646,12 +1726,64 @@ bt_power_write(const char *buf, size_t len)
 }
 #endif
 
-/** @brief Read handler for /sys/bt/scan: devices=N, the scan cache's count. */
+/**
+ * @brief Read handler for /sys/bt/scan: devices=N, the scan cache's count,
+ *        then each device's address, address type, RSSI in dBm and name.
+ * @return The length of the text kept in @p buf, at most @p max - 1, not
+ *         its full length
+ */
 static int
 bt_scan_read(char *buf, size_t max)
 {
-    return snprintf(buf, max, "devices=%u\n",
-                    tiku_bt_is_ready() ? (unsigned)tiku_bt_scan_count() : 0u);
+    tiku_bt_scan_entry_t e;
+    uint8_t n = tiku_bt_is_ready() ? tiku_bt_scan_count() : 0u;
+    uint8_t i;
+    size_t  at = (size_t)snprintf(buf, max, "devices=%u\n", (unsigned)n);
+    for (i = 0u; i < n && at < max && tiku_bt_scan_entry(i, &e); ++i) {
+        at = bt_put_addr(buf, max, at, e.addr);
+        if (at < max) {
+            int w = snprintf(buf + at, max - at, " %s %d%s%.*s\n",
+                             e.addr_type ? "random" : "public",
+                             (int)e.rssi_dbm, e.name_len ? " " : "",
+                             (int)e.name_len, e.name);
+            at += (w > 0) ? (size_t)w : 0u;
+        }
+    }
+    return (int)((at < max) ? at : max - 1u);
+}
+
+/**
+ * @brief Write handler for /sys/bt/scan: "on" starts an active scan, as
+ *        `bt scan` does, "on PREFIX" caches only the names that start with
+ *        PREFIX, and "off" stops it.
+ * @return 0, TIKU_VFS_EINVAL for another value, or TIKU_VFS_EIO when the
+ *         controller is off or refuses
+ */
+static int
+bt_scan_write(const char *buf, size_t len)
+{
+    char   prefix[TIKU_BT_SCAN_NAME_MAX + 1u];
+    size_t plen;
+
+    while (len > 0u && (buf[len - 1u] == '\n' || buf[len - 1u] == '\r')) {
+        --len;
+    }
+    if (len == 3u && memcmp(buf, "off", 3u) == 0) {
+        return (tiku_bt_scan_stop() == 0) ? 0 : TIKU_VFS_EIO;
+    }
+    if (len < 2u || memcmp(buf, "on", 2u) != 0 ||
+        (len > 2u && buf[2] != ' ')) {
+        return TIKU_VFS_EINVAL;
+    }
+    plen = (len > 3u) ? len - 3u : 0u;
+    if (plen > TIKU_BT_SCAN_NAME_MAX) {
+        return TIKU_VFS_EINVAL;
+    }
+    memcpy(prefix, buf + 3, plen);
+    prefix[plen] = '\0';
+    tiku_bt_scan_filter(prefix);
+    /* Active, 100 ms interval, 50 ms window, as `bt scan` asks. */
+    return (tiku_bt_scan_start(1u, 100u, 50u) == 0) ? 0 : TIKU_VFS_EIO;
 }
 
 /** @brief Read handler for /sys/bt/version: the controller's HCI and LMP
@@ -1741,7 +1873,8 @@ static const tiku_vfs_node_t sys_bt_children[] = {
 #else
     { "power",       TIKU_VFS_FILE, bt_power_read,       NULL, NULL, 0 },
 #endif
-    { "scan",        TIKU_VFS_FILE, bt_scan_read,        NULL, NULL, 0 },
+    { "scan",        TIKU_VFS_FILE, bt_scan_read, bt_scan_write, NULL, 0,
+      NULL, NULL, TIKU_VFS_CAP_HW },
     { "connections", TIKU_VFS_FILE, bt_connections_read, NULL, NULL, 0 },
     { "bonds",       TIKU_VFS_FILE, bt_bonds_read,       NULL, NULL, 0 },
     { "version",     TIKU_VFS_FILE, bt_version_read,     NULL, NULL, 0 },
@@ -2068,8 +2201,9 @@ static const tiku_vfs_node_t sys_children[] = {
 #if TIKU_CRYPTO_HW
     { "crypto",   TIKU_VFS_DIR,  NULL, NULL, sys_crypto_children, 3 },
 #endif
-#if (TIKU_HAS_BLE_ADV + 0)
-    { "radio",    TIKU_VFS_DIR,  NULL, NULL, sys_radio_children,  8 },
+#if (TIKU_HAS_BLE_ADV + 0) || (TIKU_HAS_154_LISTEN + 0)
+    { "radio",    TIKU_VFS_DIR,  NULL, NULL, sys_radio_children,
+      sizeof(sys_radio_children) / sizeof(sys_radio_children[0]) },
 #endif
 #if (TIKU_BT_HOST + 0)
     { "bt",       TIKU_VFS_DIR,  NULL, NULL, sys_bt_children,     7 },
@@ -2132,5 +2266,8 @@ tiku_vfs_tree_sys_init(void)
     /* New background-observer scan data notifies /sys/radio/scan, which
      * `watch` and the rules engine subscribe to. */
     tiku_ble_adv_set_scan_notify(radio_scan_notify_hook);
+#endif
+#if (TIKU_HAS_154_LISTEN + 0)
+    tiku_vfs_tree_radio154_init();
 #endif
 }

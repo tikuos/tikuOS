@@ -5,7 +5,7 @@
  *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
  *
- * tiku_crt_arch.S - CPU0 startup and integer/FPU worker context.
+ * tiku_crt_arch.S - CPU0 and CPU1 startup and integer/FPU worker context.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -72,6 +72,36 @@ tiku_s31_diagnostic_entry:
 .Lpark:
     wfi
     j .Lpark
+#if defined(TIKU_CPU_CORES) && TIKU_CPU_CORES > 1
+    /* CPU1's entry, which tiku_cpu_core_start() hands the ROM: WFI waits for
+     * interrupts (MEXSTATUS.WFFEN clear), the trap entry and FPU as CPU0,
+     * then its idle loop on its own stack. */
+    .section .text.core1_entry,"ax",@progbits
+    .global tiku_s31_core1_entry
+tiku_s31_core1_entry:
+    csrci mstatus, 8
+    .option push
+    .option norelax
+    la gp, __global_pointer$
+    .option pop
+    li t0, 0x10
+    csrc 0x7e1, t0
+    la sp, tiku_s31_core1_stack_end
+    la t0, .Ltrap
+    ori t0, t0, 3
+    csrw mtvec, t0
+    li t0, 0x6000
+    csrs mstatus, t0
+    csrw fcsr, zero
+    fence.i
+    tail tiku_s31_core1_main
+
+    .section .bss.core1_stack,"aw",@nobits
+    .balign 16
+tiku_s31_core1_stack:
+    .skip 2048
+tiku_s31_core1_stack_end:
+#endif
     .section .text.trap,"ax",@progbits
     .balign 64
 .Ltrap:

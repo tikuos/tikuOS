@@ -10,6 +10,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <stddef.h>
 #include <stdint.h>
 #include "tiku_cpu_common.h"
 #include "tiku_cpu_freq_boot_arch.h"
@@ -123,4 +124,31 @@ void tiku_cpu_esp32c61_restart(int by_watchdog) {
     }
     for (;;) {
     }
+}
+
+typedef uint32_t esp32c61_word_t __attribute__((__may_alias__));
+
+/**
+ * @brief Copy @p n bytes between disjoint ranges, using 32-bit word accesses
+ *        when both pointers are word-aligned so APB MMIO windows receive
+ *        word stores, and byte copies for tails or unaligned ranges.
+ * @return @p dst
+ */
+__attribute__((optimize("no-tree-loop-distribute-patterns")))
+void *memcpy(void *dst, const void *src, size_t n) {
+    uint8_t *p = (uint8_t *)dst;
+    const uint8_t *q = (const uint8_t *)src;
+
+    if ((((uintptr_t)p | (uintptr_t)q) & 3U) == 0U) {
+        while (n >= 4U) {
+            *(volatile esp32c61_word_t *)p = *(const volatile esp32c61_word_t *)q;
+            p += 4U;
+            q += 4U;
+            n -= 4U;
+        }
+    }
+    while (n-- > 0U) {
+        *p++ = *q++;
+    }
+    return dst;
 }

@@ -27,6 +27,9 @@
 /* Panel-clock divider (PANELCLK.DCDR) in the MOCO mode; the panel mode
  * uses 1.  7 is the vendor demo's value for this board. */
 #define GLCDC_PANEL_DCDR        7U
+#ifndef TIKU_RA8P1_PANEL_MAX_PIXEL_HZ
+#define TIKU_RA8P1_PANEL_MAX_PIXEL_HZ 0UL
+#endif
 
 /** @brief Bounded spin for the clock and enable handshakes. */
 #define GLCDC_WAIT_SPINS        1000000UL
@@ -42,6 +45,7 @@ static uint8_t glcdc_running;
 #define GLCDC_SRC_MOCO   0U
 #define GLCDC_SRC_PLL1P  1U
 static uint8_t glcdc_pixel_source;
+static uint8_t glcdc_panel_divisor;
 
 /**
  * @brief Open or close the write protection over the power-domain control.
@@ -84,8 +88,7 @@ glcdc_power_on(void)
 }
 
 /**
- * @brief Select LCDCLK through the documented handshake: MOCO undivided, or
- *        PLL1P / 4 when glcdc_pixel_source is GLCDC_SRC_PLL1P.
+ * @brief Select LCDCLK through the clock request and ready handshake.
  *
  * @note The clock stops while the request is asserted, so the write order is
  *       fixed: request, wait for ready, set source and divider, release.
@@ -96,6 +99,27 @@ static int
 glcdc_clock_moco(void)
 {
     uint32_t spins;
+#if TIKU_RA8P1_PANEL_MAX_PIXEL_HZ
+    uint32_t panel_clock = tiku_cpu_ra8p1_clock_get_hz();
+#endif
+    uint8_t shift = RA8P1_LCDCKDIV_4;
+
+    glcdc_panel_divisor = GLCDC_PANEL_DCDR;
+    if (glcdc_pixel_source == GLCDC_SRC_PLL1P) {
+        glcdc_panel_divisor = 1U;
+#if TIKU_RA8P1_PANEL_MAX_PIXEL_HZ
+        /* Keep LCDCLK within its 240 MHz limit before dividing the dot clock. */
+        shift = 0U;
+        while (panel_clock > 240000000UL) {
+            panel_clock >>= 1;
+            ++shift;
+        }
+        uint32_t div = (panel_clock + TIKU_RA8P1_PANEL_MAX_PIXEL_HZ - 1UL) /
+                       TIKU_RA8P1_PANEL_MAX_PIXEL_HZ;
+        if (div == 0U || div > 63U) return TIKU_GLCDC_ERR_INVALID;
+        glcdc_panel_divisor = (uint8_t)div;
+#endif
+    }
 
     glcdc_protect(1);
     TIKU_REG8(RA8P1_LCDCKCR) |= (uint8_t)RA8P1_LCDCKCR_SREQ;
@@ -110,9 +134,7 @@ glcdc_clock_moco(void)
     }
 
     if (glcdc_pixel_source == GLCDC_SRC_PLL1P) {
-        /* PLL1P follows the core rung, so this is only the panel rate at
-         * the 240 MHz rung: 240/4 = 60 MHz, and DCDR passes it through. */
-        TIKU_REG8(RA8P1_LCDCKDIVCR) = (uint8_t)RA8P1_LCDCKDIV_4;
+        TIKU_REG8(RA8P1_LCDCKDIVCR) = shift;
         TIKU_REG8(RA8P1_LCDCKCR) = (uint8_t)(RA8P1_LCDCKCR_SREQ |
                                              RA8P1_LCDCKCR_SEL_PLL1P);
         TIKU_REG8(RA8P1_LCDCKCR) = (uint8_t)RA8P1_LCDCKCR_SEL_PLL1P;
@@ -327,10 +349,10 @@ tiku_glcdc_arch_start(const tiku_glcdc_mode_t *mode, const void *fb)
      * is disabled, so it is disabled, set, then enabled. */
     TIKU_REG32(RA8P1_GLCDC_SYS_PANELCLK) = 0U;
     TIKU_REG32(RA8P1_GLCDC_SYS_PANELCLK) =
-        RA8P1_GLCDC_PANELCLK_DCDR(glcdc_pixel_source == GLCDC_SRC_PLL1P ? 1U : GLCDC_PANEL_DCDR) |
+        RA8P1_GLCDC_PANELCLK_DCDR(glcdc_panel_divisor) |
         RA8P1_GLCDC_PANELCLK_LCDCLK;
     TIKU_REG32(RA8P1_GLCDC_SYS_PANELCLK) =
-        RA8P1_GLCDC_PANELCLK_DCDR(glcdc_pixel_source == GLCDC_SRC_PLL1P ? 1U : GLCDC_PANEL_DCDR) |
+        RA8P1_GLCDC_PANELCLK_DCDR(glcdc_panel_divisor) |
         RA8P1_GLCDC_PANELCLK_LCDCLK | RA8P1_GLCDC_PANELCLK_EN;
 
     /* Everything above is staged; VEN commits it and clears itself.  SWRST
@@ -416,4 +438,17 @@ tiku_glcdc_arch_panel_start(const void *fb)
     tiku_cpu_ra8p1_delay_ms(120U);
     tiku_ra8p1_gpio_set(GLCDC_PANEL_BLEN_PORT, GLCDC_PANEL_BLEN_PIN, 1);
     return TIKU_GLCDC_OK;
+}
+
+int
+tiku_glcdc_arch_rebind_pending(void)
+{
+    return (TIKU_REG32(RA8P1_GLCDC_GR_VEN(1)) & RA8P1_GLCDC_GR_VEN_PVEN) != 0U;
+}
+
+void
+tiku_glcdc_arch_panel_stop(void)
+{
+    tiku_ra8p1_gpio_set(GLCDC_PANEL_BLEN_PORT, GLCDC_PANEL_BLEN_PIN, 0);
+    tiku_glcdc_arch_stop();
 }

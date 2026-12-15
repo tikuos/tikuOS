@@ -19,6 +19,7 @@
 #include "tiku_cache_arch.h"
 #include "tiku_irq_arch.h"
 #include "tiku_esp32p4_regs.h"
+#include <hal/tiku_cpu_cores.h>
 
 #define MAP_SPI0 0x5008c000u
 #define MAP_CLOCK (MAP_SPI0 + 0x14u)
@@ -71,6 +72,7 @@ int tiku_p4_mmap_init(void)
     if (tiku_p4_in_isr() || failed) return -1;
     if (mapped) return 0;
     if (!tiku_p4_cache_layout_ok() || tiku_p4_flash_init()) return -1;
+    tiku_cpu_cores_pause();
     state = TIKU_P4_IRQ_SAVE();
     TIKU_P4_MAP_SUSPEND();
     TIKU_P4_REG_WRITE(MAP_AXI, TIKU_P4_REG_READ(MAP_AXI) | MAP_CLOSE);
@@ -89,6 +91,7 @@ int tiku_p4_mmap_init(void)
         failed = 1;
     }
     TIKU_P4_IRQ_RESTORE(state);
+    tiku_cpu_cores_resume();
     return ok ? 0 : -1;
 }
 
@@ -98,6 +101,7 @@ int tiku_p4_mmap_shutdown(void)
     int ok;
     if (tiku_p4_in_isr() || failed) return -1;
     if (!mapped) return 0;
+    tiku_cpu_cores_pause();
     state = TIKU_P4_IRQ_SAVE();
     TIKU_P4_MAP_SUSPEND();
     TIKU_P4_REG_WRITE(MAP_AXI, TIKU_P4_REG_READ(MAP_AXI) | MAP_CLOSE);
@@ -106,6 +110,7 @@ int tiku_p4_mmap_shutdown(void)
     if (!ok) failed = 1;
     TIKU_P4_MAP_FENCE();
     TIKU_P4_IRQ_RESTORE(state);
+    tiku_cpu_cores_resume();
     return ok ? 0 : -1;
 }
 

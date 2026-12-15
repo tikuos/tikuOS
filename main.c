@@ -18,6 +18,9 @@
 
 #include "tiku.h"
 #include "boot/tiku_boot.h"
+#if TIKU_P4X_PSRAM_BOOT
+#include "boot/tiku_p4x_psram.h"
+#endif
 #include "kernel/scheduler/tiku_sched.h"
 
 #if TEST_ENABLE
@@ -29,9 +32,15 @@
 #endif
 
 #include "boot/tiku_boot_vfs.h"
+#ifdef TIKU_APPLICATION_HEADER
+#include TIKU_APPLICATION_HEADER
+#endif
 
 #if TIKU_DRV_WIFI_IPC_ENABLE && TIKU_KITS_NET_WIFI_ENABLE
 #include "tikukits/net/wifi/tiku_kits_net_wifi.h"
+#endif
+#if defined(PLATFORM_ESP32S31) && TIKU_S31_WIFI_ENABLE && TIKU_KITS_NET_WIFI_ENABLE
+#include "boot/tiku_boot_s31_net.h"
 #endif
 
 #if TIKU_SHELL_ENABLE
@@ -66,6 +75,9 @@ extern const char tiku_basic_embedded_src[];
  * @return 0, reached only after tiku_sched_stop() ends the scheduler loop
  */
 int main(void) {
+#if TIKU_P4X_PSRAM_BOOT
+  tiku_p4x_psram_boot();
+#else
   int ret;
 
   /* The watchdog goes off before any other init: on MSP430 it runs from
@@ -153,6 +165,11 @@ int main(void) {
 #if TIKU_DRV_WIFI_IPC_ENABLE && TIKU_KITS_NET_WIFI_ENABLE
   (void)tiku_kits_net_wifi_init();
 #endif
+#if defined(PLATFORM_ESP32S31) && TIKU_S31_WIFI_ENABLE && TIKU_KITS_NET_WIFI_ENABLE
+  /* The registry has initialised the radio driver; IPv4 follows the
+   * radio's station and access-point state from a process. */
+  tiku_boot_s31_net_start();
+#endif
 
 #if TEST_ENABLE
   test_run_all();
@@ -164,6 +181,13 @@ int main(void) {
 
 #if TIKU_APPS_ENABLE
   MAIN_PRINTF("App mode active\n");
+#endif
+
+#ifdef TIKU_APPLICATION_HEADER
+  ret = tiku_application_start();
+  MAIN_PRINTF("Application started: %d\n", ret);
+#endif
+
 #endif
 
   /* The scheduler loop dispatches events and runs the processes. */

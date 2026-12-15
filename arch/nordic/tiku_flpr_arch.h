@@ -319,6 +319,37 @@ uint32_t tiku_flpr_arch_dle_max(void);
  *         conn_events at the switch. */
 uint32_t tiku_flpr_arch_conn_phy(uint32_t *at_evt);
 
+/** @brief Ask the FLPR to update the link's PHY to one of @p want (HCI
+ *         mask: bit 0 1M, 1 2M, 2 Coded); tiku_flpr_arch_phy_done() then
+ *         counts its end. */
+void tiku_flpr_arch_phy_request(uint32_t want);
+
+/** @brief Ask the FLPR to update the link to @p interval (1.25 ms units),
+ *         @p latency (events) and @p timeout (10 ms units): as central it
+ *         indicates them, as peripheral it asks the central. */
+void tiku_flpr_arch_cu_request(uint32_t interval, uint32_t latency,
+                               uint32_t timeout);
+
+/** @brief Connection updates applied or refused so far; @p status (may be
+ *         NULL) gets the last one's, 0 or an HCI error code. */
+uint32_t tiku_flpr_arch_cu_done(uint32_t *status);
+
+/** @brief Ask the FLPR to send LL_LENGTH_REQ offering to send @p octets
+ *         (27 to TIKU_FLPR_DLE_MAX_OCTETS) a PDU. */
+void tiku_flpr_arch_len_request(uint32_t octets);
+
+/** @brief Data length changes so far; @p tx and @p rx (may be NULL) get the
+ *         octets a PDU carries each way now. */
+uint32_t tiku_flpr_arch_len_done(uint32_t *tx, uint32_t *rx);
+
+/** @brief The PHYs (HCI mask, 0 for all) a link takes until the host asks
+ *         for others on it. */
+void tiku_flpr_arch_phy_allow(uint32_t mask);
+
+/** @brief PHY updates ended or switched so far; @p status (may be NULL)
+ *         gets the last one's, 0 or an HCI error code. */
+uint32_t tiku_flpr_arch_phy_done(uint32_t *status);
+
 /** @brief PHY-switch telemetry: MODE read back at the switch, and ADDRESS
  *         and CRCOK events caught off the 1M PHY.  Any pointer may be NULL. */
 void tiku_flpr_arch_conn_phy_diag(uint32_t *mode, uint32_t *addr,

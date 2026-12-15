@@ -61,6 +61,8 @@
  */
 #if defined(TIKU_BOARD_TIKU_BARE)
 #include <arch/ambiq/boards/tiku_board_tiku_bare.h>
+#elif defined(TIKU_BOARD_TIKUCOMPUTER_APOLLO)
+#include <arch/ambiq/boards/tiku_board_tikucomputer_apollo.h>
 #elif defined(TIKU_BOARD_APOLLO510B_EVB)
 #include <arch/ambiq/boards/tiku_board_apollo510b_evb.h>
 #elif defined(TIKU_BOARD_APOLLO4P_EVB)

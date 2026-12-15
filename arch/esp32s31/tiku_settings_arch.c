@@ -11,6 +11,7 @@
  */
 #include "tiku_settings_arch.h"
 #include "tiku_settings_internal.h"
+#include "tiku_storage_arch.h"
 #include <kernel/memory/tiku_nvm_mirror.h>
 #include <stdint.h>
 #include <string.h>
@@ -31,17 +32,22 @@ static int enter(void)
     busy = 1;
     return 0;
 }
-/** @brief Require the reservation to lie outside every declared flash partition. */
+/** @brief Require the reservation to lie inside the flash and outside every declared
+ *  flash partition but the TikuOS layout's tiku_radio, which declares it. */
 static int reservation(void)
 {
-    if (tiku_s31_settings_io(0, 0x8000, scratch, sizeof scratch)) return -1;
+    if (tiku_s31_flash_extent() || tiku_s31_settings_io(0, 0x8000, scratch, sizeof scratch))
+        return -1;
     unsigned partitions = 0;
     for (unsigned i = 0; i < 0xc00 / 4; i += 8) {
         unsigned magic = scratch[i] & 0xffffu;
         if (magic == 0xffffu || magic == 0xebebu) return partitions ? 0 : -1;
         if (magic != 0x50aau) return -1;
         uint32_t start = scratch[i + 1], size = scratch[i + 2];
-        if (!size || start > SETTINGS_BASE || size > SETTINGS_BASE - start) return -1;
+        /* tiku_radio: type 0x40, subtype 0x01, exactly these two sectors. */
+        int radio = (scratch[i] >> 16) == 0x0140u && start == SETTINGS_BASE &&
+                    size == 2u * SECTOR_BYTES;
+        if (!radio && (!size || start > SETTINGS_BASE || size > SETTINGS_BASE - start)) return -1;
         partitions++;
     }
     return -1;

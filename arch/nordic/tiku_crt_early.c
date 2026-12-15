@@ -86,6 +86,19 @@ void tiku_nordic_grtc_isr(void)            __attribute__((weak, alias("nordic_de
 /* Console UARTE RX -- SERIAL20 (198, UARTE20) or SERIAL30 (260, UARTE30); the
  * table wires both, only the selected console's line is NVIC-enabled. */
 void tiku_nordic_uart_console_isr(void)    __attribute__((weak, alias("nordic_default_handler")));
+#if (TIKU_BOARD_HAS_LINK_UART + 0)
+/* SERIAL30 (260) on a board with a link UART (BOARD_CAPS LINK_UART): the
+ * link driver defines this handler for UARTE30; with the console on UARTE30
+ * instead, this one hands the line to the console's. */
+void tiku_nordic_serial30_isr(void)        __attribute__((weak));
+void tiku_nordic_serial30_isr(void)
+{
+    tiku_nordic_uart_console_isr();
+}
+#define TIKU_NORDIC_SERIAL30_ISR  tiku_nordic_serial30_isr
+#else
+#define TIKU_NORDIC_SERIAL30_ISR  tiku_nordic_uart_console_isr
+#endif
 /* Hardware one-shot htimer -- TIMER20 COMPARE (IRQn 202). */
 void tiku_nordic_timer20_isr(void)         __attribute__((weak, alias("nordic_default_handler")));
 /* GPIO edge interrupts -- GPIOTE20 line 0 (218, P1/P2), GPIOTE30 line 0
@@ -105,6 +118,8 @@ void tiku_nordic_axons_isr(void)           __attribute__((weak, alias("nordic_de
  * (289, nRF54LM20 only -- past the nRF54L15's table). */
 void tiku_nordic_usbhs_isr(void)           __attribute__((weak, alias("nordic_default_handler")));
 void tiku_nordic_vregusb_isr(void)         __attribute__((weak, alias("nordic_default_handler")));
+/* CLOCK_POWER (270): the power-fail warning, in tiku_mem_arch.c. */
+void tiku_nordic_clock_power_isr(void)     __attribute__((weak, alias("nordic_default_handler")));
 
 /*---------------------------------------------------------------------------*/
 /* Factory trim application + silicon errata (minimal SystemInit)            */
@@ -134,8 +149,8 @@ static void tiku_nordic_apply_trims(void)
 
 /* FICR silicon-identification words that gate revision-specific errata
  * (nRF54L errata sheet 4503_401 + the MDK's nrf54l_erratas.h convention):
- * 0x00FFC340 = part marker (0x1C on nRF54L15, 0x29 on nRF54LM20A, 0x27 on
- * nRF54LV10A),
+ * 0x00FFC340 = part marker (0x1C on nRF54L15, 0x2E on nRF54L10, 0x29 on
+ * nRF54LM20A, 0x27 on nRF54LV10A),
  * 0x00FFC344 = revision code (0x01/0x02 on nRF54L15), 0x00FFC334 = trim
  * version (extra gate on erratum 32). */
 #define NORDIC_FICR_PART  (*(volatile uint32_t *)0x00FFC340ul)
@@ -213,17 +228,20 @@ static void tiku_nordic_debug_unlock(void)
 
 /**
  * @brief Errata workarounds that run after the factory trims: the ES-PDK
- *        regulator prime and errata 31/32/40, on the nRF54L15 only.
+ *        regulator prime on the nRF54L15 and nRF54L10, errata 31/32/40 on the
+ *        nRF54L15 and erratum 31 on the nRF54L10.
  */
 static void tiku_nordic_sysinit_errata(void)
 {
-#if defined(TIKU_DEVICE_NRF54L15)
+#if defined(TIKU_DEVICE_NRF54L15) || defined(TIKU_DEVICE_NRF54L10)
     /* ES-PDK regulator configuration (MDK SystemInit, nRF54L05/L10/L15 only):
      * prime 0x50120440 when it reads as unprogrammed. */
     if (*(volatile uint32_t *)0x50120440ul == 0ul) {
         *(volatile uint32_t *)0x50120440ul = 0xC8ul;
     }
+#endif
 
+#if defined(TIKU_DEVICE_NRF54L15)
     if (NORDIC_FICR_PART != 0x1Cul || NORDIC_FICR_REV != 0x01ul) {
         return;                        /* remaining pokes are rev-1-gated   */
     }
@@ -242,6 +260,14 @@ static void tiku_nordic_sysinit_errata(void)
      * start-up, before any DC/DC use). */
     *(volatile uint32_t *)0x50120624ul = (20ul | (1ul << 5));
     *(volatile uint32_t *)0x5012063Cul &= ~(1ul << 19);
+#elif defined(TIKU_DEVICE_NRF54L10)
+    /* Part 0x2E: erratum 31 at revision 1; errata 32 and 40 do not apply to
+     * this part (see nrf54l_erratas.h). */
+    (void)NORDIC_FICR_TRIMV;
+    if (NORDIC_FICR_PART == 0x2Eul && NORDIC_FICR_REV == 0x01ul) {
+        *(volatile uint32_t *)0x50120624ul = (20ul | (1ul << 5));
+        *(volatile uint32_t *)0x5012063Cul &= ~(1ul << 19);
+    }
 #else
     /* nRF54LM20A/B and nRF54LV10A: errata 31/32/40 and the ES-PDK regulator
      * prime do not apply to parts 0x29 and 0x27 (see nrf54l_erratas.h);
@@ -378,7 +404,7 @@ __attribute__((section(".vectors"), used)) = {
     [16 + 202] = tiku_nordic_timer20_isr,      /* TIMER20_IRQn = 202 (htimer) */
     [16 + 218] = tiku_nordic_gpiote20_isr,     /* GPIOTE20_0 = 218 (P1/P2)    */
     [16 + 226] = tiku_nordic_grtc_isr,         /* GRTC_0_IRQn     = 226 */
-    [16 + 260] = tiku_nordic_uart_console_isr, /* SERIAL30_IRQn   = 260 */
+    [16 + 260] = TIKU_NORDIC_SERIAL30_ISR,     /* SERIAL30_IRQn   = 260 */
     [16 + 268] = tiku_nordic_gpiote30_isr,     /* GPIOTE30_0 = 268 (P0)       */
 
     /* Fill every remaining external slot with the default handler so no
@@ -397,13 +423,15 @@ __attribute__((section(".vectors"), used)) = {
     [16 + 219 ... 16 + 225] = nordic_default_handler,
     [16 + 227 ... 16 + 259] = nordic_default_handler,
     [16 + 261 ... 16 + 267] = nordic_default_handler,
+    [16 + 269] = nordic_default_handler,
+    [16 + 270] = tiku_nordic_clock_power_isr,  /* CLOCK_POWER     = 270 */
     /* Upper bound tracks the device IRQ count (271 on nRF54L15 and
      * nRF54LV10A, 289 on the nRF54LM20A) so every remaining external slot
      * is filled. */
 #if defined(TIKU_DEVICE_NRF54LM20A) || defined(TIKU_DEVICE_NRF54LM20B)
     [16 + 289] = tiku_nordic_vregusb_isr,      /* VREGUSB_IRQn    = 289       */
-    [16 + 269 ... 16 + 288] = nordic_default_handler,
+    [16 + 271 ... 16 + 288] = nordic_default_handler,
 #else
-    [16 + 269 ... 16 + (NORDIC_NUM_EXT_IRQS - 1)] = nordic_default_handler,
+    [16 + 271 ... 16 + (NORDIC_NUM_EXT_IRQS - 1)] = nordic_default_handler,
 #endif
 };

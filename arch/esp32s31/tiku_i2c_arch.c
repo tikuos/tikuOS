@@ -17,8 +17,10 @@
 #include "tiku_i2c_arch.h"
 #include "tiku_runtime_arch.h"
 
+#ifndef REG_READ
 #define REG_READ(a) (*(volatile uint32_t *)(uintptr_t)(a))
 #define REG_WRITE(a, v) (REG_READ(a) = (v))
+#endif
 #include <interfaces/gpio/tiku_gpio_owner.h>
 
 #define I2C_BASE        0x20385000u
@@ -71,7 +73,11 @@
 #define MUX_SEL_MSK     (7u << 12)
 #define MUX_SEL_GPIO    (1u << 12)
 #define MUX_FUN_IE      (1u << 9)
+#define MUX_FUN_PU      (1u << 8)
 #define MUX_PULLS       (3u << 7)
+#ifndef TIKU_BOARD_I2C_INTERNAL_PULLUP
+#define TIKU_BOARD_I2C_INTERNAL_PULLUP 0
+#endif
 #define PIN_OPEN_DRAIN  (1u << 2)
 #define IN_SEL_MATRIX   (1u << 9)
 
@@ -84,11 +90,32 @@ static uint32_t saved_enable[2];
 static uint8_t opened;
 static uint8_t faulted;
 
+#if TIKU_I2C_BUDGET_ENABLE
+static uint64_t budget_deadline;
+/** @brief Compare the 52-bit clock with the shared deadline across counter wrap. */
+static int budget_expired(void)
+{
+    return budget_deadline && ((tiku_s31_time() - budget_deadline) & I2C_TIME_MASK) < (1ULL << 51);
+}
+int tiku_i2c_arch_budget_begin(uint32_t microseconds)
+{
+    if (!microseconds || microseconds > 50000) return TIKU_I2C_ERR_PARAM;
+    if (budget_deadline) return TIKU_I2C_ERR_BUSY;
+    budget_deadline = (tiku_s31_time() + (uint64_t)microseconds * 16u) & I2C_TIME_MASK;
+    if (!budget_deadline) budget_deadline = 1;
+    return 0;
+}
+void tiku_i2c_arch_budget_end(void) { budget_deadline = 0; }
+#else
+#define budget_expired() 0
+#endif
+
 /** @brief Wait for self-clearing controller bits with a fixed poll limit. */
 static int sync_done(uint32_t bits)
 {
     unsigned n;
     for (n = 0; n < I2C_SYNC_SPINS; n++) {
+        if (budget_expired()) return TIKU_I2C_ERR_TIMEOUT;
         if (!(REG_READ(I2C_CTRL) & bits)) {
             return TIKU_I2C_OK;
         }
@@ -136,6 +163,7 @@ static int run_batch(int stop)
     uint64_t begin, now;
     unsigned n;
     uint32_t raw;
+    if (budget_expired()) return TIKU_I2C_ERR_TIMEOUT;
     int rc = error_status(REG_READ(I2C_RAW));
     if (rc != TIKU_I2C_OK) {
         return rc;
@@ -155,6 +183,7 @@ static int run_batch(int stop)
         if (raw & (stop ? (1u << 7) : (1u << 3))) {
             return TIKU_I2C_OK;
         }
+        if ((n & 63u) == 0u && budget_expired()) return TIKU_I2C_ERR_TIMEOUT;
         if ((n & 63u) == 0u &&
             ((now = tiku_s31_time()),
              ((now - begin) & I2C_TIME_MASK) >= I2C_WAIT_TICKS)) {
@@ -269,10 +298,12 @@ int tiku_i2c_arch_init(const tiku_i2c_config_t *config)
     }
     for (n = 0; n < 2; n++) {
         REG_WRITE(PIN_ENABLE_CLR(pins[n]), PIN_BIT(pins[n]));
-        /* Pulls off, drive strength kept, GPIO matrix function, input on. */
+        /* Pull-down off, the pad's pull-up on where the board fits none,
+         * drive strength kept, GPIO matrix function, input on. */
         REG_WRITE(IO_MUX(pins[n]),
                           (saved_mux[n] & ~(MUX_SEL_MSK | MUX_PULLS)) |
-                              MUX_SEL_GPIO | MUX_FUN_IE);
+                              MUX_SEL_GPIO | MUX_FUN_IE |
+                              (TIKU_BOARD_I2C_INTERNAL_PULLUP ? MUX_FUN_PU : 0u));
         REG_WRITE(PIN_CONFIG(pins[n]),
                           saved_config[n] | PIN_OPEN_DRAIN);
         /* The controller supplies the open-drain output-enable signal. */
@@ -418,11 +449,12 @@ int tiku_i2c_arch_write_read(uint8_t addr, const uint8_t *tx, uint16_t tx_len,
 
 int tiku_gpio_arch_is_peripheral(uint8_t port, uint8_t pin)
 {
-    /* Korvo I2C, audio, RGB and card pads use GPIO matrix ownership checks. */
+    /* Korvo I2C, audio, RGB, card and camera pads use GPIO matrix ownership
+     * checks. */
     if (port < 1 || port > 8 || pin > 7) return -1;
     unsigned pad = (port - 1u) * 8u + pin;
     if (!(pad <= 1 || (pad >= 3 && pad <= 25) || (pad >= 33 && pad <= 36) ||
-          pad == 38 || pad == 39 || pad == 40 || (pad >= 43 && pad <= 45))) return -1;
+          pad == 38 || pad == 39 || pad == 40 || (pad >= 43 && pad <= 57))) return -1;
     if (pad >= 20 && pad <= 25 && (REG_READ(0x205883f4u) & 1u)) return 1;
     pin = (uint8_t)pad;
     unsigned mux = (REG_READ(IO_MUX(pin)) >> 12) & 7u;

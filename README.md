@@ -1,6 +1,19 @@
 # TikuOS
 TikuOS is an operating system for ubiquitous computers, designed around the microwatt computer that runs for years on a coin cell or indefinitely on harvested energy. We designed it from scratch to interact with the physical world, work alongside AI agents that both use and program it, and sustain long-term operation. The software stack supports sub-milliwatt wireless communication, IP networking, and on-device intelligence, and even runs on feeble energy harvested from the environment for devices with tiny or no batteries.
 
+<table>
+  <tr>
+    <td width="50%" align="center" valign="top">
+      <img src=".github/images/tikusurface-desktop.png" alt="TikuSurface desktop with Tracker open on the SD card" width="100%"><br>
+      <sub><em>The ESP32-S31-Korvo-1 runs the TikuSurface graphical desktop locally on TikuOS.</em></sub>
+    </td>
+    <td width="50%" align="center" valign="top">
+      <img src=".github/images/tikuos-shell.png" alt="TikuOS serial shell showing flash storage usage on the ESP32-S31" width="100%"><br>
+      <sub><em>The TikuOS shell provides a common command-line interface across supported boards.</em></sub>
+    </td>
+  </tr>
+</table>
+
 ## 🚀 Getting started
 
 **1️⃣ Clone the tree**
@@ -29,7 +42,6 @@ commit before making it.
 | Family | Board · core | RAM | NVM |
 |--------|--------------|-----|-----|
 | **MSP430**<br><sub>16-bit · FRAM</sub> | FR5994 LaunchPad | 8 KB | 256 KB |
-| | FR6989 LaunchPad | 2 KB | 128 KB |
 | **Ambiq Apollo**<br><sub>32-bit · Cortex-M</sub> | Apollo510 EVB · M55 96/250 MHz | 512 KB | 4 MB MRAM |
 | | Apollo4 Lite EVB · M4F 96/192 MHz | 384 KB | 2 MB MRAM |
 | | Apollo4 Plus EVB · M4F 96/192 MHz | 384 KB | 2 MB MRAM |

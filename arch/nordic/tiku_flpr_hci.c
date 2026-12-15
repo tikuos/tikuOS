@@ -26,8 +26,8 @@
 #include <string.h>
 
 /* The controller has no public address (the host sets a random static
- * one); the FLPR holds one link in either role and runs LL encryption's
- * start with the host's LTK.  Beacons stay with the broadcast facade on
+ * one, or a resolvable private one with privacy on); the FLPR holds one
+ * link in either role and runs LL encryption's start with the host's LTK.  Beacons stay with the broadcast facade on
  * the M33's radio, and a scan is that facade's observer. */
 
 /* HCI packet types, and the events this controller raises. */
@@ -63,10 +63,10 @@
 #define INIT_SCA                5u
 #define INIT_MS                 10000u
 
-/* The one link's handle, and the host's ACL buffers: a data PDU's 27
- * octets each, held here until the mailbox takes them. */
+/* The one link's handle, and the host's ACL buffers: a data PDU's payload
+ * each, held here until the mailbox takes them. */
 #define HCI_HANDLE              0x0000u
-#define ACL_LEN                 27u
+#define ACL_LEN                 TIKU_FLPR_DLE_MAX_OCTETS
 #define ACL_BUFS                4u
 
 /* What waits for the host's recv(), whole: events and received ACL. */
@@ -102,6 +102,10 @@ static uint8_t  s_claimed;              /* the FLPR holds the radio       */
 static uint8_t  s_linked;               /* LE Connection Complete sent    */
 static uint8_t  s_initiating;           /* LE Create Connection in flight */
 static uint32_t s_enc_seen;             /* the FLPR's encryption starts   */
+static uint32_t s_phy_seen;             /* ... and its PHY updates        */
+static uint32_t s_len_seen;             /* ... and its data length changes */
+static uint32_t s_cu_seen;              /* ... and its connection updates  */
+static uint8_t  s_len_default[4] = { 27u, 0u, 0x48u, 0x01u };  /* 27, 328 us */
 static uint8_t  s_scanning;             /* the observer runs for the host */
 static uint8_t  s_scan_sent;            /* its table's entries reported   */
 static uint16_t s_scan_named;           /* ... with their names, by index */
@@ -235,6 +239,80 @@ link_failed_event(uint8_t status)
     e[3] = LE_CONN_COMPLETE;
     e[4] = status;
     rxq_push(e, 22u);
+}
+
+/** @brief LE PHY Update Complete with @p status and the link's PHY both
+ *         ways (1 1M, 2 2M, 3 Coded). */
+static void
+phy_event(uint8_t status)
+{
+    uint8_t e[9];
+    uint8_t phy = (uint8_t)(tiku_flpr_arch_conn_phy((uint32_t *)0) + 1u);
+
+    e[0] = HCI_EVT;
+    e[1] = EVT_LE_META;
+    e[2] = 6u;
+    e[3] = 0x0Cu;                           /* LE PHY Update Complete */
+    e[4] = status;
+    e[5] = (uint8_t)(HCI_HANDLE & 0xFFu);
+    e[6] = (uint8_t)(HCI_HANDLE >> 8);
+    e[7] = phy;
+    e[8] = phy;
+    rxq_push(e, 9u);
+}
+
+/** @brief LE Connection Update Complete with @p status and the link's
+ *         interval, latency and supervision timeout. */
+static void
+cu_event(uint8_t status)
+{
+    tiku_flpr_conn_params_t cp;
+    uint8_t e[13];
+
+    tiku_flpr_arch_conn_params(&cp);
+    e[0] = HCI_EVT;
+    e[1] = EVT_LE_META;
+    e[2] = 10u;
+    e[3] = 0x03u;                           /* LE Connection Update Complete */
+    e[4] = status;
+    e[5] = (uint8_t)(HCI_HANDLE & 0xFFu);
+    e[6] = (uint8_t)(HCI_HANDLE >> 8);
+    e[7] = (uint8_t)cp.interval;  e[8] = (uint8_t)(cp.interval >> 8);
+    e[9] = (uint8_t)cp.latency;   e[10] = (uint8_t)(cp.latency >> 8);
+    e[11] = (uint8_t)cp.timeout;  e[12] = (uint8_t)(cp.timeout >> 8);
+    rxq_push(e, 13u);
+}
+
+/** @brief LE Data Length Change with @p tx and @p rx octets a PDU and
+ *         their times on the 1M PHY. */
+static void
+len_event(uint32_t tx, uint32_t rx)
+{
+    uint8_t  e[14];
+    uint32_t txt = (tx + 14u) * 8u, rxt = (rx + 14u) * 8u;
+
+    e[0] = HCI_EVT;
+    e[1] = EVT_LE_META;
+    e[2] = 11u;
+    e[3] = 0x07u;                           /* LE Data Length Change */
+    e[4] = (uint8_t)(HCI_HANDLE & 0xFFu);
+    e[5] = (uint8_t)(HCI_HANDLE >> 8);
+    e[6] = (uint8_t)tx;   e[7] = (uint8_t)(tx >> 8);
+    e[8] = (uint8_t)txt;  e[9] = (uint8_t)(txt >> 8);
+    e[10] = (uint8_t)rx;  e[11] = (uint8_t)(rx >> 8);
+    e[12] = (uint8_t)rxt; e[13] = (uint8_t)(rxt >> 8);
+    rxq_push(e, 14u);
+}
+
+/** @brief The PHYs (HCI mask) LE Set PHY or LE Set Default PHY asks for
+ *         both ways: @p all bit 0 and bit 1 leave TX and RX free. */
+static uint32_t
+phy_mask(uint8_t all, uint8_t tx, uint8_t rx)
+{
+    uint32_t t = ((all & 1u) != 0u) ? 0x07u : tx;
+    uint32_t r = ((all & 2u) != 0u) ? 0x07u : rx;
+
+    return t & r & 0x07u;
 }
 
 /** @brief Disconnection Complete, with the FLPR's reason. */
@@ -579,12 +657,33 @@ link_follow(void)
     if (st == 1u && !s_linked) {
         s_linked = 1u;
         s_enc_seen = 0u;
+        s_phy_seen = tiku_flpr_arch_phy_done((uint32_t *)0);
+        s_len_seen = tiku_flpr_arch_len_done((uint32_t *)0, (uint32_t *)0);
+        s_cu_seen = tiku_flpr_arch_cu_done((uint32_t *)0);
         if (s_initiating) {
             s_initiating = 0u;
         } else {
             s_adv_on = 0u;                    /* a connection ends ADV_IND */
         }
         link_up_event();
+    } else if (st == 1u && s_linked) {
+        uint32_t status;
+        uint32_t seq = tiku_flpr_arch_phy_done(&status);
+        uint32_t tx, rx;
+        if (seq != s_phy_seen) {
+            s_phy_seen = seq;
+            phy_event((uint8_t)status);
+        }
+        seq = tiku_flpr_arch_len_done(&tx, &rx);
+        if (seq != s_len_seen) {
+            s_len_seen = seq;
+            len_event(tx, rx);
+        }
+        seq = tiku_flpr_arch_cu_done(&status);
+        if (seq != s_cu_seen) {
+            s_cu_seen = seq;
+            cu_event((uint8_t)status);
+        }
     } else if (st == 2u || st == 3u) {
         if (s_linked) {
             s_linked = 0u;
@@ -722,8 +821,10 @@ command(uint16_t op, const uint8_t *p, uint8_t n)
         cmd_complete(op, r, 7u);              /* random static address */
         return;
     case 0x2005u:                             /* LE Set Random Address */
-        if (n < 6u || (p[5] & 0xC0u) != 0xC0u) {
-            cmd_done(op, ST_INVALID_PARAMS);  /* static addresses only */
+        /* A static address (top bits 11) or a resolvable private one (01),
+         * which the host makes and renews itself. */
+        if (n < 6u || ((p[5] & 0xC0u) != 0xC0u && (p[5] & 0xC0u) != 0x40u)) {
+            cmd_done(op, ST_INVALID_PARAMS);
         } else if (s_adv_on) {
             cmd_done(op, ST_DISALLOWED);
         } else {
@@ -826,6 +927,112 @@ command(uint16_t op, const uint8_t *p, uint8_t n)
         r[1] = p[0];
         r[2] = p[1];
         cmd_complete(op, r, 3u);
+        return;
+    case 0x2003u:                             /* LE Read Local Features */
+        memset(r, 0, 9u);
+        r[1] = 0x21u;                         /* LE Encryption, data length */
+        r[2] = 0x09u;                         /* LE 2M PHY, LE Coded PHY */
+        cmd_complete(op, r, 9u);
+        return;
+    case 0x2013u:                             /* LE Connection Update */
+        /* Handle, interval min and max (1.25 ms), latency, supervision
+         * timeout (10 ms), CE lengths: the least interval asked for. */
+        if (n < 14u) {
+            cmd_status(op, ST_INVALID_PARAMS);
+        } else if (!s_linked ||
+                   (uint16_t)(p[0] | ((uint16_t)(p[1] & 0x0Fu) << 8)) !=
+                       HCI_HANDLE) {
+            cmd_status(op, ST_UNKNOWN_CONN);
+        } else {
+            uint16_t lo = (uint16_t)(p[2] | ((uint16_t)p[3] << 8));
+            uint16_t hi = (uint16_t)(p[4] | ((uint16_t)p[5] << 8));
+            uint16_t lat = (uint16_t)(p[6] | ((uint16_t)p[7] << 8));
+            uint16_t to = (uint16_t)(p[8] | ((uint16_t)p[9] << 8));
+            if (lo < 6u || hi > 3200u || lo > hi || to < 10u || to > 3200u) {
+                cmd_status(op, ST_INVALID_PARAMS);
+            } else {
+                cmd_status(op, ST_OK);
+                tiku_flpr_arch_cu_request(lo, lat, to);
+            }
+        }
+        return;
+    case 0x2022u:                             /* LE Set Data Length */
+        memset(r, 0, 3u);
+        if (n < 6u) {
+            r[0] = ST_INVALID_PARAMS;
+        } else if (!s_linked ||
+                   (uint16_t)(p[0] | ((uint16_t)(p[1] & 0x0Fu) << 8)) !=
+                       HCI_HANDLE) {
+            r[0] = ST_UNKNOWN_CONN;
+        } else {
+            uint32_t octets = (uint32_t)(p[2] | ((uint32_t)p[3] << 8));
+            if (octets < 27u || octets > TIKU_FLPR_DLE_MAX_OCTETS) {
+                r[0] = ST_INVALID_PARAMS;
+            } else {
+                tiku_flpr_arch_len_request(octets);
+            }
+            r[1] = p[0];
+            r[2] = (uint8_t)(p[1] & 0x0Fu);
+        }
+        cmd_complete(op, r, 3u);
+        return;
+    case 0x2023u:                             /* LE Read Suggested Default */
+        r[0] = ST_OK;                         /* Data Length */
+        memcpy(&r[1], s_len_default, 4u);
+        cmd_complete(op, r, 5u);
+        return;
+    case 0x2024u:                             /* LE Write Suggested Default */
+        /* Kept for reading back; a link offers the most the controller
+         * takes until the host asks for less on it. */
+        if (n < 4u) {
+            cmd_done(op, ST_INVALID_PARAMS);
+        } else {
+            memcpy(s_len_default, p, 4u);
+            cmd_done(op, ST_OK);
+        }
+        return;
+    case 0x202Fu:                             /* LE Read Maximum Data Length */
+        r[0] = ST_OK;
+        r[1] = (uint8_t)TIKU_FLPR_DLE_MAX_OCTETS;
+        r[2] = 0u;
+        r[3] = (uint8_t)TIKU_FLPR_DLE_MAX_TIME;
+        r[4] = (uint8_t)(TIKU_FLPR_DLE_MAX_TIME >> 8);
+        memcpy(&r[5], &r[1], 4u);
+        cmd_complete(op, r, 9u);
+        return;
+    case 0x2030u:                             /* LE Read PHY */
+        memset(r, 0, 5u);
+        if (n < 2u || !s_linked ||
+            (uint16_t)(p[0] | ((uint16_t)(p[1] & 0x0Fu) << 8)) !=
+                HCI_HANDLE) {
+            r[0] = ST_UNKNOWN_CONN;
+        } else {
+            r[1] = p[0];
+            r[2] = (uint8_t)(p[1] & 0x0Fu);
+            r[3] = (uint8_t)(tiku_flpr_arch_conn_phy((uint32_t *)0) + 1u);
+            r[4] = r[3];
+        }
+        cmd_complete(op, r, 5u);
+        return;
+    case 0x2031u:                             /* LE Set Default PHY */
+        if (n < 3u || phy_mask(p[0], p[1], p[2]) == 0u) {
+            cmd_done(op, ST_INVALID_PARAMS);
+        } else {
+            tiku_flpr_arch_phy_allow(phy_mask(p[0], p[1], p[2]));
+            cmd_done(op, ST_OK);
+        }
+        return;
+    case 0x2032u:                             /* LE Set PHY */
+        if (n < 7u || phy_mask(p[2], p[3], p[4]) == 0u) {
+            cmd_status(op, ST_INVALID_PARAMS);
+        } else if (!s_linked ||
+                   (uint16_t)(p[0] | ((uint16_t)(p[1] & 0x0Fu) << 8)) !=
+                       HCI_HANDLE) {
+            cmd_status(op, ST_UNKNOWN_CONN);
+        } else {
+            cmd_status(op, ST_OK);
+            tiku_flpr_arch_phy_request(phy_mask(p[2], p[3], p[4]));
+        }
         return;
     case 0x0406u:                             /* Disconnect */
         if (n < 3u || !s_linked ||

@@ -320,6 +320,15 @@ static uint16_t fll_cu_interval;        /* new interval, 1.25 ms             */
 static uint16_t fll_cu_timeout;         /* new supervision, 10 ms            */
 static uint16_t fll_cu_winoffset;       /* its transmit window, 1.25 ms      */
 static uint8_t  fll_cu_winsize;
+static uint16_t fll_cu_latency;         /* new latency, events               */
+/* Connection update on request: this side's update out (1 the central's
+ * LL_CONNECTION_UPDATE_IND, 2 the peripheral's LL_CONNECTION_PARAM_REQ),
+ * the central's indication owed for a peer's request with its values, and
+ * the host's last request taken. */
+static uint8_t  fll_cu_out;
+static uint8_t  fll_cu_owed;
+static uint16_t fll_cuo_interval, fll_cuo_latency, fll_cuo_timeout;
+static uint32_t fll_cu_seen;
 static uint8_t  fll_terminate;          /* LL_TERMINATE_IND: end after reply */
 static uint8_t  fll_reason;             /* why the link ends, an HCI reason  */
 static uint8_t  fll_term_sent;          /* the host's queued: end when acked */
@@ -327,6 +336,21 @@ static uint8_t  fll_term_sent;          /* the host's queued: end when acked */
 static uint8_t  fll_phy_pending;       /* LL_PHY_UPDATE_IND armed            */
 static uint8_t  fll_phy_new;           /* target: 0 1M, 1 2M, 2 Coded S8     */
 static uint16_t fll_phy_instant;       /* connEventCount to switch at        */
+/* PHY update on request: this side's LL_PHY_REQ out, the central's
+ * LL_PHY_UPDATE_IND owed for the PHYs the peer takes (HCI mask), and the
+ * host's last request taken. */
+static uint8_t  fll_phy_proc;          /* this side's LL_PHY_REQ is out      */
+static uint8_t  fll_phy_answer;        /* LL_PHY_UPDATE_IND owed (central)   */
+static uint8_t  fll_phy_peer;          /* the peer's PHYs, both ways         */
+static uint8_t  fll_phy_pref;          /* the host's PHYs for this link, 0 none */
+static uint32_t fll_phy_seen;          /* phy_req_seq taken                  */
+/* Data length: this side's LL_LENGTH_REQ out, the host's last request
+ * taken, the octets it asked to send on this link (0 none), and the octets
+ * a PDU carries each way. */
+static uint8_t  fll_len_out;           /* this side's LL_LENGTH_REQ is out   */
+static uint32_t fll_len_seen;          /* len_req_seq taken                  */
+static uint16_t fll_len_want;          /* the host's octets, 0 none          */
+static uint16_t fll_len_tx, fll_len_rx;
 
 /** @brief Queue one PDU with @p llid unless a PDU is already pending. */
 /* LL encryption, the peripheral's side.  The central's LL_ENC_REQ goes to
@@ -499,12 +523,17 @@ static void fll_queue_ctrl(uint8_t op, const uint8_t *d, uint8_t dl)
     fll_queue_raw(3u, p, (uint8_t)(1u + dl));
 }
 
-/** @brief Answer a received control PDU: queued now when the slot is free
- *         and nothing waits, else after the PDUs ahead of it. */
+/** @brief Answer a received control PDU: queued now when the slot is free,
+ *         nothing waits and no encryption start is under way, else after
+ *         the PDUs ahead of it, once the start has ended. */
 static void fll_reply_ctrl(uint8_t op, const uint8_t *d, uint8_t dl)
 {
     uint8_t i, s;
-    if (fll_tx_len == 0u && fll_cw_n == 0u) {
+    /* A plaintext reply sent during the start can reach a peer that
+     * already decrypts, which ends the link on a MIC failure. */
+    if (fll_tx_len == 0u && fll_cw_n == 0u &&
+        ((fll_enc == FLL_ENC_OFF && !fll_enc_refresh) ||
+         fll_enc == FLL_ENC_ON)) {
         fll_queue_ctrl(op, d, dl);
         return;
     }
@@ -536,6 +565,114 @@ static uint8_t fll_build_tx(uint8_t *out)
     out[1] = 0u;
     out[2] = out[0];
     return 3u;
+}
+
+/** @brief Tell the M33 a PHY update ended, or a switch happened, with
+ *         @p status 0 or an HCI error code. */
+static void fll_phy_done(tiku_flpr_shared_t *sh, uint8_t status)
+{
+    sh->phy_status = status;
+    sh->phy_done_seq = sh->phy_done_seq + 1u;
+    flpr_doorbell_to_app();
+}
+
+/** @brief Tell the M33 a connection update applied, or the peer refused
+ *         one, with @p status 0 or an HCI error code. */
+static void fll_cu_done(tiku_flpr_shared_t *sh, uint8_t status)
+{
+    sh->cu_status = status;
+    sh->cu_done_seq = sh->cu_done_seq + 1u;
+    flpr_doorbell_to_app();
+}
+
+/** @brief The central's LL_CONNECTION_UPDATE_IND for @p interval, @p latency
+ *         and @p timeout, its window at the old anchor and its instant six
+ *         events after event @p cec; the switch is armed for the instant. */
+static void fll_cu_indicate(uint16_t interval, uint16_t latency,
+                            uint16_t timeout, uint16_t cec)
+{
+    uint8_t  ind[11];
+    uint16_t at = (uint16_t)(cec + 6u);
+
+    ind[0] = 1u;                                /* WinSize: 1.25 ms          */
+    ind[1] = 0u; ind[2] = 0u;                   /* WinOffset                 */
+    ind[3] = (uint8_t)interval; ind[4] = (uint8_t)(interval >> 8);
+    ind[5] = (uint8_t)latency;  ind[6] = (uint8_t)(latency >> 8);
+    ind[7] = (uint8_t)timeout;  ind[8] = (uint8_t)(timeout >> 8);
+    ind[9] = (uint8_t)at;       ind[10] = (uint8_t)(at >> 8);
+    fll_cu_winsize = 1u;
+    fll_cu_winoffset = 0u;
+    fll_cu_interval = interval;
+    fll_cu_latency = latency;
+    fll_cu_timeout = timeout;
+    fll_cu_instant = at;
+    fll_cu_pending = 1u;
+    fll_queue_ctrl(0x00u, ind, 11u);            /* LL_CONNECTION_UPDATE_IND  */
+}
+
+/** @brief The PHY (0 1M, 1 2M, 2 Coded) to take from a non-empty HCI mask
+ *         @p m: 2M first, then Coded, else 1M. */
+static uint8_t fll_phy_pick(uint32_t m)
+{
+    return ((m & 0x02u) != 0u) ? 1u : ((m & 0x04u) != 0u) ? 2u : 0u;
+}
+
+/** @brief The PHYs this side takes on the link, HCI mask: those of the
+ *         host's last request on it, else its default (all three for none). */
+static uint32_t fll_phy_mine(const tiku_flpr_shared_t *sh)
+{
+    if (fll_phy_pref != 0u) {
+        return fll_phy_pref;
+    }
+    return (sh->phy_allow != 0u) ? (sh->phy_allow & 0x07u) : 0x07u;
+}
+
+/** @brief The octets this side may send in a PDU: the host's request on
+ *         the link, else the most the controller takes. */
+static uint16_t fll_len_mine(void)
+{
+    return (fll_len_want != 0u) ? fll_len_want
+                                : (uint16_t)TIKU_FLPR_DLE_MAX_OCTETS;
+}
+
+/** @brief LL_LENGTH_REQ's or LL_LENGTH_RSP's CtrData for this side:
+ *         MaxRxOctets, MaxRxTime, MaxTxOctets, MaxTxTime, little-endian,
+ *         the times those octets take on the 1M PHY. */
+static void fll_len_ctrdata(uint8_t d[8])
+{
+    uint16_t tx = fll_len_mine();
+    uint16_t rxt = (uint16_t)TIKU_FLPR_DLE_MAX_TIME;
+    uint16_t txt = (uint16_t)((tx + 14u) * 8u);
+
+    d[0] = (uint8_t)TIKU_FLPR_DLE_MAX_OCTETS; d[1] = 0u;
+    d[2] = (uint8_t)rxt; d[3] = (uint8_t)(rxt >> 8);
+    d[4] = (uint8_t)tx;  d[5] = (uint8_t)(tx >> 8);
+    d[6] = (uint8_t)txt; d[7] = (uint8_t)(txt >> 8);
+}
+
+/** @brief The peer's LL_LENGTH_REQ or LL_LENGTH_RSP CtrData @p c: the
+ *         octets each way become the smaller of the two sides', at least 27;
+ *         a change goes to the M33. */
+static void fll_len_take(tiku_flpr_shared_t *sh, const uint8_t *c)
+{
+    uint16_t peer_rx = (uint16_t)(c[0] | ((uint16_t)c[1] << 8));
+    uint16_t peer_tx = (uint16_t)(c[4] | ((uint16_t)c[5] << 8));
+    uint16_t tx = fll_len_mine();
+    uint16_t rx = (uint16_t)TIKU_FLPR_DLE_MAX_OCTETS;
+
+    if (peer_rx < tx) { tx = peer_rx; }
+    if (peer_tx < rx) { rx = peer_tx; }
+    if (tx < 27u) { tx = 27u; }
+    if (rx < 27u) { rx = 27u; }
+    if (tx != fll_len_tx || rx != fll_len_rx) {
+        fll_len_tx = tx;
+        fll_len_rx = rx;
+        sh->len_tx = tx;
+        sh->len_rx = rx;
+        sh->dle_max = tx;
+        sh->len_done_seq = sh->len_done_seq + 1u;
+        flpr_doorbell_to_app();
+    }
 }
 
 /**
@@ -581,12 +718,25 @@ static void fll_handle_rx_central(const uint8_t *buf, tiku_flpr_shared_t *sh,
             fll_enc = FLL_ENC_OFF;
             flpr_doorbell_to_app();
         }
-    } else if (op == 0x16u) {                   /* LL_PHY_REQ: no change    */
-        static const uint8_t same[4] = { 0u, 0u, 0u, 0u };
-        fll_reply_ctrl(0x18u, same, 4u);        /* LL_PHY_UPDATE_IND        */
+    } else if (op == 0x16u || (op == 0x17u && fll_phy_proc)) {
+        /* LL_PHY_REQ, or LL_PHY_RSP to this side's: the PHYs the peer takes
+         * both ways.  The event loop answers with LL_PHY_UPDATE_IND. */
+        if (buf[1] >= 3u) {
+            fll_phy_peer = (uint8_t)(buf[4] & buf[5] & 0x07u);
+            fll_phy_answer = 1u;
+        }
     } else if (op == 0x0Fu) {                   /* LL_CONNECTION_PARAM_REQ  */
-        static const uint8_t rej[2] = { 0x0Fu, 0x1Au };
-        fll_reply_ctrl(0x11u, rej, 2u);         /* kept as they are         */
+        /* CtrData: IntervalMin, IntervalMax, Latency, Timeout (2 each) at
+         * buf[4..11]: the event loop indicates the least interval asked
+         * for, at least 7.5 ms. */
+        if (buf[1] >= 9u) {
+            uint16_t lo = (uint16_t)(buf[4] | ((uint16_t)buf[5] << 8));
+            uint16_t hi = (uint16_t)(buf[6] | ((uint16_t)buf[7] << 8));
+            fll_cuo_interval = (lo < 6u) ? ((hi < 6u) ? 6u : hi) : lo;
+            fll_cuo_latency = (uint16_t)(buf[8] | ((uint16_t)buf[9] << 8));
+            fll_cuo_timeout = (uint16_t)(buf[10] | ((uint16_t)buf[11] << 8));
+            fll_cu_owed = 1u;
+        }
     } else if (op != 0x09u && op != 0x13u && op != 0x07u &&
                op != 0x15u && op != 0x17u) {
         fll_reply_ctrl(0x07u, &op, 1u);         /* LL_UNKNOWN_RSP           */
@@ -604,10 +754,8 @@ static void fll_handle_rx(const uint8_t *buf, tiku_flpr_shared_t *sh)
         return;
     }
     if (llid == 0x02u || llid == 0x01u) {       /* L2CAP fragment -> host    */
-        uint8_t n = buf[1], i;                  /* len>0 (empty PDU returned) */
-        if (n > TIKU_FLPR_MSG_CAP) {
-            n = TIKU_FLPR_MSG_CAP;
-        }
+        /* len>0 (empty PDU returned); a length byte fits the mailbox. */
+        uint8_t n = buf[1], i;
         for (i = 0u; i < n; i++) {
             sh->f2a_buf[i] = buf[3u + i];       /* payload starts at buf[3]  */
         }
@@ -637,13 +785,44 @@ static void fll_handle_rx(const uint8_t *buf, tiku_flpr_shared_t *sh)
         fll_reply_ctrl(0x13u, (const uint8_t *)0, 0u);
     } else if (op == 0x08u || op == 0x0Eu) {    /* FEATURE_REQ -> RSP       */
         /* Octet 0 of FeatureSet is the AND of both sides' features; this LL
-         * offers bit 0, LE Encryption, alone.  A central that reads it clear
-         * does not start encryption on the link. */
+         * offers bit 0 there, LE Encryption, bit 1, the connection
+         * parameters request procedure, and bit 5, data length extension.
+         * A central that reads bit 0 clear does not start encryption on the
+         * link.  Octet 1 offers the 2M and Coded PHYs (bits 8 and 11). */
         uint8_t feat[8] = { 0u };
         if (buf[1] >= 9u) {
-            feat[0] = (uint8_t)(buf[4] & 0x01u);
+            feat[0] = (uint8_t)(buf[4] & 0x23u);
         }
+        feat[1] = 0x09u;
         fll_reply_ctrl(0x09u, feat, 8u);
+    } else if (op == 0x14u || op == 0x15u) {    /* LL_LENGTH_REQ / _RSP      */
+        /* Either side may ask; a request is answered with this side's
+         * octets, and both settle the octets each way. */
+        if (buf[1] >= 9u) {
+            if (op == 0x14u) {
+                uint8_t d[8];
+                fll_len_ctrdata(d);
+                fll_reply_ctrl(0x15u, d, 8u);
+            } else {
+                fll_len_out = 0u;
+            }
+            fll_len_take(sh, &buf[4]);
+        }
+    } else if ((op == 0x07u && buf[1] >= 2u &&
+                (buf[4] == 0x16u || buf[4] == 0x0Fu)) ||
+               (op == 0x11u && buf[1] >= 3u &&
+                (buf[4] == 0x16u || buf[4] == 0x0Fu))) {
+        /* The peer refused this side's LL_PHY_REQ or
+         * LL_CONNECTION_PARAM_REQ: LL_UNKNOWN_RSP, or LL_REJECT_EXT_IND
+         * with its code. */
+        uint8_t code = (op == 0x07u) ? 0x1Au : buf[5];
+        if (buf[4] == 0x16u && fll_phy_proc) {
+            fll_phy_proc = 0u;
+            fll_phy_done(sh, code);
+        } else if (buf[4] == 0x0Fu && fll_cu_out == 2u) {
+            fll_cu_out = 0u;
+            fll_cu_done(sh, code);
+        }
     } else if (fll_central) {
         fll_handle_rx_central(buf, sh, op);
     } else if (op == 0x01u) {                   /* LL_CHANNEL_MAP_UPDATE_IND*/
@@ -666,9 +845,16 @@ static void fll_handle_rx(const uint8_t *buf, tiku_flpr_shared_t *sh)
             fll_cu_winsize   = buf[4];
             fll_cu_winoffset = (uint16_t)(buf[5] | ((uint16_t)buf[6] << 8));
             fll_cu_interval = (uint16_t)(buf[7] | ((uint16_t)buf[8] << 8));
+            fll_cu_latency  = (uint16_t)(buf[9] | ((uint16_t)buf[10] << 8));
             fll_cu_timeout  = (uint16_t)(buf[11] | ((uint16_t)buf[12] << 8));
             fll_cu_instant  = (uint16_t)(buf[13] | ((uint16_t)buf[14] << 8));
             fll_cu_pending  = 1u;
+        }
+    } else if (op == 0x0Fu) {                   /* LL_CONNECTION_PARAM_REQ  */
+        /* The central asks: accepted as asked, and its
+         * LL_CONNECTION_UPDATE_IND follows. */
+        if (buf[1] >= 24u) {
+            fll_reply_ctrl(0x10u, &buf[4], 23u); /* LL_CONNECTION_PARAM_RSP */
         }
     } else if (op == 0x03u) {                   /* LL_ENC_REQ               */
         /* CtrData Rand[8] EDIV[2] SKDm[8] IVm[4] at buf[4..25], posted for
@@ -700,38 +886,30 @@ static void fll_handle_rx(const uint8_t *buf, tiku_flpr_shared_t *sh)
         if (fll_enc == FLL_ENC_PAUSED) {
             fll_enc = FLL_ENC_OFF;              /* the LL_ENC_REQ comes next */
         }
-    } else if (op == 0x14u) {                   /* LL_LENGTH_REQ (DLE)      */
-        /* Reply with the local maximum and publish the effective TX size,
-         * min(peer MaxRxOctets, TIKU_FLPR_DLE_MAX_OCTETS) and at least 27,
-         * for the M33 host's L2CAP fragmentation.  CtrData: MaxRxOctets[2]
-         * MaxRxTime[2] MaxTxOctets[2] MaxTxTime[2] (LE) at buf[4..11]. */
-        if (buf[1] >= 9u) {
-            uint16_t peer_rx = (uint16_t)(buf[4] | ((uint16_t)buf[5] << 8));
-            uint32_t eff = (peer_rx < TIKU_FLPR_DLE_MAX_OCTETS)
-                         ? peer_rx : TIKU_FLPR_DLE_MAX_OCTETS;
-            uint8_t rsp[8];
-            rsp[0] = (uint8_t)TIKU_FLPR_DLE_MAX_OCTETS; rsp[1] = 0u;
-            rsp[2] = (uint8_t)TIKU_FLPR_DLE_MAX_TIME;
-            rsp[3] = (uint8_t)(TIKU_FLPR_DLE_MAX_TIME >> 8);
-            rsp[4] = (uint8_t)TIKU_FLPR_DLE_MAX_OCTETS; rsp[5] = 0u;
-            rsp[6] = (uint8_t)TIKU_FLPR_DLE_MAX_TIME;
-            rsp[7] = (uint8_t)(TIKU_FLPR_DLE_MAX_TIME >> 8);
-            fll_reply_ctrl(0x15u, rsp, 8u);     /* LL_LENGTH_RSP            */
-            if (eff < 27u) { eff = 27u; }
-            sh->dle_max = eff;                  /* publish to the M33 host  */
-        }
     } else if (op == 0x16u) {                   /* LL_PHY_REQ (PHY update)  */
-        static const uint8_t rsp[2] = { 0x07u, 0x07u };  /* 1M + 2M + Coded */
+        /* The PHYs this side takes, both ways; the central chooses, and its
+         * LL_PHY_UPDATE_IND settles this side's request as well. */
+        uint8_t rsp[2];
+        rsp[0] = (uint8_t)fll_phy_mine(sh);
+        rsp[1] = rsp[0];
         fll_reply_ctrl(0x17u, rsp, 2u);         /* LL_PHY_RSP              */
     } else if (op == 0x18u) {                   /* LL_PHY_UPDATE_IND        */
         /* CtrData: PHY_C_TO_P[1] PHY_P_TO_C[1] Instant[2] at buf[4..7].
          * Symmetric switch: the RX (C->P) and TX (P->C) take the same PHY;
          * apply RADIO MODE/PCNF0 at the Instant.  0=1M 1=2M 2=Coded S8. */
-        if (buf[1] >= 5u) {
-            fll_phy_new = ((buf[4] & 0x04u) != 0u) ? 2u
-                        : ((buf[4] & 0x02u) != 0u) ? 1u : 0u;
+        if (buf[1] >= 5u && (buf[4] | buf[5]) == 0u) {
+            /* No change: this side's request ends here. */
+            if (fll_phy_proc) {
+                fll_phy_proc = 0u;
+                fll_phy_done(sh, 0u);
+            }
+        } else if (buf[1] >= 5u) {
+            uint8_t to = (buf[4] != 0u) ? buf[4] : buf[5];
+            fll_phy_new = ((to & 0x04u) != 0u) ? 2u
+                        : ((to & 0x02u) != 0u) ? 1u : 0u;
             fll_phy_instant = (uint16_t)(buf[6] | ((uint16_t)buf[7] << 8));
             fll_phy_pending = 1u;
+            fll_phy_proc = 0u;                  /* reported at the switch    */
         }
     } else if (op != 0x09u && op != 0x13u && op != 0x07u &&
                op != 0x15u && op != 0x17u) {
@@ -796,6 +974,10 @@ static uint32_t conn_widen(uint32_t dt)
 
 /** @brief Wait for @p mask in EVENTS_DISABLED-style register @p ev, at most
  *         @p n polls; 1 when it came. */
+/* Polls for a data packet's end: enough for the longest, 251 octets with
+ * the MIC at 1M or a Coded S8 packet, about 2.7 ms. */
+#define CONN_PKT_SPINS  400000u
+
 static uint8_t conn_wait(volatile uint32_t *ev, uint32_t n)
 {
     uint32_t i;
@@ -862,6 +1044,9 @@ static void flpr_conn_hold(tiku_flpr_shared_t *sh)
     fll_term_sent = 0u;
     fll_reason = 0x16u;                          /* ended here, unless ...    */
     fll_enc = FLL_ENC_OFF;                       /* every link starts clear   */
+    /* A start the host asked for counts from this link on: the peripheral's
+     * count, or a request left from an earlier link, starts none here. */
+    fll_enc_seq = sh->enc_start_seq;
     fll_enc_refresh = 0u;
     fll_rx_enc = 0u;
     fll_tx_enc = 0u;
@@ -870,6 +1055,22 @@ static void flpr_conn_hold(tiku_flpr_shared_t *sh)
     sh->enc_on = 0u;
     sh->dle_max = 0u;                            /* 0 = 27 octets, pre-DLE    */
     fll_phy_pending = 0u;                        /* 1M until an update        */
+    fll_phy_proc = 0u;
+    fll_phy_answer = 0u;
+    fll_phy_pref = 0u;                           /* the default until asked   */
+    fll_phy_seen = sh->phy_req_seq;              /* from this link on         */
+    fll_cu_out = 0u;
+    fll_cu_owed = 0u;
+    fll_cu_seen = sh->cu_req_seq;
+    fll_len_out = 0u;
+    fll_len_want = 0u;
+    fll_len_seen = sh->len_req_seq;
+    fll_len_tx = 27u;
+    fll_len_rx = 27u;
+    sh->len_tx = 27u;
+    sh->len_rx = 27u;
+    /* MAXLEN takes the longest payload with its MIC. */
+    r->PCNF1 = (r->PCNF1 & ~0xFFu) | (TIKU_FLPR_DLE_MAX_OCTETS + 4u);
     sh->conn_phy = 0u; sh->conn_phy_evt = 0u;
     sh->conn_phy_mode = 0u;                      /* PHY-switch telemetry      */
     sh->conn_phy_addr = 0u; sh->conn_phy_crcok = 0u;
@@ -906,8 +1107,11 @@ static void flpr_conn_hold(tiku_flpr_shared_t *sh)
             to = (uint32_t)fll_cu_timeout * 10000u * T10_PER_US;
             sh->conn_interval = fll_cu_interval;
             sh->conn_timeout  = fll_cu_timeout;
+            sh->conn_latency  = fll_cu_latency;
             fll_cu_pending = 0u;
+            fll_cu_out = 0u;
             sh->conn_cu = sh->conn_cu + 1u;
+            fll_cu_done(sh, 0u);
         }
         if (fll_phy_pending &&
             (uint16_t)(cec - fll_phy_instant) < 0x8000u) {
@@ -928,6 +1132,7 @@ static void flpr_conn_hold(tiku_flpr_shared_t *sh)
             sh->conn_phy = fll_phy_new;
             sh->conn_phy_evt = sh->conn_events;  /* events at the switch      */
             sh->conn_phy_mode = r->MODE;         /* MODE read back            */
+            fll_phy_done(sh, 0u);
         }
 
         /* A control PDU that waited goes out first, when the slot is free
@@ -998,7 +1203,8 @@ static void flpr_conn_hold(tiku_flpr_shared_t *sh)
                 fll_enc_refresh = 1u;
                 fll_enc = FLL_ENC_PAUSED;
             } else if (fll_central && fll_enc == FLL_ENC_OFF &&
-                       sh->enc_start_seq != fll_enc_seq) {
+                       sh->enc_start_seq != fll_enc_seq &&
+                       !fll_phy_proc && !fll_phy_answer) {
                 /* The host's LE Enable Encryption: LL_ENC_REQ with its
                  * Rand, EDIV, SKDm and IVm; data waits for the outcome. */
                 uint8_t req[22];
@@ -1035,21 +1241,99 @@ static void flpr_conn_hold(tiku_flpr_shared_t *sh)
                 fll_enc = FLL_CENC_SENT;
             }
         }
+        /* PHY update and data length: the central's LL_PHY_UPDATE_IND owed,
+         * else a PHY or length request the host made, when the slot is free,
+         * nothing waits and neither an encryption start nor a PHY switch is
+         * under way.  The instant is six events after the one the
+         * indication goes out in. */
+        if (fll_tx_len == 0u && fll_cw_n == 0u && !fll_phy_pending &&
+            !fll_cu_pending &&
+            ((fll_enc == FLL_ENC_OFF && !fll_enc_refresh) ||
+             fll_enc == FLL_ENC_ON)) {
+            if (fll_central && fll_cu_owed) {
+                fll_cu_owed = 0u;
+                fll_cu_indicate(fll_cuo_interval, fll_cuo_latency,
+                                fll_cuo_timeout, cec);
+            } else if (!fll_cu_out && sh->cu_req_seq != fll_cu_seen) {
+                fll_cu_seen = sh->cu_req_seq;
+                if (fll_central) {
+                    fll_cu_out = 1u;
+                    fll_cu_indicate((uint16_t)sh->cu_want_interval,
+                                    (uint16_t)sh->cu_want_latency,
+                                    (uint16_t)sh->cu_want_timeout, cec);
+                } else {
+                    uint8_t req[23];
+                    uint8_t k;
+                    req[0] = (uint8_t)sh->cu_want_interval;
+                    req[1] = (uint8_t)(sh->cu_want_interval >> 8);
+                    req[2] = req[0];
+                    req[3] = req[1];
+                    req[4] = (uint8_t)sh->cu_want_latency;
+                    req[5] = (uint8_t)(sh->cu_want_latency >> 8);
+                    req[6] = (uint8_t)sh->cu_want_timeout;
+                    req[7] = (uint8_t)(sh->cu_want_timeout >> 8);
+                    req[8] = 0u;                 /* PreferredPeriodicity      */
+                    req[9] = (uint8_t)cec;       /* ReferenceConnEventCount   */
+                    req[10] = (uint8_t)(cec >> 8);
+                    for (k = 11u; k < 23u; k++) {
+                        req[k] = 0xFFu;          /* Offset0..5: none          */
+                    }
+                    fll_cu_out = 2u;
+                    fll_queue_ctrl(0x0Fu, req, 23u);
+                }
+            } else if (fll_central && fll_phy_answer) {
+                uint8_t ind[4] = { 0u, 0u, 0u, 0u };
+                uint32_t both = fll_phy_peer & fll_phy_mine(sh);
+                /* Nothing in common keeps the PHY as it is. */
+                uint8_t c = (both != 0u) ? fll_phy_pick(both)
+                                         : (uint8_t)sh->conn_phy;
+                fll_phy_answer = 0u;
+                if (c != (uint8_t)sh->conn_phy) {
+                    uint16_t at = (uint16_t)(cec + 6u);
+                    ind[0] = (uint8_t)(1u << c);
+                    ind[1] = ind[0];
+                    ind[2] = (uint8_t)at;
+                    ind[3] = (uint8_t)(at >> 8);
+                    fll_phy_new = c;
+                    fll_phy_instant = at;
+                    fll_phy_pending = 1u;
+                } else if (fll_phy_proc) {
+                    fll_phy_done(sh, 0u);        /* nothing to change         */
+                }
+                fll_phy_proc = 0u;
+                fll_queue_ctrl(0x18u, ind, 4u);  /* LL_PHY_UPDATE_IND         */
+            } else if (!fll_phy_proc && sh->phy_req_seq != fll_phy_seen) {
+                uint8_t req[2];
+                fll_phy_seen = sh->phy_req_seq;
+                fll_phy_pref = (uint8_t)(sh->phy_want & 0x07u);
+                req[0] = fll_phy_pref;
+                req[1] = req[0];
+                fll_phy_proc = 1u;
+                fll_queue_ctrl(0x16u, req, 2u);  /* LL_PHY_REQ                */
+            } else if (!fll_len_out && sh->len_req_seq != fll_len_seen) {
+                uint8_t d[8];
+                fll_len_seen = sh->len_req_seq;
+                fll_len_want = (uint16_t)sh->len_want;
+                fll_len_ctrdata(d);
+                fll_len_out = 1u;
+                fll_queue_ctrl(0x14u, d, 8u);    /* LL_LENGTH_REQ             */
+            }
+        }
         /* The host's next L2CAP fragment, when the pending slot is free
          * (at most 32 bytes, with its a2f_llid); a2f_ack frees the slot.
          * The encryption start holds data back until it ends. */
         if (fll_tx_len == 0u && sh->a2f_seq != fll_a2f_seen &&
             ((fll_enc == FLL_ENC_OFF && !fll_enc_refresh) ||
              fll_enc == FLL_ENC_ON)) {
-            uint8_t n = (uint8_t)sh->a2f_len, fr[32];
+            uint32_t n = sh->a2f_len;
             fll_a2f_seen = sh->a2f_seq;
-            if (n > sizeof(fr)) {
-                n = (uint8_t)sizeof(fr);
+            if (n > fll_len_tx) {
+                n = fll_len_tx;                   /* the link's PDU payload   */
             }
-            for (i = 0u; i < n; i++) {
-                fr[i] = sh->a2f_buf[i];
-            }
-            fll_queue_raw((uint8_t)sh->a2f_llid, fr, n);  /* 2 start / 1 cont */
+            /* Copied into the pending PDU before a2f_ack frees the slot. */
+            fll_queue_raw((uint8_t)sh->a2f_llid,
+                          (const uint8_t *)(uintptr_t)sh->a2f_buf,
+                          (uint8_t)n);            /* 2 start / 1 cont         */
             sh->a2f_ack = sh->a2f_seq;            /* slot free for the host   */
         }
 
@@ -1099,7 +1383,7 @@ static void flpr_conn_hold(tiku_flpr_shared_t *sh)
                 break;
             }
             (void)conn_wait(&r->EVENTS_DISABLED,
-                            (sh->conn_phy == 2u) ? 400000u : 40000u);
+                            CONN_PKT_SPINS);
             fll_tx_sent = (uint8_t)(fll_tx_len != 0u);
             t_end = t->CC[3];                        /* this packet's end */
             /* The answer: RX at once, its ADDRESS due T_IFS plus the
@@ -1122,7 +1406,7 @@ static void flpr_conn_hold(tiku_flpr_shared_t *sh)
             }
             if (got_rx) {
                 (void)conn_wait(&r->EVENTS_PHYEND,
-                                (sh->conn_phy == 2u) ? 400000u : 40000u);
+                                CONN_PKT_SPINS);
             }
             r->TASKS_DISABLE = 1u;
             (void)conn_wait(&r->EVENTS_DISABLED, 8000u);
@@ -1250,7 +1534,7 @@ static void flpr_conn_hold(tiku_flpr_shared_t *sh)
         /* A packet: its end arms the reply 150 us later through
          * COMPARE[0]; the CRC verdict follows the end. */
         (void)conn_wait(&r->EVENTS_PHYEND,
-                        (sh->conn_phy == 2u) ? 400000u : 40000u);
+                        CONN_PKT_SPINS);
         t_end = t->CC[3];
         t->CC[0] = t_end + CONN_REPLY_TICKS;
         t->EVENTS_COMPARE[0] = 0u;

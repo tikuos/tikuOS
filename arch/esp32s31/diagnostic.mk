@@ -4,7 +4,7 @@
 #
 # Authors: Ambuj Varshney <ambuj@tiku-os.org>
 #
-# diagnostic.mk - Build the S31 SRAM diagnostic without the firmware profile.
+# diagnostic.mk - Build the integer-only S31 SRAM diagnostic.
 #
 # SPDX-License-Identifier: Apache-2.0
 

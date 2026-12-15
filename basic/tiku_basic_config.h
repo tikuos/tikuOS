@@ -17,6 +17,11 @@
 #ifndef TIKU_BASIC_CONFIG_H_
 #define TIKU_BASIC_CONFIG_H_
 
+/** Caller-owned job completion and cancellation through serialized mode hooks. */
+#ifndef TIKU_BASIC_JOB_OWNER_ENABLE
+#define TIKU_BASIC_JOB_OWNER_ENABLE 0
+#endif
+
 /** Line debugger (the DEBUG command): fixed-size state; it evaluates no
  *  expression and writes no interpreter state. */
 #ifndef TIKU_BASIC_DEBUG_ENABLE
@@ -71,7 +76,8 @@
 /* The ESP32-C61 runs its image from its 320 KB SRAM, which leaves the SRAM
  * tier no room for a BIG arena: BASIC attaches the in-package PSRAM, and its
  * arena request admits external memory (TIKU_MEM_ALLOW_EXTERNAL). */
-#if defined(PLATFORM_ESP32C61) || defined(PLATFORM_ESP32S31)
+#if defined(PLATFORM_ESP32C61) || defined(PLATFORM_ESP32S31) || \
+    defined(TIKU_BOARD_ESP32_P4X_FUNCTION_EV_BOARD)
 /** The arena may come from external memory. */
 #define TIKU_BASIC_ARENA_EXTERNAL     1
 /** Smallest PSRAM the part ships with: the arena's build-time bound. */
@@ -124,8 +130,8 @@
       * scales with PROGRAM_LINES, so RAM2 is the bound: each line takes 148
       * arena bytes on top of the fixed working set. */
 #    define TIKU_BASIC_PROGRAM_LINES 1400
-#  elif defined(TIKU_DEVICE_NRF54LV10A)
-     /* The LV10A has 172 KB of app SRAM, 68 KB less than the L15: 192 lines
+#  elif defined(TIKU_DEVICE_NRF54LV10A) || defined(TIKU_DEVICE_NRF54L10)
+     /* These parts have 172 KB of app SRAM, 68 KB less than the L15: 192 lines
       * keep the arena inside the 80 KB tier floor (Makefile) with room
       * beside it for process memory. */
 #    define TIKU_BASIC_PROGRAM_LINES 192

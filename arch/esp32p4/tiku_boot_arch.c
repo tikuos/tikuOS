@@ -15,6 +15,11 @@
  */
 #include "tiku_boot_arch.h"
 #include "tiku_esp32p4_regs.h"
+#if defined(TIKU_BOARD_ESP32_P4X_FUNCTION_EV_BOARD)
+#include "boards/tiku_board_p4x_function_ev.h"
+#include "tiku_irq_arch.h"
+#include <string.h>
+#endif
 
 void tiku_esp32p4_boot_park_cores(void)
 {
@@ -52,3 +57,88 @@ void tiku_esp32p4_boot_watchdogs_disable(void)
                                               TIKU_P4_SWD_AUTO_FEED);
     TIKU_P4_REG_WRITE(TIKU_P4_SWD_PROTECT, 0u);
 }
+
+#if defined(TIKU_BOARD_ESP32_P4X_FUNCTION_EV_BOARD)
+int tiku_p4x_boot_flash_init(void)
+{
+    /* USB download leaves the ROM's default flash geometry in place. */
+    void (*const attach)(uint32_t, int) = (void (*)(uint32_t, int))0x4fc001e8u;
+    int (*const config)(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) =
+        (int (*)(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t))0x4fc00168u;
+    uint32_t irq = TIKU_P4_IRQ_SAVE();
+    attach(0, 0);
+    int rc = config(0, 0x1000000u, 65536, 4096, 256, 0xffff);
+    TIKU_P4_IRQ_RESTORE(irq);
+    return rc;
+}
+
+int tiku_p4x_boot_erase(uint32_t offset)
+{
+    int (*const erase_sector)(uint32_t) = (int (*)(uint32_t))0x4fc0014cu;
+    if ((offset & 4095u) || offset > 0xfff000u) return -1;
+    uint32_t irq = TIKU_P4_IRQ_SAVE();
+    int rc = erase_sector(offset / 4096u);
+    TIKU_P4_IRQ_RESTORE(irq);
+    return rc;
+}
+
+int tiku_p4x_boot_program(uint32_t offset, const void *src, uint32_t length)
+{
+    int (*const write_flash)(uint32_t, const uint32_t *, int32_t) =
+        (int (*)(uint32_t, const uint32_t *, int32_t))0x4fc00154u;
+    uint32_t block[64];
+    const uint8_t *bytes = src;
+    if (!src || ((offset | length) & 3u) || offset > 0x1000000u || length > 0x1000000u - offset)
+        return -1;
+    while (length) {
+        unsigned n = length > sizeof block ? sizeof block : length;
+        memcpy(block, bytes, n);
+        uint32_t irq = TIKU_P4_IRQ_SAVE();
+        int rc = write_flash(offset, block, n);
+        TIKU_P4_IRQ_RESTORE(irq);
+        if (rc)
+            return -1;
+        offset += n;
+        bytes += n;
+        length -= n;
+    }
+    return 0;
+}
+int tiku_p4x_boot_read(uint32_t offset, void *dest, uint32_t size)
+{
+    /* The ECO7 ROM SPI reader takes an internal SRAM destination. */
+    int (*const read_flash)(uint32_t, uint32_t *, int32_t) =
+        (int (*)(uint32_t, uint32_t *, int32_t))0x4fc00158u;
+    uint32_t block[128];
+    uint8_t *out = dest;
+    if (!out || ((offset | size) & 3u) || offset > 0x1000000u ||
+        size > 0x1000000u - offset) return -1;
+    while (size) {
+        unsigned n = size > sizeof block ? sizeof block : size;
+        uint32_t irq = TIKU_P4_IRQ_SAVE();
+        int rc = read_flash(offset, block, n);
+        TIKU_P4_IRQ_RESTORE(irq);
+        if (rc) return -1;
+        memcpy(out, block, n);
+        offset += n;
+        out += n;
+        size -= n;
+    }
+    return 0;
+}
+
+void tiku_p4x_boot_i2c_pads(void)
+{
+    const unsigned pads[] = {TIKU_BOARD_I2C_SDA_PIN, TIKU_BOARD_I2C_SCL_PIN};
+    for (unsigned i = 0; i < 2; ++i) {
+        const unsigned pin = pads[i];
+        const uintptr_t mux = 0x500e1004u + 4u * pin;
+        /* USB download leaves these pads on the SPI2 slave function. */
+        if (((TIKU_P4_REG_READ(mux) >> 12) & 7u) == 3u) {
+            TIKU_P4_REG_WRITE(0x500e0028u, 1u << pin);
+            TIKU_P4_REG_WRITE(mux, (TIKU_P4_REG_READ(mux) & ~(7u << 12)) |
+                                   (1u << 12));
+        }
+    }
+}
+#endif
