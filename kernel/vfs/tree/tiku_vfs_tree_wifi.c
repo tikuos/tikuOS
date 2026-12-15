@@ -20,12 +20,21 @@
 
 #include "tiku.h"
 #include "tiku_vfs_tree_wifi.h"
+#include "tiku_vfs_tree_net_ops.h"
 
 #if TIKU_VFS_NET_WIFI
 
 #include <interfaces/wireless/tiku_wireless.h>
 #include <stdio.h>
 #include <string.h>
+
+static const tiku_vfs_wifi_ops_t *wifi_ops;
+
+void
+tiku_vfs_tree_wifi_set_ops(const tiku_vfs_wifi_ops_t *ops)
+{
+    wifi_ops = ops;
+}
 
 /*---------------------------------------------------------------------------*/
 /* PRIVATE STATE                                                             */
@@ -260,6 +269,9 @@ scan_write(const char *buf, size_t len)
     if (!token(buf, len, "start")) {
         return TIKU_VFS_EINVAL;
     }
+    if (wifi_ops != NULL && wifi_ops->scan != NULL) {
+        return wifi_ops->scan();
+    }
     return wifi_result(tiku_wireless_scan_start());
 }
 
@@ -269,6 +281,9 @@ disconnect_write(const char *buf, size_t len)
 {
     if (!token(buf, len, "disconnect")) {
         return TIKU_VFS_EINVAL;
+    }
+    if (wifi_ops != NULL && wifi_ops->disconnect != NULL) {
+        return wifi_ops->disconnect();
     }
     return wifi_result(tiku_wireless_disconnect());
 }
@@ -283,7 +298,20 @@ forget_write(const char *buf, size_t len)
     if (!token(buf, len, "forget")) {
         return TIKU_VFS_EINVAL;
     }
+    if (wifi_ops != NULL && wifi_ops->forget != NULL) {
+        return wifi_ops->forget();
+    }
     return wifi_result(tiku_wireless_forget());
+}
+
+/** @brief Map tiku_wireless_auth_t to its VFS name. */
+static const char *
+auth_name(uint8_t auth)
+{
+    if (auth == TIKU_WIRELESS_AUTH_OPEN) {
+        return "open";
+    }
+    return (auth == TIKU_WIRELESS_AUTH_WPA3_SAE) ? "wpa3" : "wpa2";
 }
 
 /** @brief /sys/net/wifi/saved: the radio's saved profile, without its key. */
@@ -300,7 +328,7 @@ saved_read(char *buf, size_t max)
     ssid_text((const uint8_t *)s.ssid,
               s.valid ? (unsigned)strlen(s.ssid) : 0u, escaped);
     return snprintf(buf, max, "valid=%u auth=%s last_store_result=%d "
-                    "ssid=%s\n", s.valid, s.auth ? "wpa3" : "wpa2",
+                    "ssid=%s\n", s.valid, auth_name(s.auth),
                     s.last_store_result, escaped);
 }
 
@@ -309,7 +337,12 @@ static int
 lifetime_read(char *buf, size_t max)
 {
     tiku_wireless_saved_profile_t s;
-    int keeps = tiku_wireless_saved_profile(&s) != TIKU_DRV_ERR_NOT_PRESENT;
+    int keeps;
+
+    if (wifi_ops != NULL && wifi_ops->profile_lifetime != NULL) {
+        return wifi_ops->profile_lifetime(buf, max);
+    }
+    keeps = tiku_wireless_saved_profile(&s) != TIKU_DRV_ERR_NOT_PRESENT;
 
     return snprintf(buf, max, "profiles=ram; saved=%s; "
                     "passwords=write-only\n",
@@ -431,11 +464,11 @@ profile_ssid_write(unsigned i, const char *buf, size_t len)
     return TIKU_VFS_OK;
 }
 
-/** @brief profiles/N/auth: "wpa2" or "wpa3". */
+/** @brief profiles/N/auth: "open", "wpa2" or "wpa3". */
 static int
 profile_auth_read(unsigned i, char *buf, size_t max)
 {
-    return snprintf(buf, max, "%s\n", profiles[i].auth ? "wpa3" : "wpa2");
+    return snprintf(buf, max, "%s\n", auth_name(profiles[i].auth));
 }
 
 /** @brief profiles/N/auth: a different auth flavor clears the password. */
@@ -444,7 +477,9 @@ profile_auth_write(unsigned i, const char *buf, size_t len)
 {
     int auth;
 
-    if (token(buf, len, "wpa2")) {
+    if (token(buf, len, "open")) {
+        auth = TIKU_WIRELESS_AUTH_OPEN;
+    } else if (token(buf, len, "wpa2")) {
         auth = TIKU_WIRELESS_AUTH_WPA2_PSK;
     } else if (token(buf, len, "wpa3")) {
         auth = TIKU_WIRELESS_AUTH_WPA3_SAE;
@@ -461,14 +496,19 @@ profile_auth_write(unsigned i, const char *buf, size_t len)
 /**
  * @brief profiles/N/password: stage a printable passphrase for the SSID.
  *
- * WPA2-PSK takes 8..63 bytes, WPA3-SAE 1..63; an SSID must be staged first.
+ * Open takes no password; WPA2-PSK takes 8..63 bytes, WPA3-SAE 1..63; an
+ * SSID must be staged first.
  */
 static int
 profile_key_write(unsigned i, const char *buf, size_t len)
 {
     size_t n;
-    size_t min_len = profiles[i].auth ? 1u : 8u;
+    size_t min_len;
 
+    if (profiles[i].auth == TIKU_WIRELESS_AUTH_OPEN) {
+        return TIKU_VFS_EINVAL;
+    }
+    min_len = (profiles[i].auth == TIKU_WIRELESS_AUTH_WPA3_SAE) ? 1u : 8u;
     len = line_length(buf, len);
     if (profiles[i].ssid[0] == '\0' || len < min_len ||
         len > TIKU_WIRELESS_PSK_MAX) {
@@ -486,12 +526,13 @@ profile_key_write(unsigned i, const char *buf, size_t len)
     return TIKU_VFS_OK;
 }
 
-/** @brief profiles/N/ready: 1 once both an SSID and a password are staged. */
+/** @brief profiles/N/ready: 1 once staged fields satisfy the auth mode. */
 static int
 profile_ready_read(unsigned i, char *buf, size_t max)
 {
     unsigned ready = (profiles[i].ssid[0] != '\0' &&
-                      profiles[i].password[0] != '\0') ? 1u : 0u;
+                      (profiles[i].auth == TIKU_WIRELESS_AUTH_OPEN ||
+                       profiles[i].password[0] != '\0')) ? 1u : 0u;
 
     return snprintf(buf, max, "%u\n", ready);
 }
@@ -501,8 +542,18 @@ static int
 profile_connect(unsigned i, const char *buf, size_t len)
 {
     if (!token(buf, len, "connect") || profiles[i].ssid[0] == '\0' ||
-        profiles[i].password[0] == '\0') {
+        (profiles[i].auth != TIKU_WIRELESS_AUTH_OPEN &&
+         profiles[i].password[0] == '\0')) {
         return TIKU_VFS_EINVAL;
+    }
+    if (wifi_ops != NULL && wifi_ops->connect != NULL) {
+        return wifi_ops->connect(profiles[i].ssid,
+                                 profiles[i].auth == TIKU_WIRELESS_AUTH_OPEN ?
+                                 "" : profiles[i].password,
+                                 profiles[i].auth);
+    }
+    if (profiles[i].auth == TIKU_WIRELESS_AUTH_OPEN) {
+        return wifi_result(tiku_wireless_connect(profiles[i].ssid, ""));
     }
     return wifi_result(tiku_wireless_connect_auth(
         profiles[i].ssid, profiles[i].password,

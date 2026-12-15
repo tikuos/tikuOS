@@ -167,9 +167,16 @@ tiku_shell_cmd_ping(uint8_t argc, const char *argv[])
         return;
     }
 
+#if (TIKU_NET_MGR_ENABLE + 0)
+    if (tiku_kits_net_ipv4_get_link() == (void *)0) {
+        SHELL_PRINTF("ping: offline\n");
+        return;
+    }
+#else
     /* Turn SLIP on so the console's IPv4 channel delivers the replies, and
      * hook the ICMP echo-reply callback. */
     tiku_shell_cmd_slip_enable();
+#endif
     tiku_kits_net_icmp_set_reply_cb(ping_on_reply);
 
     ping_seq  = 0;

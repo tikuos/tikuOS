@@ -23,6 +23,7 @@
 #include <shell/tiku_shell.h>              /* SHELL_PRINTF */
 #include <kernel/timers/tiku_clock.h>             /* tiku_clock_time */
 #include <tikukits/net/tiku_kits_net.h>           /* TIKU_KITS_NET_OK, etc. */
+#include <tikukits/net/ipv4/tiku_kits_net_ipv4.h> /* get_link */
 #include <tikukits/net/ipv4/tiku_kits_net_udp.h>  /* udp_init */
 #include <tikukits/net/ipv4/tiku_kits_net_dns.h>  /* DNS stub resolver */
 #include <tikukits/time/ntp/tiku_kits_time_ntp.h>
@@ -131,9 +132,16 @@ tiku_shell_cmd_ntp(uint8_t argc, const char *argv[])
         return;
     }
 
+#if (TIKU_NET_MGR_ENABLE + 0)
+    if (tiku_kits_net_ipv4_get_link() == (void *)0) {
+        SHELL_PRINTF("ntp: offline\n");
+        return;
+    }
+#else
     /* Turn SLIP on so the console's IPv4 channel delivers the reply, and
      * initialise UDP dispatch on the first call. */
     tiku_shell_cmd_slip_enable();
+#endif
     if (!udp_ready) {
         tiku_kits_net_udp_init();
         udp_ready = 1;

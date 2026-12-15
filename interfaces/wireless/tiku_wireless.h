@@ -182,6 +182,7 @@ int tiku_wireless_rx_poll(void);
 typedef enum {
     TIKU_WIRELESS_AUTH_WPA2_PSK = 0,   /**< default -- IEEE 802.11i RSN */
     TIKU_WIRELESS_AUTH_WPA3_SAE = 1,   /**< simultaneous authentication */
+    TIKU_WIRELESS_AUTH_OPEN     = 2,   /**< open network, no passphrase */
 } tiku_wireless_auth_t;
 
 /** Longest SSID (802.11) a join accepts. */

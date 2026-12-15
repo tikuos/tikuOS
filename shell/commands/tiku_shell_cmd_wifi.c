@@ -18,6 +18,9 @@
 #include <shell/tiku_shell.h>
 #include <kernel/timers/tiku_clock.h>
 #include <interfaces/wireless/tiku_wireless.h>
+#if (TIKU_NET_MGR_ENABLE + 0)
+#include <services/net/tiku_net_mgr.h>
+#endif
 #if TIKU_WIRELESS_AP_ENABLE
 #include <interfaces/wireless/tiku_wireless_ap.h>
 #if TIKU_DRV_WIFI_IPC_ENABLE
@@ -184,7 +187,14 @@ static void wifi_connect(uint8_t argc, const char *argv[],
                          ? "connect3" : "connect");
         return;
     }
+#if (TIKU_NET_MGR_ENABLE + 0)
+    rc = tiku_net_mgr_wifi_connect(
+        argv[2], argv[3],
+        (uint8_t)((auth == TIKU_WIRELESS_AUTH_WPA2_PSK && argv[3][0] == '\0')
+                  ? TIKU_WIRELESS_AUTH_OPEN : auth));
+#else
     rc = tiku_wireless_connect_auth(argv[2], argv[3], auth);
+#endif
     if (rc == 0) {
         SHELL_PRINTF("wifi: %s join requested (ssid=\"%s\"); "
                      "watch 'wifi status' for result.\n",
@@ -208,7 +218,11 @@ static void wifi_connect(uint8_t argc, const char *argv[],
  */
 static void wifi_disconnect(void)
 {
+#if (TIKU_NET_MGR_ENABLE + 0)
+    int rc = tiku_net_mgr_wifi_disconnect();
+#else
     int rc = tiku_wireless_disconnect();
+#endif
     if (rc == 0) SHELL_PRINTF("wifi: disconnect queued\n");
     else         SHELL_PRINTF("wifi: disconnect failed rc=%d\n", rc);
 }
@@ -221,7 +235,11 @@ static void wifi_disconnect(void)
  */
 static void wifi_forget(void)
 {
+#if (TIKU_NET_MGR_ENABLE + 0)
+    int rc = tiku_net_mgr_wifi_forget();
+#else
     int rc = tiku_wireless_forget();
+#endif
     if (rc == 0) {
         SHELL_PRINTF("wifi: stored credentials cleared "
                      "(no cold-boot rejoin on next reset)\n");
@@ -239,7 +257,11 @@ static void wifi_forget(void)
  */
 static void wifi_scan(void)
 {
+#if (TIKU_NET_MGR_ENABLE + 0)
+    int rc = tiku_net_mgr_wifi_scan();
+#else
     int rc = tiku_wireless_scan_start();
+#endif
     if (rc != 0) {
         SHELL_PRINTF("wifi: scan_start rejected (rc=%d) — "
                      "is the radio up + idle?\n", rc);
@@ -291,6 +313,14 @@ static void wifi_list(void)
  */
 static void wifi_up(void)
 {
+#if (TIKU_NET_MGR_ENABLE + 0)
+    int rc = tiku_net_mgr_dhcp_action("start");
+    if (rc != 0) {
+        SHELL_PRINTF("wifi: DHCP start failed (rc=%d)\n", rc);
+        return;
+    }
+    SHELL_PRINTF("wifi: DHCP requested through network manager.\n");
+#else
     tiku_wireless_status_t st;
     if (tiku_wireless_status(&st) != 0 ||
         st.link_state != TIKU_WIRELESS_LINK_JOINED) {
@@ -323,6 +353,7 @@ static void wifi_up(void)
     tiku_process_start(&tiku_kits_net_dhcp_process, (tiku_event_data_t)0);
     SHELL_PRINTF("wifi: IP stack now rides WiFi; DHCP requested -- "
                  "run 'ip' shortly for the lease.\n");
+#endif
 }
 #endif
 
@@ -334,7 +365,11 @@ static void wifi_up(void)
  */
 static void wifi_power(uint8_t on)
 {
+#if (TIKU_NET_MGR_ENABLE + 0)
+    int rc = tiku_net_mgr_wifi_power(on);
+#else
     int rc = tiku_wireless_power(on);
+#endif
 
     if (rc == TIKU_DRV_OK) {
         SHELL_PRINTF("wifi: radio %s\n", on ? "on" : "off");

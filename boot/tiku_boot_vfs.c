@@ -51,6 +51,9 @@
 #if TIKU_MIC_ENABLE
 #include <services/audio/tiku_mic_vfs.h>
 #endif
+#if (TIKU_NET_MGR_ENABLE + 0)
+#include <services/net/tiku_net_vfs.h>
+#endif
 #if TIKU_APPL_GUI
 #include "tiku_gui.h"
 #include "tiku_draw.h"
@@ -133,7 +136,18 @@ static int assemble(void)
         "/", tiku_application_vfs_get()
     };
 #endif
-    return tiku_vfs_tree_init(&config);
+    {
+        int status = tiku_vfs_tree_init(&config);
+#if (TIKU_NET_MGR_ENABLE + 0)
+        if (status == 0) {
+            status = tiku_net_vfs_mount();
+            if (status != 0) {
+                tiku_vfs_init(NULL);
+            }
+        }
+#endif
+        return status;
+    }
 }
 
 int tiku_boot_vfs_init(void)

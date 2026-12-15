@@ -19,6 +19,7 @@
 /*---------------------------------------------------------------------------*/
 
 #include "tiku_vfs_tree_net.h"
+#include "tiku_vfs_tree_net_ops.h"
 #include <stdio.h>
 #include <string.h>
 #if TIKU_VFS_NET_IPV4
@@ -34,6 +35,14 @@
 /*---------------------------------------------------------------------------*/
 /* NETWORK STATE                                                             */
 /*---------------------------------------------------------------------------*/
+
+static const tiku_vfs_net_ops_t *net_ops;
+
+void
+tiku_vfs_tree_net_set_ops(const tiku_vfs_net_ops_t *ops)
+{
+    net_ops = ops;
+}
 
 static const tiku_vfs_desc_t net_bool = TIKU_VFS_DESC(
     TIKU_VFS_T_BOOL, TIKU_VFS_U_NONE, TIKU_VFS_FRESH_STATIC, TIKU_VFS_E_FREE);
@@ -144,6 +153,9 @@ address_write(const char *buf, size_t len)
 
     if (!parse_address(buf, len, addr)) {
         return TIKU_VFS_EINVAL;
+    }
+    if (net_ops != NULL && net_ops->ipv4_address_write != NULL) {
+        return net_ops->ipv4_address_write(addr);
     }
     if (tiku_kits_net_ipv4_get_link() != NULL) {
         return TIKU_VFS_EBUSY;
@@ -267,6 +279,9 @@ dns_override_write(const char *buf, size_t len)
     if (!automatic && !parse_address(buf, len, addr)) {
         return TIKU_VFS_EINVAL;
     }
+    if (net_ops != NULL && net_ops->dns_override_write != NULL) {
+        return net_ops->dns_override_write(automatic ? NULL : addr);
+    }
     if (tiku_kits_net_dns_get_state() == TIKU_KITS_NET_DNS_STATE_SENT) {
         return TIKU_VFS_EBUSY;
     }
@@ -323,7 +338,8 @@ static int
 dhcp_state_read(char *buf, size_t max)
 {
     static const char *const names[] = {
-        "idle", "discover-sent", "requesting", "bound", "error"
+        "idle", "discover-sent", "requesting", "bound", "error",
+        "renewing", "rebinding"
     };
     unsigned state = (unsigned)tiku_kits_net_dhcp_get_state();
 

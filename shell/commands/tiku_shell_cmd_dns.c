@@ -22,6 +22,7 @@
 #include "tiku_shell_cmd_slip.h"                  /* slip_enable */
 #include <shell/tiku_shell.h>              /* SHELL_PRINTF */
 #include <kernel/timers/tiku_clock.h>             /* tiku_clock_time */
+#include <tikukits/net/ipv4/tiku_kits_net_ipv4.h> /* get_link */
 #include <tikukits/net/ipv4/tiku_kits_net_udp.h>  /* udp_init */
 #include <tikukits/net/ipv4/tiku_kits_net_dns.h>  /* DNS stub resolver */
 
@@ -110,7 +111,14 @@ tiku_shell_cmd_dns(uint8_t argc, const char *argv[])
         return;
     }
 
+#if (TIKU_NET_MGR_ENABLE + 0)
+    if (tiku_kits_net_ipv4_get_link() == (void *)0) {
+        SHELL_PRINTF("dns: offline\n");
+        return;
+    }
+#else
     tiku_shell_cmd_slip_enable();
+#endif
     if (!udp_ready) {
         tiku_kits_net_udp_init();
         udp_ready = 1;

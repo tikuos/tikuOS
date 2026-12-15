@@ -20,6 +20,9 @@
 #include <tikukits/net/slip/tiku_kits_net_slip.h>    /* slip_init, slip_link */
 #include <tikukits/net/ipv4/tiku_kits_net_ipv4.h>    /* get/set_link, input */
 #include <services/console/tiku_console.h>
+#if (TIKU_NET_MGR_ENABLE + 0)
+#include <services/net/tiku_net_mgr.h>
+#endif
 
 static uint8_t slip_on;       /* the console's IPv4 channel is registered */
 static uint8_t link_ready;    /* 1 after the first enable: an IP link is set */
@@ -36,12 +39,21 @@ slip_frame(void *ctx, uint8_t *buf, size_t len)
 uint8_t
 tiku_shell_cmd_slip_active(void)
 {
+#if (TIKU_NET_MGR_ENABLE + 0)
+    tiku_net_slip_stats_t s;
+    return (tiku_net_mgr_slip_stats(&s) == 0 && s.active) ? 1u : 0u;
+#else
     return slip_on;
+#endif
 }
 
 void
 tiku_shell_cmd_slip_enable(void)
 {
+#if (TIKU_NET_MGR_ENABLE + 0)
+    /* Managed builds keep link selection exclusively inside tiku_net_mgr. */
+    return;
+#else
     if (!link_ready) {
         /* Install SLIP as the IP link only when no link is set.  On a WiFi
          * board `wifi up` installs the WiFi link first, and it must stay:
@@ -57,21 +69,35 @@ tiku_shell_cmd_slip_enable(void)
     }
     slip_on = tiku_console_add_channel(0x40u, 0xF0u, 1u, slip_frame,
                 (void *)0, slip_frame_buf, sizeof slip_frame_buf) >= 0;
+#endif
 }
 
 void
 tiku_shell_cmd_slip(uint8_t argc, const char *argv[])
 {
     uint8_t want;
+    uint8_t active = tiku_shell_cmd_slip_active();
 
     if (argc >= 2 && argv[1][0] == 'o' && argv[1][1] == 'n') {
         want = 1u;                          /* "slip on"  -> enable */
     } else if (argc >= 2 && argv[1][0] == 'o' && argv[1][1] == 'f') {
         want = 0u;                          /* "slip off" -> disable */
     } else {
-        want = slip_on ? 0u : 1u;           /* "slip"     -> toggle */
+        want = active ? 0u : 1u;            /* "slip"     -> toggle */
     }
 
+#if (TIKU_NET_MGR_ENABLE + 0)
+    if (tiku_net_mgr_slip_set_active(want) != 0) {
+        SHELL_PRINTF("SLIP: %s failed\n", want ? "enable" : "disable");
+        return;
+    }
+    if (want) {
+        SHELL_PRINTF("SLIP on. The console line carries SLIP/IP and text.\n");
+    } else {
+        SHELL_PRINTF("SLIP off.\n");
+    }
+    (void)slip_on; (void)link_ready; (void)slip_frame_buf; (void)slip_frame;
+#else
     if (want) {
         tiku_shell_cmd_slip_enable();
         if (!slip_on) {
@@ -86,4 +112,5 @@ tiku_shell_cmd_slip(uint8_t argc, const char *argv[])
         slip_on = 0;
         SHELL_PRINTF("SLIP off -- text only on the console line.\n");
     }
+#endif
 }

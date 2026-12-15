@@ -403,12 +403,20 @@ void tiku_vfs_init(const tiku_vfs_node_t *root);
 #else
 #define TIKU_VFS_MAILBOX_MOUNTS 0
 #endif
+/** @brief Mounts added under /sys/net by services/net when managed. */
+#if (TIKU_NET_MGR_ENABLE + 0)
+#define TIKU_VFS_NET_MOUNTS 16
+#else
+#define TIKU_VFS_NET_MOUNTS 0
+#endif
 #ifndef TIKU_VFS_MOUNT_MAX
 #if (TIKU_IPC_ENABLE + 0)
 #define TIKU_VFS_MOUNT_MAX (23 + TIKU_VFS_PEER_MOUNTS + TIKU_VFS_MAILBOX_MOUNTS + \
+    TIKU_VFS_NET_MOUNTS + \
     2 * (TIKU_SD_FAT_ENABLE + TIKU_MEDIA_FS_ENABLE + TIKU_MIC_ENABLE))
 #else
 #define TIKU_VFS_MOUNT_MAX (22 + TIKU_VFS_MAILBOX_MOUNTS + \
+    TIKU_VFS_NET_MOUNTS + \
     2 * (TIKU_SD_FAT_ENABLE + TIKU_MEDIA_FS_ENABLE + TIKU_MIC_ENABLE))
 #endif
 #endif

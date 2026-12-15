@@ -4003,6 +4003,13 @@ CFLAGS += -DTIKU_KITS_NET_WIFI_ENABLE=1
 SRCS   += $(wildcard tikukits/net/wifi/*.c)
 endif
 endif
+# Managed network transport service: single owner for link switches, /sys/net
+# service subtrees, SLIP console transport and shared SNTP sync.
+ifeq ($(TIKU_NET_MGR_ENABLE),1)
+CFLAGS += -DTIKU_NET_MGR_ENABLE=1
+SRCS   += services/net/tiku_net_mgr.c services/net/tiku_net_ntp.c \
+          services/net/tiku_net_slip.c services/net/tiku_net_vfs.c
+endif
 # TIKU_KITS_NET_LINK_IP_ENABLE=1 compiles the IP link: a board's window
 # session over a TCP connection it dials to a desktop.  It enables TCP, and
 # only the applications overlay registers it (TIKU_APPL_GUI_IP).  Without
