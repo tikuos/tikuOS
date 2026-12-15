@@ -105,9 +105,10 @@ peer's take at that speed, so a slow link carries each frame once.
 
 The board may name a call the driver makes at bind with the peer's first
 endpoint (`attend`).  With the link UART it registers a hook
-(`tiku_uart_link_on_event()`): on the nRF54L the UART's interrupt requests
-that endpoint's service when a frame's last byte is in and when a write has
-been sent, and the session's pass then reads and writes the link.  The
+(`tiku_uart_link_on_event()`): on the nRF54L and the Apollo510 the UART's
+interrupt requests that endpoint's service when a frame's last byte is in
+and when a write has been sent, and the session's pass then reads and writes
+the link.  The
 MSP430's link UART has no such interrupt and is read on the tick; its
 console line wakes its own reader when a burst has landed.
 
@@ -125,7 +126,7 @@ write /sys/peer/msp/speed 460800
 reads the link's speed, then the one asked for when the two differ.  A
 speed is one of the link UART's rows: 9600, 19200, 38400, 115200, 230400,
 250000, 460800, 500000, 921600 and 1000000 bits a second on both chips of
-the TikuComputer-nRF.  A peer on the console line keeps the console's speed,
+the TikuComputer-nRF and on the TikuComputer-Apollo's Apollo510.  A peer on the console line keeps the console's speed,
 and the call returns `TIKU_PEER_ERR_DRIVER` there.
 
 `<peer>/ctl` also carries notices: one message saying that something on a
@@ -163,7 +164,7 @@ The wire driver watches what the medium hears away from the starting speed
 mean the peer talks at another speed, as a restarted peer does.  The driver
 then goes back to the starting speed and renews the sessions, so the peer
 hears its hellos garbled and comes back too; the peer counts it as a
-restart.  A receiver faster than its sender sees only breaks, so both link
+restart.  A receiver faster than its sender sees only breaks, so the link
 UART drivers put a break in their ring as a zero byte.
 
 ## The mount: /mnt/<name>

@@ -101,6 +101,15 @@ void tiku_ambiq_systick_handler(void)      __attribute__((weak, alias("ambiq_def
  * peripheral handlers below, the driver that owns the IRQ defines it.
  */
 void tiku_ambiq_uart0_isr(void)            __attribute__((weak, alias("ambiq_default_handler")));
+#if (TIKU_BOARD_HAS_LINK_UART + 0)
+/**
+ * @brief Link UART ISR (BOARD_CAPS LINK_UART) — weak alias
+ *
+ * Every UART line but the console's reaches it; tiku_uart_link_arch.c
+ * defines it and enables only its own UART's line.
+ */
+void tiku_ambiq_uart_link_isr(void)        __attribute__((weak, alias("ambiq_default_handler")));
+#endif
 /** @brief STIMER Compare0 ISR (htimer source) — weak alias */
 void tiku_ambiq_stimer_cmpr0_isr(void)     __attribute__((weak, alias("ambiq_default_handler")));
 /** @brief STIMER Compare1 ISR (kernel tick, IRQ 33) — weak alias */
@@ -253,6 +262,15 @@ __attribute__((section(".vectors"), used)) = {
 #else
     [16 + 15] = tiku_ambiq_uart0_isr,        /* IRQ 15  UART0            */
 #endif
+#if (TIKU_BOARD_HAS_LINK_UART + 0)
+#if defined(TIKU_CONSOLE_UART1)
+    [16 + 15] = tiku_ambiq_uart_link_isr,    /* IRQ 15  UART0 (link)     */
+#else
+    [16 + 16] = tiku_ambiq_uart_link_isr,    /* IRQ 16  UART1 (link)     */
+#endif
+    [16 + 17] = tiku_ambiq_uart_link_isr,    /* IRQ 17  UART2 (link)     */
+    [16 + 18] = tiku_ambiq_uart_link_isr,    /* IRQ 18  UART3 (link)     */
+#endif
     [16 + 27] = tiku_ambiq_usb_isr,          /* IRQ 27  USB0 device      */
     [16 + 28] = tiku_ambiq_gpu_isr,          /* IRQ 28  GPU (Nema)       */
     [16 + 32] = tiku_ambiq_stimer_cmpr0_isr, /* IRQ 32  STIMER Compare0  */
@@ -262,9 +280,13 @@ __attribute__((section(".vectors"), used)) = {
 
     /* Every other slot gets the default handler; a NULL slot hard-faults
      * when dispatched.  The ranges skip every named slot above, including
-     * the console UART slot that TIKU_CONSOLE_UART1 moves, because a later
-     * initializer overwrites an earlier one. */
-#if defined(TIKU_CONSOLE_UART1)
+     * the console UART slot that TIKU_CONSOLE_UART1 moves and the link's
+     * UART lines, because a later initializer overwrites an earlier one. */
+#if (TIKU_BOARD_HAS_LINK_UART + 0)
+    [16 +  0 ... 16 + 14] = ambiq_default_handler,   /* skip IRQ 15-18 (UARTs) */
+    [16 + 19 ... 16 + 26] = ambiq_default_handler,   /* skip IRQ 27 (USB0)  */
+    [16 + 29 ... 16 + 31] = ambiq_default_handler,   /* skip IRQ 28 (GPU)   */
+#elif defined(TIKU_CONSOLE_UART1)
     [16 +  0 ... 16 + 15] = ambiq_default_handler,   /* skip IRQ 16 (UART1) */
     [16 + 17 ... 16 + 26] = ambiq_default_handler,   /* skip IRQ 27 (USB0)  */
     [16 + 29 ... 16 + 31] = ambiq_default_handler,   /* skip IRQ 28 (GPU)   */

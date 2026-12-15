@@ -370,9 +370,9 @@ BOARD_CAPS_esp32s31_function_coreboard1 :=
 # tiku_bare declares no parts, so the eMMC, PSRAM, NOR and USB gates below
 # refuse it.
 BOARD_CAPS_tiku_bare           :=
-# tikucomputer_apollo: the FM25V10 on the sensor port's SPI (FRAM_SPI).  The
-# I2C FRAM's footprint is empty.
-BOARD_CAPS_tikucomputer_apollo := FRAM_SPI
+# tikucomputer_apollo: the FM25V10 on the sensor port's SPI (FRAM_SPI) and a
+# UART to the MSP430 (LINK_UART).  The I2C FRAM's footprint is empty.
+BOARD_CAPS_tikucomputer_apollo := FRAM_SPI LINK_UART
 
 # $(call board_has,EMMC) -> non-empty when this board declares that cap.
 board_has = $(filter $(1),$(BOARD_CAPS_$(BOARD)))
@@ -2169,6 +2169,9 @@ else ifeq ($(TIKU_PLATFORM),ambiq)
 # per-part ones follow in the split below.
 SRCS += arch/ambiq/tiku_i2c_arch.c
 SRCS += arch/ambiq/tiku_onewire_arch.c
+ifneq (,$(call board_has,LINK_UART))
+SRCS += arch/ambiq/tiku_uart_link_arch.c
+endif
 SRCS += arch/ambiq/tiku_wake_arch.c
 SRCS += arch/ambiq/tiku_spi_arch.c
 SRCS += arch/ambiq/tiku_lcd_arch.c

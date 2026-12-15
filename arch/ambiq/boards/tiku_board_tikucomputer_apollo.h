@@ -69,6 +69,26 @@
 #define TIKU_BOARD_UART_PINS_INIT() do { } while (0)
 
 /*---------------------------------------------------------------------------*/
+/* LINK UART TO THE MSP430                                                   */
+/*---------------------------------------------------------------------------*/
+
+/**
+ * @name The UART to the MSP430 (its eUSCI_A1), TIKU_BOARD_LINK_BAUD 8N1
+ * UART0 on pads 78 (TX) and 74 (RX), through a level translator to the
+ * MSP430's P2.6 and P2.5.  arch/ambiq/tiku_uart_link_arch.c drives it; the
+ * MSP430 side must be built with the same starting speed.
+ * @{
+ */
+#define TIKU_BOARD_LINK_UART        0
+#define TIKU_BOARD_LINK_TX_PIN      78U
+#define TIKU_BOARD_LINK_RX_PIN      74U
+#define TIKU_BOARD_LINK_FUNCSEL     4U
+#ifndef TIKU_BOARD_LINK_BAUD
+#define TIKU_BOARD_LINK_BAUD        9600
+#endif
+/** @} */
+
+/*---------------------------------------------------------------------------*/
 /* BUTTONS                                                                   */
 /*---------------------------------------------------------------------------*/
 
