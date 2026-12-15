@@ -1,3 +1,17 @@
+/*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
+ * Authors: Joshua Mathew, Anthony Fabian, Ethan Downey
+ *
+ * tiku_energy.c - supply voltage source, energy waiters and critical processes.
+ *
+ * Two fixed size tables hold the paused processes and the critical ones.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 #include "tiku_energy.h"
 #include <kernel/process/tiku_process.h>
 #include <stddef.h>
@@ -7,7 +21,7 @@ struct energy_waiter {
     uint16_t min_mv;
 };
 
-// Current source is null until set
+/* Current source is null until set */
 static tiku_energy_source_t energy_source;
 static struct energy_waiter waiters[TIKU_ENERGY_MAX_WAITERS];
 static struct tiku_process *critical_procs[TIKU_ENERGY_MAX_CRITICAL];
@@ -36,7 +50,7 @@ void tiku_energy_wait_register(struct tiku_process *proc, uint16_t min_mv)
             return;
         }
     }
-    // Otherwise claim the first free slot
+    /* Otherwise claim the first free slot */
     for (int i = 0; i < TIKU_ENERGY_MAX_WAITERS; i++) {
         if (waiters[i].proc == NULL) {
             waiters[i].proc = proc;
@@ -61,9 +75,9 @@ void tiku_energy_watcher_poll(void)
 {
     int any = 0;
     for (int i = 0; i < TIKU_ENERGY_MAX_WAITERS; i++) {
-        if (waiters[i].proc != NULL) { 
-            any = 1; 
-            break; 
+        if (waiters[i].proc != NULL) {
+            any = 1;
+            break;
         }
     }
     if (!any) return;
@@ -71,7 +85,7 @@ void tiku_energy_watcher_poll(void)
     uint16_t current_mv = tiku_energy_mv();
 
     for (int i = 0; i < TIKU_ENERGY_MAX_WAITERS; i++) {
-        if (waiters[i].proc != NULL && waiters[i].proc->is_running && current_mv >= waiters[i].min_mv) { 
+        if (waiters[i].proc != NULL && waiters[i].proc->is_running && current_mv >= waiters[i].min_mv) {
             tiku_process_poll(waiters[i].proc);
         }
     }
@@ -92,15 +106,15 @@ uint8_t tiku_energy_critical_register(struct tiku_process *proc)
         return 0;
     }
 
-    // check if process already in critical list
+    /* check if process already in critical list */
     for (int i = 0; i < TIKU_ENERGY_MAX_CRITICAL; i++){
         if (critical_procs[i] == proc) {
             return 1;
         }
     }
-    
+
     uint8_t claimed = 0;
-    for (int i = 0; i < TIKU_ENERGY_MAX_CRITICAL; i++){     // claim first free slot
+    for (int i = 0; i < TIKU_ENERGY_MAX_CRITICAL; i++){     /* claim first free slot */
         if (critical_procs[i] == NULL) {
             critical_procs[i] = proc;
             claimed = 1;
@@ -108,12 +122,12 @@ uint8_t tiku_energy_critical_register(struct tiku_process *proc)
         }
     }
 
-    if (claimed){   // if claim is successful, check if process is in waiting list
+    if (claimed){   /* if claim is successful, check if process is in waiting list */
         for (int i = 0; i < TIKU_ENERGY_MAX_WAITERS; i++) {
             if (waiters[i].proc == proc) {
                 waiters[i].proc = NULL;
                 waiters[i].min_mv = 0;
-                tiku_process_poll(proc);    // if process is in waiting list, wake it up
+                tiku_process_poll(proc);    /* if process is in waiting list, wake it up */
                 return 1;
             }
         }
