@@ -365,6 +365,15 @@ peer on the MSP430's console line, the link keeps the console's speed and
 the change is refused.  A write to `/mnt/msp/dev/led0` sets the MSP430's
 LED.
 
+Measured with TikuBench the same day (`tikucomputer-job`,
+`tikucomputer-cycles`): with the Apollo510 off, the MSP430 switched it on
+for a job and off again about 4 s later; the result held the boot the job
+ran in.  A job of `basic run` on a program in the mailbox left the
+program's output, from BASIC, which the MSP430's image leaves out.  The
+MSP430 switched the Apollo510 off and on, reset it through Q1 and read a
+file it had left in the mailbox, ten times each, with both sides ready
+after every one.
+
 ## Proof
 
 Host tests `test_peer`, `test_peer_ctl`, `test_peer_mount` and
