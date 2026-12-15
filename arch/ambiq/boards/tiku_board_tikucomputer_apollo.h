@@ -153,6 +153,21 @@
 #define TIKU_BOARD_SPI0_MOSI_PIN    4U
 
 /*---------------------------------------------------------------------------*/
+/* SHARED BUS HANDSHAKE                                                      */
+/*---------------------------------------------------------------------------*/
+
+/**
+ * @brief The shared bus's handshake, in GPIO interface numbers (pad =
+ *        (port - 1) x 8 + pin).  This side holds the bus by default: pad 81
+ *        (to MSP430 P3.6) is its busy line, pad 7 (from P3.7) the MSP430's
+ *        request.
+ */
+#define TIKU_BOARD_SHARE_REQ_PORT   1u
+#define TIKU_BOARD_SHARE_REQ_PIN    7u
+#define TIKU_BOARD_SHARE_BUSY_PORT  11u
+#define TIKU_BOARD_SHARE_BUSY_PIN   1u
+
+/*---------------------------------------------------------------------------*/
 /* PEER                                                                      */
 /*---------------------------------------------------------------------------*/
 

@@ -3,8 +3,8 @@
 The mailbox is a set of files two processors share on one serial FRAM:
 `/mailbox` on each, with the same files on both.  The part is only for
 sharing between them; neither keeps its own data there.  On the
-TikuComputer-nRF it is the SPI FRAM (U12, FM25V10, 128 KB); the I2C FRAM is
-not part of it.
+TikuComputer-nRF and the TikuComputer-Apollo it is the SPI FRAM (U12,
+FM25V10, 128 KB); the I2C FRAM is not part of it.
 
 ```text
 mailbox format
@@ -122,6 +122,13 @@ Measured on the board (2026-11-27): the nRF writes and reads back a 64-byte
 file in about 10 ms alone; with the MSP430 writing at the same time, 2000
 copies on the nRF and 300 on the MSP430 all read back whole, about 27 ms a
 copy on the nRF.
+
+The TikuComputer-Apollo shares the bus the same way, with the Apollo510 in
+the nRF's place: it holds the bus by default, raises pad 81 (to the
+MSP430's P3.6) around each operation and reads the MSP430's request on pad 7
+(from P3.7).  Measured on the board (2026-12-15): 6000 64-byte copies on the
+Apollo510 and 1000 32-byte copies on the MSP430 at the same time all read
+back whole, about 19 ms a copy on the Apollo510.
 
 ## Notices
 

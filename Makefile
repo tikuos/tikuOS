@@ -375,12 +375,12 @@ BOARD_CAPS_esp32s31_function_coreboard1 :=
 # refuse it.
 BOARD_CAPS_tiku_bare           :=
 # tikucomputer_apollo: the FM25V10 on the sensor port's SPI (FRAM_SPI), a UART
-# to the MSP430 (LINK_UART), and the MSP430 as its peer.  The I2C FRAM's
-# footprint is empty.
-BOARD_CAPS_tikucomputer_apollo := FRAM_SPI LINK_UART PEER
+# to the MSP430 (LINK_UART), the MSP430 as its peer, and the FM25V10 as their
+# shared mailbox.  The I2C FRAM's footprint is empty.
+BOARD_CAPS_tikucomputer_apollo := FRAM_SPI LINK_UART PEER MAILBOX
 # tikucomputer_apollo_msp: the board controls, the SPI FRAM, the UART to the
-# Apollo510, and the Apollo510 as its peer.
-BOARD_CAPS_tikucomputer_apollo_msp := FRAM_SPI BOARD_CTL LINK_UART PEER
+# Apollo510, the Apollo510 as its peer, and the shared mailbox.
+BOARD_CAPS_tikucomputer_apollo_msp := FRAM_SPI BOARD_CTL LINK_UART PEER MAILBOX
 
 # $(call board_has,EMMC) -> non-empty when this board declares that cap.
 board_has = $(filter $(1),$(BOARD_CAPS_$(BOARD)))
