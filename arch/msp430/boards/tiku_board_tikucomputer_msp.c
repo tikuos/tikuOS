@@ -5,11 +5,11 @@
  *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
  *
- * tiku_board_tikucomputer_msp.c - TikuComputer-nRF board controls (MSP430).
+ * tiku_board_tikucomputer_msp.c - TikuComputer board controls (MSP430).
  *
- * interfaces/board/tiku_board_ctl.h on the board's control lines, which the
- * LINES block lists.  The state is read back from the pin registers, never
- * cached.
+ * interfaces/board/tiku_board_ctl.h on the control lines of the TikuComputer-nRF
+ * and the TikuComputer-Apollo, which the LINES block lists.  The state is read
+ * back from the pin registers, never cached.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -23,15 +23,24 @@
 /*---------------------------------------------------------------------------*/
 
 #define CTL_RAIL      BIT3              /* P3.3 SENS_EN */
-#define CTL_PWR       BIT4              /* P3.4 nRF supply enable */
-#define CTL_RST       BIT5              /* P3.5 nRF nRESET */
-#define CTL_WAKE_IN   BIT6              /* P3.6 wake from the nRF */
-#define CTL_WAKE_OUT  BIT7              /* P3.7 wake to the nRF */
-#define CTL_SEL       BIT2              /* P4.2 MUX_SEL: 1 = nRF */
+#define CTL_PWR       BIT4              /* P3.4 coprocessor supply enable */
+#define CTL_RST       BIT5              /* P3.5 coprocessor reset */
+#define CTL_WAKE_IN   BIT6              /* P3.6 wake from the coprocessor */
+#define CTL_WAKE_OUT  BIT7              /* P3.7 wake to the coprocessor */
+#define CTL_SEL       BIT2              /* P4.2 MUX_SEL: 1 = coprocessor */
 #define CTL_EN_N      BIT3              /* P4.3 MUX_EN_N: 1 = switches open */
-#define CTL_LINK_TX   BIT5              /* P2.5 UCA1TXD to the nRF */
-#define CTL_LINK_RX   BIT6              /* P2.6 UCA1RXD from the nRF */
+#define CTL_LINK_TX   BIT5              /* P2.5 UCA1TXD to the coprocessor */
+#define CTL_LINK_RX   BIT6              /* P2.6 UCA1RXD from the coprocessor */
 #define CTL_LINK      (CTL_LINK_TX | CTL_LINK_RX)
+
+/* P3.5's level while it asserts the reset: low into the nRF54L's nRESET, or
+ * high with TIKU_BOARD_CTL_RESET_HIGH, where Q1 pulls the Apollo510's RSTN
+ * low.  Released, P3.5 is an input. */
+#if (TIKU_BOARD_CTL_RESET_HIGH + 0)
+#define CTL_RST_ASSERTED  CTL_RST
+#else
+#define CTL_RST_ASSERTED  0u
+#endif
 
 /** @brief Length of the reset pulse, in microseconds. */
 #define CTL_RESET_US  100u
@@ -246,10 +255,17 @@ tiku_board_ctl_coproc_reset(void)
     if (ctl_bus_now() == TIKU_BOARD_BUS_COPROC) {
         ctl_bus_set(TIKU_BOARD_BUS_HOST);
     }
+#if (TIKU_BOARD_CTL_RESET_HIGH + 0)
+    P3OUT |= CTL_RST;
+#else
     P3OUT &= (uint8_t)~CTL_RST;
+#endif
     P3DIR |= CTL_RST;
     tiku_cpu_msp430_delay_us(CTL_RESET_US);
     P3DIR &= (uint8_t)~CTL_RST;
+#if (TIKU_BOARD_CTL_RESET_HIGH + 0)
+    P3OUT &= (uint8_t)~CTL_RST;          /* an input, its output latch low */
+#endif
     ctl_bus_settle();
     return TIKU_BOARD_CTL_OK;
 }
@@ -335,8 +351,8 @@ tiku_board_ctl_state(tiku_board_ctl_state_t *s)
     s->rail         = ctl_rail_on();
     s->bus          = ctl_bus_now();
     s->coproc_power = ctl_power_on();
-    s->coproc_reset = ((P3DIR & CTL_RST) != 0u && (P3OUT & CTL_RST) == 0u)
-                      ? 1u : 0u;
+    s->coproc_reset = ((P3DIR & CTL_RST) != 0u &&
+                       (P3OUT & CTL_RST) == CTL_RST_ASSERTED) ? 1u : 0u;
     s->wake_out     = ((P3OUT & CTL_WAKE_OUT) != 0u) ? 1u : 0u;
     s->wake_in      = ((P3IN & CTL_WAKE_IN) != 0u) ? 1u : 0u;
 }

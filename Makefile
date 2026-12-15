@@ -246,7 +246,7 @@ KNOWN_BOARDS := fr5969_launchpad fr5994_launchpad fr6989_launchpad tikucomputer_
                 apollo510_evb apollo510b_evb nrf54l15_dk nrf54lm20_dk \
                 nrf54lv10_dk tikucomputer_nrf nucleo_n657x0q ek_ra8p1 esp32c61_devkitc esp32c5_devkitc1 olimex_esp32p4_pc \
                 firebeetle2_esp32p4 esp32s31_korvo1 esp32s31_function_coreboard1 tiku_bare \
-                tikucomputer_apollo
+                tikucomputer_apollo tikucomputer_apollo_msp
 # Boards of the MCUs the MSP430 guards refuse (FR5969, FR6989): their tables
 # stay checked, and `make options` leaves them out of the boards it offers.
 REFUSED_BOARDS := fr5969_launchpad fr6989_launchpad
@@ -257,6 +257,9 @@ BOARD_DEFINE_fr6989_launchpad  := TIKU_BOARD_FR6989_LAUNCHPAD
 # tikucomputer_msp: the TikuComputer-nRF board's MSP430FR5994, the side that
 # powers the nRF54L module and owns the sensor port.
 BOARD_DEFINE_tikucomputer_msp  := TIKU_BOARD_TIKUCOMPUTER_MSP
+# tikucomputer_apollo_msp: the TikuComputer-Apollo board's MSP430FR5994, on the
+# same pins, powering and resetting the Apollo510.
+BOARD_DEFINE_tikucomputer_apollo_msp := TIKU_BOARD_TIKUCOMPUTER_APOLLO_MSP
 BOARD_DEFINE_pico2             := TIKU_BOARD_RPI_PICO2
 BOARD_DEFINE_pico2w            := TIKU_BOARD_RPI_PICO2_W
 BOARD_DEFINE_apollo4l_evb      := TIKU_BOARD_APOLLO4L_EVB
@@ -289,6 +292,7 @@ BOARD_PLATFORM_fr5969_launchpad  := msp430
 BOARD_PLATFORM_fr5994_launchpad  := msp430
 BOARD_PLATFORM_fr6989_launchpad  := msp430
 BOARD_PLATFORM_tikucomputer_msp  := msp430
+BOARD_PLATFORM_tikucomputer_apollo_msp := msp430
 BOARD_PLATFORM_pico2             := rp2350
 BOARD_PLATFORM_pico2w            := rp2350
 BOARD_PLATFORM_apollo4l_evb      := ambiq
@@ -373,6 +377,9 @@ BOARD_CAPS_tiku_bare           :=
 # tikucomputer_apollo: the FM25V10 on the sensor port's SPI (FRAM_SPI) and a
 # UART to the MSP430 (LINK_UART).  The I2C FRAM's footprint is empty.
 BOARD_CAPS_tikucomputer_apollo := FRAM_SPI LINK_UART
+# tikucomputer_apollo_msp: the board controls, the SPI FRAM and the UART to the
+# Apollo510.
+BOARD_CAPS_tikucomputer_apollo_msp := FRAM_SPI BOARD_CTL LINK_UART
 
 # $(call board_has,EMMC) -> non-empty when this board declares that cap.
 board_has = $(filter $(1),$(BOARD_CAPS_$(BOARD)))
@@ -2803,7 +2810,7 @@ SRCS += interfaces/onewire/tiku_onewire.c
 ifneq (,$(call board_has,FRAM_SPI)$(call board_has,FRAM_I2C))
 SRCS += interfaces/fram/tiku_fram.c
 endif
-ifeq ($(BOARD),tikucomputer_msp)
+ifneq (,$(filter tikucomputer_msp tikucomputer_apollo_msp,$(BOARD)))
 SRCS += arch/msp430/boards/tiku_board_tikucomputer_msp.c
 endif
 # Segment-LCD interface: tiku_lcd.c is always compiled, and its calls do

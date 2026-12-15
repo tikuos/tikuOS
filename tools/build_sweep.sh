@@ -60,6 +60,8 @@ esp32c5|$SHELL_FLAGS
 msp430fr5994|TIKU_SHELL_ENABLE=1
 msp430fr5994|TIKU_SHELL_ENABLE=1 BOARD=tikucomputer_msp
 msp430fr5994|TIKU_SHELL_ENABLE=1 BOARD=tikucomputer_msp EXTRA_CFLAGS=-DTIKU_BOARD_CONSOLE_SEL=1
+msp430fr5994|TIKU_SHELL_ENABLE=1 BOARD=tikucomputer_apollo_msp
+msp430fr5994|TIKU_SHELL_ENABLE=1 BOARD=tikucomputer_apollo_msp EXTRA_CFLAGS=-DTIKU_BOARD_CONSOLE_SEL=1
 "
 
 # The `... | while read` loop below runs in a subshell, where a counter does
