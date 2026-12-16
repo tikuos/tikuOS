@@ -37,7 +37,10 @@
 #endif
 #include <services/console/tiku_usb_serial_jtag.h>
 
-__attribute__((used, section(".p4.firmware")))
+#ifndef TIKU_P4_FIRMWARE_SECTION
+#define TIKU_P4_FIRMWARE_SECTION __attribute__((used, section(".p4.firmware")))
+#endif
+TIKU_P4_FIRMWARE_SECTION
 const char tiku_p4_firmware_identity[] = "TIKU-P4-FIRMWARE-v1:00400000:00bf8000";
 
 void tiku_p4_fatal(const char *reason)
@@ -149,6 +152,16 @@ uint16_t tiku_cpu_p4_reset_reason(void)
     default: return 0;
     }
 }
+#ifndef TIKU_P4_CACHE_FENCE
+#define TIKU_P4_CACHE_FENCE() __asm__ volatile("fence iorw, iorw" ::: "memory")
+#endif
+#ifndef TIKU_P4_ICACHE_FENCE
+#define TIKU_P4_ICACHE_FENCE() __asm__ volatile("fence.i" ::: "memory")
+#endif
+#ifndef TIKU_P4_WFI
+#define TIKU_P4_WFI() __asm__ volatile("wfi")
+#endif
+
 /** @brief Run a bounded cache command, halting rather than returning stale data. */
 static void cache_sync(uint32_t map, uint32_t start, uint32_t size, uint32_t op)
 {
@@ -161,6 +174,8 @@ static void cache_sync(uint32_t map, uint32_t start, uint32_t size, uint32_t op)
         if (TIKU_P4_REG_READ(0x3ff10098u) & 16u) return;
     tiku_p4_fatal("cache synchronization");
 }
+#define DCACHE_SYNC_CHUNK 32768u
+
 /** @brief Synchronize aligned PSRAM or HP SRAM lines without losing adjacent
  *         dirty bytes; HP SRAM has only the L1 in front of it. */
 static void dcache_sync(const void *address, unsigned long length, int invalidate)
@@ -175,27 +190,37 @@ static void dcache_sync(const void *address, unsigned long length, int invalidat
     else return;
     if (!length) return;
     if (length > limit - start) tiku_p4_fatal("cache range");
-    end = (start + length + 63u) & ~63u;
-    start &= ~63u;
-    state = TIKU_P4_IRQ_SAVE();
-    __asm__ volatile("fence iorw, iorw" ::: "memory");
-    cache_sync(0x10u, start, end - start, 4u);
-    if (psram) {
-        cache_sync(0x10u, start, end - start, 4u);
-        cache_sync(0x20u, start, end - start, 4u);
+    end = (start + length + 63u) & ~(uintptr_t)63u;
+    start &= ~(uintptr_t)63u;
+    int chunked = psram && !tiku_p4_in_isr();
+    while (start < end) {
+        uintptr_t span = end - start;
+        if (chunked && span > DCACHE_SYNC_CHUNK) span = DCACHE_SYNC_CHUNK;
+        state = TIKU_P4_IRQ_SAVE();
+        TIKU_P4_CACHE_FENCE();
+        /* P4 writeback commands run twice to drain the writeback buffer. */
+        cache_sync(0x10u, (uint32_t)start, (uint32_t)span, 4u);
+        cache_sync(0x10u, (uint32_t)start, (uint32_t)span, 4u);
+        if (psram) {
+            cache_sync(0x20u, (uint32_t)start, (uint32_t)span, 4u);
+            cache_sync(0x20u, (uint32_t)start, (uint32_t)span, 4u);
+        }
+        if (invalidate) {
+            cache_sync(psram ? 0x30u : 0x10u, (uint32_t)start, (uint32_t)span, 1u);
+        }
+        TIKU_P4_CACHE_FENCE();
+        TIKU_P4_IRQ_RESTORE(state);
+        start += span;
     }
-    if (invalidate) cache_sync(psram ? 0x30u : 0x10u, start, end - start, 1u);
-    __asm__ volatile("fence iorw, iorw" ::: "memory");
-    TIKU_P4_IRQ_RESTORE(state);
 }
 void tiku_cpu_p4_restart(void)
 {
     (void)TIKU_P4_IRQ_SAVE();
-    __asm__ volatile("fence iorw, iorw" ::: "memory");
+    TIKU_P4_CACHE_FENCE();
     cache_sync(0x10u, TIKU_P4_SRAM_LOW_START,
                TIKU_P4_SRAM_HIGH_END - TIKU_P4_SRAM_LOW_START, 4u);
     ((void (*)(void))0x4fc00094u)();
-    for (;;) __asm__ volatile("wfi");
+    for (;;) TIKU_P4_WFI();
 }
 void tiku_cpu_dcache_clean(const void *address, unsigned long length)
 {
@@ -213,6 +238,6 @@ void tiku_cpu_icache_invalidate(void)
 #else
     cache_sync(1u, 0, 0, 1u);
 #endif
-    __asm__ volatile("fence.i" ::: "memory");
+    TIKU_P4_ICACHE_FENCE();
     TIKU_P4_IRQ_RESTORE(state);
 }

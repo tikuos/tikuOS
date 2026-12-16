@@ -60,9 +60,36 @@ void tiku_p4_dwgdma_stats(uint32_t *done, uint32_t *failed);
  *         memory. */
 #define TIKU_P4_DWGDMA_FLOW_M2P_DST 6u
 #define TIKU_P4_DWGDMA_FLOW_P2M_SRC 4u
-/** @brief Channel status bits: the transfer ended; it failed. */
-#define TIKU_P4_DWGDMA_ST_DONE      (1u << 1)
-#define TIKU_P4_DWGDMA_ST_ERRORS    0x3FE0u
+/** @brief Channel status bits: block ended, transfer ended, invalid LLI, errors. */
+#define TIKU_P4_DWGDMA_ST_BLOCK_DONE  (1u << 0)
+#define TIKU_P4_DWGDMA_ST_DONE        (1u << 1)
+#define TIKU_P4_DWGDMA_ST_LLI_INVALID (1u << 13)
+#define TIKU_P4_DWGDMA_ST_ERRORS      0x3FE0u
+
+/** @brief Linked-list descriptor markers in ctl1. */
+#define TIKU_P4_DWGDMA_LLI_IOC   (1u << 26)
+#define TIKU_P4_DWGDMA_LLI_LAST  (1u << 30)
+#define TIKU_P4_DWGDMA_LLI_VALID (1u << 31)
+
+/** @brief Hardware linked-list item (64 bytes, 64-byte aligned in memory). */
+struct tiku_p4_dwgdma_lli {
+    uint32_t sar0;              /**< source address low 32 bits */
+    uint32_t sar1;              /**< source address high 32 bits */
+    uint32_t dar0;              /**< destination address low 32 bits */
+    uint32_t dar1;              /**< destination address high 32 bits */
+    uint32_t block_ts0;         /**< beats minus one */
+    uint32_t reserved0;
+    uint32_t llp0;              /**< next descriptor address and master port */
+    uint32_t llp1;              /**< next descriptor high 32 bits */
+    uint32_t ctl0;              /**< control low word */
+    uint32_t ctl1;              /**< control high word and block markers */
+    uint32_t sstat;             /**< source peripheral status writeback */
+    uint32_t dstat;             /**< destination peripheral status writeback */
+    uint32_t status0;           /**< completed beats written back */
+    uint32_t status1;           /**< remaining FIFO bytes written back */
+    uint32_t reserved1;
+    uint32_t reserved2;
+};
 
 /** @brief One contiguous block transfer on channel 2 or 3, in 64-bit
  *         beats, between memory and a bridge FIFO. */
@@ -102,4 +129,22 @@ uint32_t tiku_p4_dwgdma_chan_status(unsigned ch);
 void tiku_p4_dwgdma_chan_stop(unsigned ch);
 /** @brief Return one when the hardware has disabled channel 2 or 3. */
 int tiku_p4_dwgdma_chan_idle(unsigned ch);
+/** @brief Fill @p lli from @p block, linked to @p next (NULL for none),
+ *         with @p markers (TIKU_P4_DWGDMA_LLI_*). */
+int tiku_p4_dwgdma_lli_fill(struct tiku_p4_dwgdma_lli *lli,
+                            const struct tiku_p4_dwgdma_block *block,
+                            const struct tiku_p4_dwgdma_lli *next,
+                            uint32_t markers);
+/** @brief Start channel @p ch (2 or 3) in continuous linked-list mode at
+ *         @p head; @p cb stays armed across blocks until stopped or faulted. */
+int tiku_p4_dwgdma_chan_start_lli(unsigned ch,
+                                  const struct tiku_p4_dwgdma_block *block,
+                                  const struct tiku_p4_dwgdma_lli *head,
+                                  tiku_p4_dwgdma_chan_cb_t cb, void *ctx);
+/** @brief Read the current source address register of channel @p ch (2 or 3). */
+uint32_t tiku_p4_dwgdma_chan_sar(unsigned ch);
+/** @brief Read the 64-byte-aligned next-LLI address of channel @p ch (2 or 3). */
+uint32_t tiku_p4_dwgdma_chan_llp(unsigned ch);
+/** @brief Request channel @p ch (2 or 3) to re-read an invalidated LLI. */
+void tiku_p4_dwgdma_chan_resume(unsigned ch);
 #endif

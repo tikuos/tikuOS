@@ -164,11 +164,14 @@ int tiku_p4_dsi_pattern(void)
 
 #define FRAME_BYTES (1024u * 600u * 2u)
 #define DISPLAY_DMA_CHANNEL 2u
+#define SCAN_RING_LEN 32u
+#define SCAN_RING_MASK (SCAN_RING_LEN - 1u)
 /* At 40 MHz one pixel occupies 45/16 lane-byte clocks. The complete
  * line must end on the same clock edge in the host and the DPI bridge. */
 enum { SCAN_HSYNC = 10, SCAN_HBACK = 160, SCAN_HLINE = 1392 };
 #define LANE_CYCLES(pixels) (((pixels) * 45u + 8u) / 16u)
 _Static_assert(SCAN_HLINE * 45u % 16u == 0, "DSI line duration");
+_Static_assert((SCAN_RING_LEN & SCAN_RING_MASK) == 0u, "DSI ring power of two");
 
 static struct tiku_p4_dwgdma_block scan_block = {
     .dst = (void *)(uintptr_t)TIKU_P4_DWGDMA_DSI_FIFO,
@@ -176,6 +179,11 @@ static struct tiku_p4_dwgdma_block scan_block = {
     .flow = TIKU_P4_DWGDMA_FLOW_M2P_DMA, .dst_periph = TIKU_P4_DWGDMA_PERIPH_DSI,
     .src_outstanding = 5, .dst_outstanding = 2, .axi_len = 15
 };
+static struct tiku_p4_dwgdma_lli scan_ring[SCAN_RING_LEN]
+    __attribute__((aligned(64)));
+static uint32_t scan_ctl1_valid;
+static unsigned scan_head;
+static unsigned flip_wait_idx;
 static const uint16_t *volatile front;
 static const uint16_t *volatile queued;
 static volatile uint32_t completions;
@@ -187,22 +195,45 @@ int tiku_p4_dsi_valid_frame(const uint16_t *pixels)
            tiku_p4_dwgdma_reachable(pixels, FRAME_BYTES);
 }
 
+/** @brief Replenish completed LLI items whose LLI_VALID bit hardware cleared. */
+static void scan_reap(void)
+{
+    const uint16_t *target = queued ? queued : front;
+    for (unsigned i = 0; i < SCAN_RING_LEN; ++i) {
+        struct tiku_p4_dwgdma_lli *lli = &scan_ring[scan_head];
+        tiku_cpu_dcache_invalidate(lli, sizeof *lli);
+        if (lli->ctl1 & TIKU_P4_DWGDMA_LLI_VALID) {
+            break;
+        }
+        ++completions;
+        if (queued && scan_head == flip_wait_idx) {
+            front = queued;
+            queued = 0;
+            target = front;
+        }
+        lli->sar0 = (uint32_t)(uintptr_t)target;
+        lli->status0 = 0u;
+        lli->status1 = 0u;
+        lli->ctl1 = scan_ctl1_valid;
+        tiku_cpu_dcache_invalidate(lli, sizeof *lli);
+        scan_head = (scan_head + 1u) & SCAN_RING_MASK;
+    }
+}
+
+/** @brief Channel 2 ISR: replenish completed LLI frames and resume on pause. */
 static void scan_done(unsigned channel, uint32_t status, void *ctx)
 {
     (void)ctx;
-    if (status & TIKU_P4_DWGDMA_ST_ERRORS) {
+    if (status & (TIKU_P4_DWGDMA_ST_ERRORS & ~TIKU_P4_DWGDMA_ST_LLI_INVALID)) {
         scan_error = -4;
         return;
     }
-    ++completions;
-    const uint16_t *next = queued ? queued : front;
-    scan_block.src = next;
-    if (tiku_p4_dwgdma_chan_start(channel, &scan_block, scan_done, 0)) {
+    scan_reap();
+    if (status & TIKU_P4_DWGDMA_ST_LLI_INVALID) {
+        tiku_p4_dwgdma_chan_resume(channel);
+    } else if (status & TIKU_P4_DWGDMA_ST_DONE) {
         scan_error = -2;
-        return;
     }
-    front = next;
-    queued = 0;
 }
 
 int tiku_p4_dsi_start(const uint16_t *pixels)
@@ -229,9 +260,23 @@ int tiku_p4_dsi_start(const uint16_t *pixels)
     WRITE(HOST(0x854), 3);
     completions = 0;
     scan_error = 0;
+    scan_head = 0;
+    flip_wait_idx = 0;
     scan_block.src = pixels;
+    for (unsigned i = 0; i < SCAN_RING_LEN; ++i) {
+        const struct tiku_p4_dwgdma_lli *next =
+            &scan_ring[(i + 1u) & SCAN_RING_MASK];
+        if (tiku_p4_dwgdma_lli_fill(&scan_ring[i], &scan_block, next,
+                                    TIKU_P4_DWGDMA_LLI_IOC |
+                                    TIKU_P4_DWGDMA_LLI_VALID) != 0) {
+            return -2;
+        }
+    }
+    scan_ctl1_valid = scan_ring[0].ctl1;
+    tiku_cpu_dcache_invalidate(scan_ring, sizeof scan_ring);
     front = pixels;
-    if (tiku_p4_dwgdma_chan_start(DISPLAY_DMA_CHANNEL, &scan_block, scan_done, 0)) {
+    if (tiku_p4_dwgdma_chan_start_lli(DISPLAY_DMA_CHANNEL, &scan_block,
+                                      &scan_ring[0], scan_done, 0)) {
         front = 0;
         return -2;
     }
@@ -250,6 +295,30 @@ int tiku_p4_dsi_queue(const uint16_t *pixels)
     if (front && !queued && !scan_error) {
         uintptr_t a = (uintptr_t)pixels, b = (uintptr_t)front;
         if ((a >= b ? a - b : b - a) >= FRAME_BYTES) {
+            scan_reap();
+            unsigned next_idx = (scan_head + 1u) & SCAN_RING_MASK;
+            uint32_t sar = (uint32_t)(uintptr_t)pixels;
+            /* Patch the immediate successor first, then confirm scan_head has
+             * not finished and LLP still points to next_idx before committing
+             * a single-frame switch. */
+            scan_ring[next_idx].sar0 = sar;
+            tiku_cpu_dcache_invalidate(&scan_ring[next_idx],
+                                       sizeof scan_ring[next_idx]);
+            tiku_cpu_dcache_invalidate(&scan_ring[scan_head],
+                                       sizeof scan_ring[scan_head]);
+            uint32_t want_llp = (uint32_t)(uintptr_t)&scan_ring[next_idx];
+            if ((scan_ring[scan_head].ctl1 & TIKU_P4_DWGDMA_LLI_VALID) &&
+                tiku_p4_dwgdma_chan_llp(DISPLAY_DMA_CHANNEL) == want_llp) {
+                flip_wait_idx = scan_head;
+            } else {
+                flip_wait_idx = next_idx;
+            }
+            for (unsigned j = 2u; j < SCAN_RING_LEN; ++j) {
+                unsigned idx = (scan_head + j) & SCAN_RING_MASK;
+                scan_ring[idx].sar0 = sar;
+                tiku_cpu_dcache_invalidate(&scan_ring[idx],
+                                           sizeof scan_ring[idx]);
+            }
             queued = pixels;
             rc = 0;
         }
@@ -277,6 +346,8 @@ void tiku_p4_dsi_stop(void)
     if (front) tiku_p4_dwgdma_chan_stop(DISPLAY_DMA_CHANNEL);
     front = 0;
     queued = 0;
+    scan_head = 0;
+    flip_wait_idx = 0;
     TIKU_P4_IRQ_RESTORE(irq);
 }
 

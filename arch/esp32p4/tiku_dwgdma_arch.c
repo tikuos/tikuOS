@@ -59,6 +59,9 @@
 #define CHN_CTL1(n)     (CHN(n) + 0x1Cu)
 #define CHN_CFG0(n)     (CHN(n) + 0x20u)
 #define CHN_CFG1(n)     (CHN(n) + 0x24u)
+#define CHN_LLP0(n)     (CHN(n) + 0x28u)
+#define CHN_LLP1(n)     (CHN(n) + 0x2Cu)
+#define CHN_RESUME0(n)  (CHN(n) + 0x48u)
 #define CHN_SSTATAR0(n) (CHN(n) + 0x70u)
 #define CHN_INT_ST_ENA(n) (CHN(n) + 0x80u)
 #define CHN_INT_ST(n)   (CHN(n) + 0x88u)
@@ -76,7 +79,9 @@
  * hardware handshake selects (0), priority 0, one outstanding request. */
 #define CFG1_M2M        0u
 /* Channel interrupt bits. */
+#define INT_BLOCK_DONE  (1u << 0)
 #define INT_TFR_DONE    (1u << 1)
+#define INT_LLI_INVALID (1u << 13)
 #define INT_ERRORS      0x3FE0u                 /* src/dst dec and slave,
                                                  * lli, shadow/lli invalid */
 #define INT_ALL         0xFFFFFFFFu
@@ -99,7 +104,10 @@ static struct {
 static struct {
     tiku_p4_dwgdma_chan_cb_t cb;
     void *ctx;
+    uint8_t continuous;
 } chan[4];
+
+extern char tiku_p4_dwgdma_lli_size_ok[sizeof(struct tiku_p4_dwgdma_lli) == 64u ? 1 : -1];
 
 static void put_bits(uint32_t reg, uint32_t bits, uint32_t value)
 {
@@ -175,12 +183,12 @@ static int finish(int rc)
 
 /** @brief Channels 2 and 3 in the interrupt: one with a callback that
  *         ended or failed has its signal dropped, its status cleared and
- *         the callback run with the status; a polled one keeps its status
- *         for its poller. */
+ *         the callback run with the status; a continuous LLI channel stays
+ *         armed across block completions and invalid-LLI pauses. */
 static void chan_isr(void)
 {
     unsigned n;
-    uint32_t st;
+    uint32_t st, mask;
     tiku_p4_dwgdma_chan_cb_t cb;
 
     for (n = 2u; n <= 3u; n++) {
@@ -188,13 +196,22 @@ static void chan_isr(void)
             continue;
         }
         st = TIKU_P4_REG_READ(CHN_INT_ST(n));
-        if (!(st & (INT_TFR_DONE | INT_ERRORS))) {
+        mask = chan[n].continuous ? (INT_BLOCK_DONE | INT_TFR_DONE | INT_ERRORS)
+                                  : (INT_TFR_DONE | INT_ERRORS);
+        if (!(st & mask)) {
             continue;
         }
-        TIKU_P4_REG_WRITE(CHN_INT_SIG_ENA(n), 0u);
-        TIKU_P4_REG_WRITE(CHN_INT_CLR(n), INT_ALL);
-        cb = chan[n].cb;
-        chan[n].cb = NULL;
+        if (chan[n].continuous &&
+            !(st & (INT_TFR_DONE | (INT_ERRORS & ~INT_LLI_INVALID)))) {
+            TIKU_P4_REG_WRITE(CHN_INT_CLR(n), st);
+            cb = chan[n].cb;
+        } else {
+            TIKU_P4_REG_WRITE(CHN_INT_SIG_ENA(n), 0u);
+            TIKU_P4_REG_WRITE(CHN_INT_CLR(n), INT_ALL);
+            cb = chan[n].cb;
+            chan[n].cb = NULL;
+            chan[n].continuous = 0u;
+        }
         if (cb != NULL) {
             cb(n, st, chan[n].ctx);
         }
@@ -370,6 +387,7 @@ int tiku_p4_dwgdma_chan_start(unsigned ch, const struct tiku_p4_dwgdma_block *b,
            ((uint32_t)(b->dst_outstanding - 1u) << 27);
     chan[ch].cb = cb;
     chan[ch].ctx = ctx;
+    chan[ch].continuous = 0u;
     TIKU_P4_REG_WRITE(CHN_INT_SIG_ENA(ch), 0u);
     TIKU_P4_REG_WRITE(CHN_INT_ST_ENA(ch), INT_ALL);
     TIKU_P4_REG_WRITE(CHN_INT_CLR(ch), INT_ALL);
@@ -410,11 +428,152 @@ void tiku_p4_dwgdma_chan_stop(unsigned ch)
     }
     TIKU_P4_REG_WRITE(CHN_INT_SIG_ENA(ch), 0u);
     chan[ch].cb = NULL;
+    chan[ch].continuous = 0u;
     if (TIKU_P4_REG_READ(CHEN0) & (1u << (ch - 1u))) {
         TIKU_P4_REG_WRITE(CHEN1, CHEN_BITS(ch));
         for (n = 0u; n < 1000u && (TIKU_P4_REG_READ(CHEN1) & (1u << (ch - 1u))); n++) {
         }
     }
     TIKU_P4_REG_WRITE(CHN_INT_CLR(ch), INT_ALL);
+}
+
+/** @brief Return one when @p b describes a valid channel 2 or 3 transfer. */
+static int chan_block_ok(const struct tiku_p4_dwgdma_block *b, int *is_dsi)
+{
+    int dsi;
+
+    if (!b) {
+        return 0;
+    }
+    dsi = (uintptr_t)b->dst == TIKU_P4_DWGDMA_DSI_FIFO &&
+          b->dst_periph == TIKU_P4_DWGDMA_PERIPH_DSI &&
+          b->flow == TIKU_P4_DWGDMA_FLOW_M2P_DMA && b->dst_fixed;
+    if (is_dsi != NULL) {
+        *is_dsi = dsi;
+    }
+    if (b->beats == 0u || b->beats > (1u << 22) ||
+        b->src_msize > 9u || b->dst_msize > 9u ||
+        b->src_outstanding < 1u || b->src_outstanding > 16u ||
+        b->dst_outstanding < 1u || b->dst_outstanding > 16u ||
+        (!dsi && b->flow != TIKU_P4_DWGDMA_FLOW_M2P_DST &&
+         b->flow != TIKU_P4_DWGDMA_FLOW_P2M_SRC) ||
+        (b->src != TIKU_P4_DWGDMA_BRIDGE_PTR &&
+         !tiku_p4_dwgdma_reachable(b->src, b->beats * 8u)) ||
+        (!dsi && b->dst != TIKU_P4_DWGDMA_BRIDGE_PTR &&
+         !tiku_p4_dwgdma_reachable(b->dst, b->beats * 8u))) {
+        return 0;
+    }
+    return 1;
+}
+
+int tiku_p4_dwgdma_lli_fill(struct tiku_p4_dwgdma_lli *lli,
+                            const struct tiku_p4_dwgdma_block *b,
+                            const struct tiku_p4_dwgdma_lli *next,
+                            uint32_t markers)
+{
+    int dsi = 0;
+    uint32_t src, dst, ctl0, ctl1;
+
+    if (lli == NULL || ((uintptr_t)lli & 63u) != 0u ||
+        (next != NULL && ((uintptr_t)next & 63u) != 0u) ||
+        !chan_block_ok(b, &dsi)) {
+        return TIKU_P4_DWGDMA_ERR_PARAM;
+    }
+    src = (uint32_t)(uintptr_t)b->src;
+    dst = (uint32_t)(uintptr_t)b->dst;
+    ctl0 = (src == TIKU_P4_DWGDMA_BRIDGE_MEM ? 0u : 1u) |
+           (((dsi || dst == TIKU_P4_DWGDMA_BRIDGE_MEM) ? 0u : 1u) << 2) |
+           ((uint32_t)(b->src_fixed ? 1u : 0u) << 4) |
+           ((uint32_t)(b->dst_fixed ? 1u : 0u) << 6) |
+           (3u << 8) | (3u << 11) |
+           ((uint32_t)b->src_msize << 14) | ((uint32_t)b->dst_msize << 18);
+    ctl1 = (b->axi_len ? (1u << 6) | ((uint32_t)b->axi_len << 7) |
+                         (1u << 15) | ((uint32_t)b->axi_len << 16) : 0u) |
+           (markers & (TIKU_P4_DWGDMA_LLI_IOC | TIKU_P4_DWGDMA_LLI_LAST |
+                       TIKU_P4_DWGDMA_LLI_VALID));
+    lli->sar0 = src;
+    lli->sar1 = 0u;
+    lli->dar0 = dst;
+    lli->dar1 = 0u;
+    lli->block_ts0 = b->beats - 1u;
+    lli->reserved0 = 0u;
+    lli->llp0 = next != NULL ? (((uint32_t)(uintptr_t)next & ~63u) | 1u) : 0u;
+    lli->llp1 = 0u;
+    lli->ctl0 = ctl0;
+    lli->ctl1 = ctl1;
+    lli->sstat = 0u;
+    lli->dstat = 0u;
+    lli->status0 = 0u;
+    lli->status1 = 0u;
+    lli->reserved1 = 0u;
+    lli->reserved2 = 0u;
+    return TIKU_P4_DWGDMA_OK;
+}
+
+int tiku_p4_dwgdma_chan_start_lli(unsigned ch,
+                                  const struct tiku_p4_dwgdma_block *b,
+                                  const struct tiku_p4_dwgdma_lli *head,
+                                  tiku_p4_dwgdma_chan_cb_t cb, void *ctx)
+{
+    uint32_t cfg1;
+
+    if ((ch != 2u && ch != 3u) || head == NULL ||
+        ((uintptr_t)head & 63u) != 0u ||
+        !tiku_p4_dwgdma_reachable(head, (uint32_t)sizeof *head) ||
+        !chan_block_ok(b, NULL)) {
+        return TIKU_P4_DWGDMA_ERR_PARAM;
+    }
+    dwgdma_init();
+    if (cb != NULL && attach() != 0) {
+        return TIKU_P4_DWGDMA_ERR_FAULT;
+    }
+    if (TIKU_P4_REG_READ(CHEN0) & (1u << (ch - 1u))) {
+        return TIKU_P4_DWGDMA_ERR_BUSY;
+    }
+    cfg1 = (uint32_t)b->flow |
+           ((uint32_t)(b->src_sw_handshake ? 1u : 0u) << 3) |
+           ((uint32_t)b->src_periph << 7) | ((uint32_t)b->dst_periph << 12) |
+           (1u << 17) |
+           ((uint32_t)(b->src_outstanding - 1u) << 23) |
+           ((uint32_t)(b->dst_outstanding - 1u) << 27);
+    chan[ch].cb = cb;
+    chan[ch].ctx = ctx;
+    chan[ch].continuous = 1u;
+    TIKU_P4_REG_WRITE(CHN_INT_SIG_ENA(ch), 0u);
+    TIKU_P4_REG_WRITE(CHN_INT_ST_ENA(ch), INT_ALL);
+    TIKU_P4_REG_WRITE(CHN_INT_CLR(ch), INT_ALL);
+    TIKU_P4_REG_WRITE(CHN_CFG0(ch), 0xFu);
+    TIKU_P4_REG_WRITE(CHN_CFG1(ch), cfg1);
+    TIKU_P4_REG_WRITE(CHN_LLP0(ch), ((uint32_t)(uintptr_t)head & ~63u) | 1u);
+    TIKU_P4_REG_WRITE(CHN_LLP1(ch), 0u);
+    TIKU_P4_REG_WRITE(CHN_SSTATAR0(ch), b->src_status_addr);
+    TIKU_P4_REG_WRITE(CHN_INT_SIG_ENA(ch),
+                      cb != NULL ? (INT_BLOCK_DONE | INT_TFR_DONE | INT_ERRORS) : 0u);
+    TIKU_P4_REG_WRITE(CHEN0, CHEN_BITS(ch));
+    return TIKU_P4_DWGDMA_OK;
+}
+
+uint32_t tiku_p4_dwgdma_chan_sar(unsigned ch)
+{
+    if (ch != 2u && ch != 3u) {
+        return 0u;
+    }
+    return TIKU_P4_REG_READ(CHN_SAR0(ch));
+}
+
+uint32_t tiku_p4_dwgdma_chan_llp(unsigned ch)
+{
+    if (ch != 2u && ch != 3u) {
+        return 0u;
+    }
+    return TIKU_P4_REG_READ(CHN_LLP0(ch)) & ~63u;
+}
+
+void tiku_p4_dwgdma_chan_resume(unsigned ch)
+{
+    if ((ch != 2u && ch != 3u) || !ready) {
+        return;
+    }
+    TIKU_P4_REG_WRITE(CHN_RESUME0(ch), 1u);
 }
 

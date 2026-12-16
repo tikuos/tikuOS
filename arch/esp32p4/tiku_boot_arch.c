@@ -59,6 +59,19 @@ void tiku_esp32p4_boot_watchdogs_disable(void)
 }
 
 #if defined(TIKU_BOARD_ESP32_P4X_FUNCTION_EV_BOARD)
+#ifndef TIKU_P4X_ROM_ERASE_SECTOR
+#define TIKU_P4X_ROM_ERASE_SECTOR(sector) \
+    ((int (*)(uint32_t))0x4fc0014cu)(sector)
+#endif
+#ifndef TIKU_P4X_ROM_WRITE_FLASH
+#define TIKU_P4X_ROM_WRITE_FLASH(addr, buf, len) \
+    ((int (*)(uint32_t, const uint32_t *, int32_t))0x4fc00154u)((addr), (buf), (len))
+#endif
+#ifndef TIKU_P4X_ROM_READ_FLASH
+#define TIKU_P4X_ROM_READ_FLASH(addr, buf, len) \
+    ((int (*)(uint32_t, uint32_t *, int32_t))0x4fc00158u)((addr), (buf), (len))
+#endif
+
 int tiku_p4x_boot_flash_init(void)
 {
     /* USB download leaves the ROM's default flash geometry in place. */
@@ -72,58 +85,76 @@ int tiku_p4x_boot_flash_init(void)
     return rc;
 }
 
+static uint8_t flash_busy;
+
+/** @brief Claim SPI1 flash access outside an ISR; return -1 if busy or in ISR. */
+static int flash_acquire(void)
+{
+    if (tiku_p4_in_isr()) return -1;
+    uint32_t irq = TIKU_P4_IRQ_SAVE();
+    uint8_t was_busy = __atomic_exchange_n(&flash_busy, 1u, __ATOMIC_ACQUIRE);
+    TIKU_P4_IRQ_RESTORE(irq);
+    return was_busy ? -1 : 0;
+}
+
+/** @brief Release SPI1 flash access after a ROM operation ends. */
+static void flash_release(void)
+{
+    __atomic_store_n(&flash_busy, 0u, __ATOMIC_RELEASE);
+}
+
 int tiku_p4x_boot_erase(uint32_t offset)
 {
-    int (*const erase_sector)(uint32_t) = (int (*)(uint32_t))0x4fc0014cu;
     if ((offset & 4095u) || offset > 0xfff000u) return -1;
-    uint32_t irq = TIKU_P4_IRQ_SAVE();
-    int rc = erase_sector(offset / 4096u);
-    TIKU_P4_IRQ_RESTORE(irq);
+    if (flash_acquire() != 0) return -1;
+    int rc = TIKU_P4X_ROM_ERASE_SECTOR(offset / 4096u);
+    flash_release();
     return rc;
 }
 
 int tiku_p4x_boot_program(uint32_t offset, const void *src, uint32_t length)
 {
-    int (*const write_flash)(uint32_t, const uint32_t *, int32_t) =
-        (int (*)(uint32_t, const uint32_t *, int32_t))0x4fc00154u;
     uint32_t block[64];
     const uint8_t *bytes = src;
     if (!src || ((offset | length) & 3u) || offset > 0x1000000u || length > 0x1000000u - offset)
         return -1;
+    if (flash_acquire() != 0) return -1;
     while (length) {
         unsigned n = length > sizeof block ? sizeof block : length;
         memcpy(block, bytes, n);
-        uint32_t irq = TIKU_P4_IRQ_SAVE();
-        int rc = write_flash(offset, block, n);
-        TIKU_P4_IRQ_RESTORE(irq);
-        if (rc)
+        int rc = TIKU_P4X_ROM_WRITE_FLASH(offset, block, n);
+        if (rc) {
+            flash_release();
             return -1;
+        }
         offset += n;
         bytes += n;
         length -= n;
     }
+    flash_release();
     return 0;
 }
 int tiku_p4x_boot_read(uint32_t offset, void *dest, uint32_t size)
 {
     /* The ECO7 ROM SPI reader takes an internal SRAM destination. */
-    int (*const read_flash)(uint32_t, uint32_t *, int32_t) =
-        (int (*)(uint32_t, uint32_t *, int32_t))0x4fc00158u;
     uint32_t block[128];
     uint8_t *out = dest;
     if (!out || ((offset | size) & 3u) || offset > 0x1000000u ||
         size > 0x1000000u - offset) return -1;
+    if (flash_acquire() != 0) return -1;
     while (size) {
         unsigned n = size > sizeof block ? sizeof block : size;
-        uint32_t irq = TIKU_P4_IRQ_SAVE();
-        int rc = read_flash(offset, block, n);
-        TIKU_P4_IRQ_RESTORE(irq);
-        if (rc) return -1;
+        int rc = TIKU_P4X_ROM_READ_FLASH(offset, block, n);
+        if (rc) {
+            flash_release();
+            return -1;
+        }
         memcpy(out, block, n);
         offset += n;
         out += n;
         size -= n;
     }
+    flash_release();
     return 0;
 }
 
