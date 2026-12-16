@@ -15,7 +15,8 @@
 #include <kernel/vfs/tiku_vfs.h>
 #include <interfaces/wireless/tiku_wireless.h>
 #if (defined(TIKU_WIRELESS_AP_ENABLE) && TIKU_WIRELESS_AP_ENABLE) || \
-    (defined(TIKU_ESP_PROFILE_ENABLE) && TIKU_ESP_PROFILE_ENABLE)
+    (defined(TIKU_ESP_PROFILE_ENABLE) && TIKU_ESP_PROFILE_ENABLE) || \
+    (defined(TIKU_P4X_WIFI_VAULT_ENABLE) && TIKU_P4X_WIFI_VAULT_ENABLE)
 #include <interfaces/wireless/tiku_wireless_ap.h>
 #endif
 #include <tikukits/net/tiku_kits_net.h>
@@ -27,7 +28,8 @@
 #include <stdio.h>
 #include <string.h>
 
-#if defined(TIKU_ESP_PROFILE_ENABLE) && TIKU_ESP_PROFILE_ENABLE
+#if (defined(TIKU_ESP_PROFILE_ENABLE) && TIKU_ESP_PROFILE_ENABLE) || \
+    (defined(TIKU_P4X_WIFI_VAULT_ENABLE) && TIKU_P4X_WIFI_VAULT_ENABLE)
 #define NET_WIFI_HAS_VAULT 1
 #else
 #define NET_WIFI_HAS_VAULT 0
@@ -39,7 +41,8 @@
 #define NET_WIFI_HAS_AP 0
 #endif
 
-#if defined(TIKU_ESP_SAE_ENABLE) && TIKU_ESP_SAE_ENABLE
+#if (defined(TIKU_ESP_SAE_ENABLE) && TIKU_ESP_SAE_ENABLE) || \
+    (defined(TIKU_DRV_WIFI_HOSTED_ENABLE) && TIKU_DRV_WIFI_HOSTED_ENABLE)
 #define NET_WIFI_HAS_SAE 1
 #else
 #define NET_WIFI_HAS_SAE 0

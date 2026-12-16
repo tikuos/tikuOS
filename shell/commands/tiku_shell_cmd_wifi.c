@@ -21,7 +21,7 @@
 #if (TIKU_NET_MGR_ENABLE + 0)
 #include <services/net/tiku_net_mgr.h>
 #endif
-#if TIKU_WIRELESS_AP_ENABLE
+#if TIKU_WIRELESS_AP_ENABLE || (TIKU_P4X_WIFI_VAULT_ENABLE + 0)
 #include <interfaces/wireless/tiku_wireless_ap.h>
 #if TIKU_DRV_WIFI_IPC_ENABLE
 #include <tikukits/net/wifi/tiku_kits_net_router.h>
@@ -94,7 +94,7 @@ static void wifi_help(void)
     SHELL_PRINTF("wifi dual on|off         Select simultaneous station/AP mode while idle\n");
     SHELL_PRINTF("wifi route on|off|status Control AP IPv4 forwarding\n");
 #endif
-#if TIKU_DRV_WIFI_IPC_ENABLE || TIKU_ESP_PROFILE_ENABLE
+#if TIKU_DRV_WIFI_IPC_ENABLE || TIKU_ESP_PROFILE_ENABLE || (TIKU_P4X_WIFI_VAULT_ENABLE + 0)
 #if TIKU_ESP_PROFILE_ENABLE
     SHELL_PRINTF("wifi save stops the radio; unlock requires radio off\n");
 #endif
@@ -413,7 +413,7 @@ static void wifi_ap(uint8_t argc, const char *argv[])
     SHELL_PRINTF("wifi: AP request %s (rc=%d)\n", r ? "failed" : "queued", r);
 }
 #endif
-#if TIKU_DRV_WIFI_IPC_ENABLE || TIKU_ESP_PROFILE_ENABLE
+#if TIKU_DRV_WIFI_IPC_ENABLE || TIKU_ESP_PROFILE_ENABLE || (TIKU_P4X_WIFI_VAULT_ENABLE + 0)
 /** @brief Print the saved profile without its passphrase. */
 static void wifi_saved(void)
 {
@@ -456,7 +456,7 @@ tiku_shell_cmd_wifi(uint8_t argc, const char *argv[])
     }
 #endif
 #endif
-#if TIKU_DRV_WIFI_IPC_ENABLE || TIKU_ESP_PROFILE_ENABLE
+#if TIKU_DRV_WIFI_IPC_ENABLE || TIKU_ESP_PROFILE_ENABLE || (TIKU_P4X_WIFI_VAULT_ENABLE + 0)
     if ((str_eq(argv[1], "save") || str_eq(argv[1], "unlock")) && argc == 3) {
         int r = str_eq(argv[1], "save") ? tiku_wireless_save_encrypted(argv[2]) :
                 tiku_wireless_unlock_profile(argv[2]);

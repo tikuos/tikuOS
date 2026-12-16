@@ -36,9 +36,24 @@
 #include <shell/tiku_shell.h>
 #include <shell/tiku_shell_io.h>
 #endif
+#if TIKU_P4X_DURABLE
+#include <arch/esp32p4/tiku_nvm_arch.h>
+#endif
+#if (TIKU_P4X_RTC_ENABLE + 0)
+#include <kernel/cpu/tiku_rtc.h>
+#endif
+#if (TIKU_NET_MGR_ENABLE + 0)
+#include <kernel/vfs/tree/tiku_vfs_tree_net.h>
+#include <services/net/tiku_net_mgr.h>
+#include <services/net/tiku_net_vfs.h>
+#endif
+#if (TIKU_DRV_WIFI_HOSTED_ENABLE + 0)
+#include <arch/esp32p4/tiku_hosted_sdio_arch.h>
+#include <arch/esp32p4/tiku_hosted_wifi_arch.h>
+#include <arch/esp32p4/tiku_sdmmc_arch.h>
+#endif
 #if TIKU_P4X_BLUETOOTH_HID
 #include <arch/esp32p4/tiku_hosted_ble_arch.h>
-#include <arch/esp32p4/tiku_nvm_arch.h>
 #include <arch/esp32p4/tiku_sdmmc_arch.h>
 #include <interfaces/bluetooth/tiku_bt.h>
 #include <interfaces/bluetooth/tiku_hog.h>
@@ -117,6 +132,83 @@ static int keyboard_paired_read(char *buf, size_t cap)
     return snprintf(buf, cap, "%d\n", tiku_hog_keyboard_paired());
 }
 #endif
+#if (TIKU_P4X_RTC_ENABLE + 0)
+static int time_read(char *buf, size_t cap)
+{
+    return snprintf(buf, cap, "%lu\n", (unsigned long)tiku_rtc_get_seconds());
+}
+
+static int time_write(const char *buf, size_t len)
+{
+    uint32_t v = 0;
+    size_t i;
+    int seen_digit = 0;
+
+    for (i = 0; i < len; i++) {
+        char c = buf[i];
+        if (c == '\n' || c == '\r' || c == '\0') {
+            break;
+        }
+        if (c < '0' || c > '9') {
+            return TIKU_VFS_EINVAL;
+        }
+        if (v > (UINT32_MAX - (uint32_t)(c - '0')) / 10u) {
+            return TIKU_VFS_ERANGE;
+        }
+        v = v * 10u + (uint32_t)(c - '0');
+        seen_digit = 1;
+    }
+    if (!seen_digit) {
+        return TIKU_VFS_EINVAL;
+    }
+    return tiku_rtc_set_seconds_status(v) == 0 ? 0 : TIKU_VFS_EIO;
+}
+#endif
+#if (TIKU_DRV_WIFI_HOSTED_ENABLE + 0)
+static int hosted_read(char *buf, size_t cap)
+{
+    tiku_p4_hosted_info_t info;
+    tiku_p4_hosted_stats_t s;
+    tiku_p4_hosted_wifi_stats_t ws;
+    int n;
+
+    tiku_p4_hosted_sdio_info(&info);
+    tiku_p4_hosted_sdio_stats(&s);
+    tiku_p4_hosted_wifi_stats(&ws);
+    n = snprintf(buf, cap,
+        "valid=%u wire=%s chip=%u present=0x%lx cap=0x%02x wlan=%u hci=%u "
+        "ext=0x%lx fw=0x%lx rxq=%u txq=%u sdiomode=%u rpc=%u prop_rpc=%u "
+        "hdr=%u xfer=%lu ep_req=%s ep_evt=%s "
+        "sdio_tx=%lu sdio_rx=%lu waits=%lu drops=%lu/%lu/%lu bad=%lu "
+        "rpc_tx=%lu rpc_rx=%lu stale=%lu tmo=%lu eth=%lu/%lu raw=",
+        (unsigned)info.valid, info.legacy_wire ? "legacy" : "canonical",
+        (unsigned)info.chip_id, (unsigned long)info.present,
+        (unsigned)info.basic_cap, (unsigned)info.has_wlan, (unsigned)info.has_hci,
+        (unsigned long)info.ext_cap, (unsigned long)info.fw_version,
+        (unsigned)info.rx_q_size, (unsigned)info.tx_q_size,
+        (unsigned)info.sdio_mode, (unsigned)info.rpc_version,
+        (unsigned)info.proposed_rpc_version, (unsigned)info.hdr_version,
+        (unsigned long)info.transfer_size, info.ep_req, info.ep_evt,
+        (unsigned long)s.tx_frames, (unsigned long)s.rx_frames,
+        (unsigned long)s.tx_credit_waits, (unsigned long)s.hci_drops,
+        (unsigned long)s.rpc_drops, (unsigned long)s.sta_drops,
+        (unsigned long)s.bad_frames, (unsigned long)ws.rpc_tx,
+        (unsigned long)ws.rpc_rx, (unsigned long)ws.stale_rpc_replies,
+        (unsigned long)ws.rpc_timeouts, (unsigned long)ws.eth_tx,
+        (unsigned long)ws.eth_rx);
+    if (n < 0 || (size_t)n >= cap) {
+        return n;
+    }
+    for (uint16_t i = 0; i < info.raw_event_len && (size_t)n + 3u < cap; i++) {
+        n += snprintf(buf + n, cap - (size_t)n, "%02x", info.raw_event[i]);
+    }
+    if ((size_t)n + 2u <= cap) {
+        buf[n++] = '\n';
+        buf[n] = '\0';
+    }
+    return n;
+}
+#endif
 static int version_read(char *buf, size_t cap)
 {
     return snprintf(buf, cap, "%s\n", TIKU_VERSION);
@@ -127,6 +219,17 @@ static const tiku_vfs_node_t mcu = {
 static const tiku_vfs_node_t sys_nodes[] = {
 #if TIKU_P4X_BLUETOOTH_HID
     {.name = "keyboard-paired", .type = TIKU_VFS_FILE, .read = keyboard_paired_read},
+#endif
+#if (TIKU_P4X_RTC_ENABLE + 0)
+    {.name = "time", .type = TIKU_VFS_FILE, .read = time_read,
+     .write = time_write, .req_cap = TIKU_VFS_CAP_SYS},
+#endif
+#if (TIKU_NET_MGR_ENABLE + 0)
+    {.name = "net", .type = TIKU_VFS_DIR, .children = tiku_vfs_tree_net_children,
+     .child_count = TIKU_VFS_TREE_NET_NCHILD},
+#endif
+#if (TIKU_DRV_WIFI_HOSTED_ENABLE + 0)
+    {.name = "hosted", .type = TIKU_VFS_FILE, .read = hosted_read},
 #endif
     {.name = "clock", .type = TIKU_VFS_DIR, .children = tiku_vfs_tree_clock_children,
      .child_count = TIKU_VFS_TREE_CLOCK_NCHILD},
@@ -231,7 +334,30 @@ void tiku_p4x_psram_boot(void)
         tiku_tier_attach_psram(base, (uintptr_t)__assets_start - (uintptr_t)base))
         halt("P4X boot: PSRAM tier\r\n");
     tiku_trng_arch_init();
+#if TIKU_P4X_DURABLE
+    int durable_store_ready = tiku_p4_nvm_init() == 0;
+#if (TIKU_P4X_RTC_ENABLE + 0) || (TIKU_P4X_WIFI_VAULT_ENABLE + 0)
+    tiku_mpu_init();
+#endif
+#if (TIKU_P4X_RTC_ENABLE + 0)
+    tiku_rtc_init();
+#endif
+#if (TIKU_P4X_WIFI_VAULT_ENABLE + 0)
+    tiku_p4_hosted_wifi_vault_set_storage_ready(durable_store_ready);
+#endif
+#if TIKU_P4X_BLUETOOTH_HID
+    bond_store_ready = durable_store_ready;
+#else
+    (void)durable_store_ready;
+#endif
+#endif
+#if (TIKU_NET_MGR_ENABLE + 0)
+    tiku_net_boot_prepare();
+#endif
     tiku_vfs_init(&root);
+#if (TIKU_NET_MGR_ENABLE + 0)
+    if (tiku_net_vfs_mount() != TIKU_VFS_OK) halt("P4X boot: net mount\r\n");
+#endif
     if (tiku_vfs_mount("/", &dev_node) ||
         tiku_vfs_mount("/dev", tiku_mic_vfs_dev()) ||
         tiku_vfs_mount("/sys", tiku_mic_vfs_sys())) halt("P4X boot: device mounts\r\n");
@@ -240,10 +366,19 @@ void tiku_p4x_psram_boot(void)
     tiku_shell_io_set_backend(&tiku_shell_io_uart);
     tiku_shell_init();
 #endif
+#if TIKU_P4X_BLUETOOTH_HID || (TIKU_DRV_WIFI_HOSTED_ENABLE + 0)
+    {
+        int sdio_quiesced = tiku_p4_sdmmc_boot_quiesce() == 0;
 #if TIKU_P4X_BLUETOOTH_HID
-    bond_store_ready = tiku_p4_nvm_init() == 0;
-    if (!tiku_p4_sdmmc_boot_quiesce())
-        (void)tiku_process_register("Bluetooth HID", &p4x_hid);
+        if (sdio_quiesced)
+            (void)tiku_process_register("Bluetooth HID", &p4x_hid);
+#else
+        (void)sdio_quiesced;
+#endif
+    }
+#endif
+#if (TIKU_NET_MGR_ENABLE + 0)
+    tiku_net_boot_start();
 #endif
     if (!tiku_application_start()) {
         static const uint8_t message[] = "P4X boot: application startup failed\r\n";

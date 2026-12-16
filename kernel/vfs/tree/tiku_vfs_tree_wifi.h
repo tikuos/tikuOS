@@ -25,7 +25,7 @@
  * The subtree uses the tiku_wireless_* interface supplied by the selected driver.
  */
 #if (TIKU_DRV_WIFI_CYW43_ENABLE + 0) || (TIKU_DRV_WIFI_ESP_ENABLE + 0) || \
-    (TIKU_DRV_WIFI_IPC_ENABLE + 0)
+    (TIKU_DRV_WIFI_IPC_ENABLE + 0) || (TIKU_DRV_WIFI_HOSTED_ENABLE + 0)
 #define TIKU_VFS_NET_WIFI 1
 #else
 #define TIKU_VFS_NET_WIFI 0

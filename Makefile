@@ -3115,7 +3115,7 @@ SRCS += shell/commands/tiku_shell_cmd_history.c
 endif
 # The wifi command is compiled with a local or IPC Wi-Fi provider;
 # tiku_shell_config.h drops its table entry otherwise.
-ifneq ($(filter 1,$(TIKU_DRV_WIFI_CYW43_ENABLE) $(TIKU_DRV_WIFI_ESP_ENABLE) $(TIKU_DRV_WIFI_IPC_ENABLE)),)
+ifneq ($(filter 1,$(TIKU_DRV_WIFI_CYW43_ENABLE) $(TIKU_DRV_WIFI_ESP_ENABLE) $(TIKU_DRV_WIFI_IPC_ENABLE) $(TIKU_DRV_WIFI_HOSTED_ENABLE)),)
 SRCS += shell/commands/tiku_shell_cmd_wifi.c
 endif
 ifeq ($(TIKU_DRV_SDR_ESP_ENABLE),1)
@@ -3997,7 +3997,7 @@ CFLAGS += -DTIKU_KITS_NET_HTTP_ENABLE=1
 endif
 endif
 # WiFi link backend: the net kit over a local or IPC wireless provider.
-ifneq ($(filter 1,$(TIKU_DRV_WIFI_CYW43_ENABLE) $(TIKU_DRV_WIFI_ESP_ENABLE) $(TIKU_DRV_WIFI_IPC_ENABLE)),)
+ifneq ($(filter 1,$(TIKU_DRV_WIFI_CYW43_ENABLE) $(TIKU_DRV_WIFI_ESP_ENABLE) $(TIKU_DRV_WIFI_IPC_ENABLE) $(TIKU_DRV_WIFI_HOSTED_ENABLE)),)
 ifeq ($(TIKU_KITS_NET_WIFI_ENABLE),1)
 CFLAGS += -DTIKU_KITS_NET_WIFI_ENABLE=1
 SRCS   += $(wildcard tikukits/net/wifi/*.c)
@@ -4009,7 +4009,7 @@ ifeq ($(TIKU_NET_MGR_ENABLE),1)
 CFLAGS += -DTIKU_NET_MGR_ENABLE=1
 SRCS   += services/net/tiku_net_mgr.c services/net/tiku_net_ntp.c \
           services/net/tiku_net_slip.c services/net/tiku_net_vfs.c
-ifneq ($(filter 1,$(TIKU_DRV_WIFI_CYW43_ENABLE) $(TIKU_DRV_WIFI_ESP_ENABLE) $(TIKU_DRV_WIFI_IPC_ENABLE)),)
+ifneq ($(filter 1,$(TIKU_DRV_WIFI_CYW43_ENABLE) $(TIKU_DRV_WIFI_ESP_ENABLE) $(TIKU_DRV_WIFI_IPC_ENABLE) $(TIKU_DRV_WIFI_HOSTED_ENABLE)),)
 ifeq ($(TIKU_KITS_NET_WIFI_ENABLE),1)
 SRCS   += services/net/tiku_net_wifi.c
 endif

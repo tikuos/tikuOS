@@ -46,7 +46,8 @@
 #include <tikukits/net/wifi/tiku_kits_net_wifi.h>
 #endif
 #endif
-#if (TIKU_DRV_WIFI_CYW43_ENABLE + 0) || (TIKU_DRV_WIFI_ESP_ENABLE + 0)
+#if (TIKU_DRV_WIFI_CYW43_ENABLE + 0) || (TIKU_DRV_WIFI_ESP_ENABLE + 0) || \
+    (TIKU_DRV_WIFI_HOSTED_ENABLE + 0)
 #include <interfaces/wireless/tiku_wireless.h>
 #define PUMP_HAS_WIFI 1
 #endif

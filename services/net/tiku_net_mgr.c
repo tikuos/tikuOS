@@ -17,7 +17,8 @@
 #if (defined(TIKU_KITS_NET_WIFI_ENABLE) && TIKU_KITS_NET_WIFI_ENABLE) && \
     ((defined(TIKU_DRV_WIFI_ESP_ENABLE) && TIKU_DRV_WIFI_ESP_ENABLE) || \
      (defined(TIKU_DRV_WIFI_CYW43_ENABLE) && TIKU_DRV_WIFI_CYW43_ENABLE) || \
-     (defined(TIKU_DRV_WIFI_IPC_ENABLE) && TIKU_DRV_WIFI_IPC_ENABLE))
+     (defined(TIKU_DRV_WIFI_IPC_ENABLE) && TIKU_DRV_WIFI_IPC_ENABLE) || \
+     (defined(TIKU_DRV_WIFI_HOSTED_ENABLE) && TIKU_DRV_WIFI_HOSTED_ENABLE))
 #include "tiku_net_wifi.h"
 #define NET_MGR_HAS_WIFI_ADAPTER 1
 #else
@@ -1174,15 +1175,33 @@ tiku_net_mgr_wifi_vault_save(const char *passphrase, size_t len)
     }
     rc = slots[idx].desc.wifi_vault_save(slots[idx].desc.ctx, key_copy, len);
     tiku_net_mgr_wipe_secret(key_copy, sizeof key_copy);
-    if (active_idx == idx && slots[idx].desc.wifi_is_up != NULL &&
-        !slots[idx].desc.wifi_is_up(slots[idx].desc.ctx)) {
-        /* Driver stopped the radio for flash save: reflect actual off state. */
-        link_gen++;
-        tiku_net_ntp_abort();
-        tiku_kits_net_ipv4_set_link(NULL);
-        active_idx = -1;
-        mgr_state = (rc == TIKU_VFS_OK) ? TIKU_NET_STATE_OFFLINE
-                                        : TIKU_NET_STATE_FAILED;
+    if (active_idx == idx) {
+        if (slots[idx].desc.wifi_is_up != NULL &&
+            !slots[idx].desc.wifi_is_up(slots[idx].desc.ctx)) {
+            /* Driver stopped the radio for flash save: reflect actual off state. */
+            link_gen++;
+            tiku_net_ntp_abort();
+            tiku_kits_net_ipv4_set_link(NULL);
+            active_idx = -1;
+            mgr_state = (rc == TIKU_VFS_OK) ? TIKU_NET_STATE_OFFLINE
+                                            : TIKU_NET_STATE_FAILED;
+        } else {
+            /* Driver kept the radio up: re-enter IP acquisition on next poll. */
+            link_gen++;
+            dhcp_started_for_gen = 0u;
+            dhcp_started_gen = 0u;
+            lease_tracking = 0u;
+            if (slots[idx].committed.mode == TIKU_NET_MODE_STATIC &&
+                (slots[idx].desc.link_ready == NULL ||
+                 slots[idx].desc.link_ready(slots[idx].desc.ctx))) {
+                tiku_kits_net_ipv4_set_addr(slots[idx].committed.address);
+                tiku_kits_net_ipv4_set_netmask(slots[idx].committed.netmask);
+                tiku_kits_net_ipv4_set_gateway(slots[idx].committed.gateway);
+                mgr_state = TIKU_NET_STATE_READY;
+            } else {
+                mgr_state = TIKU_NET_STATE_IDLE;
+            }
+        }
     }
     if (rc != TIKU_VFS_OK) {
         set_error("vault save failed");
@@ -1603,9 +1622,11 @@ tiku_net_boot_prepare(void)
 #endif
 #if (defined(TIKU_DRV_WIFI_ESP_ENABLE) && TIKU_DRV_WIFI_ESP_ENABLE) || \
     (defined(TIKU_DRV_WIFI_CYW43_ENABLE) && TIKU_DRV_WIFI_CYW43_ENABLE) || \
-    (defined(TIKU_DRV_WIFI_IPC_ENABLE) && TIKU_DRV_WIFI_IPC_ENABLE)
+    (defined(TIKU_DRV_WIFI_IPC_ENABLE) && TIKU_DRV_WIFI_IPC_ENABLE) || \
+    (defined(TIKU_DRV_WIFI_HOSTED_ENABLE) && TIKU_DRV_WIFI_HOSTED_ENABLE)
     (void)tiku_net_mgr_prepare("wifi");
-#if defined(TIKU_ESP_PROFILE_ENABLE) && TIKU_ESP_PROFILE_ENABLE
+#if (defined(TIKU_ESP_PROFILE_ENABLE) && TIKU_ESP_PROFILE_ENABLE) || \
+    (defined(TIKU_P4X_WIFI_VAULT_ENABLE) && TIKU_P4X_WIFI_VAULT_ENABLE)
     prof.has_wifi_vault = 1u;
 #endif
 #endif
