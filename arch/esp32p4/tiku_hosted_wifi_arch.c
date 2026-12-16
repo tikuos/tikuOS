@@ -531,6 +531,7 @@ static void decode_ap_record(const uint8_t *buf, size_t len)
     pb_dec_t d = { .buf = buf, .len = len, .pos = 0 };
     tiku_wireless_ap_t ap;
     memset(&ap, 0, sizeof ap);
+    ap.auth = TIKU_WIRELESS_SCAN_AUTH_OPEN;
 
     while (d.pos < d.len) {
         uint64_t tag = 0, val = 0;
@@ -615,21 +616,24 @@ static void handle_rpc_response(uint16_t resp_id, const uint8_t *payload, size_t
     }
     if (step == RPC_STEP_BOOT_MAC && resp_id == RPC_RESP_GET_MAC) {
         pb_dec_t d = { .buf = payload, .len = plen, .pos = 0 };
-        int32_t resp = -1;
+        int32_t resp = 0;
         while (d.pos < d.len) {
             uint64_t tag = 0, val = 0;
             const uint8_t *bytes = NULL;
             size_t blen = 0;
-            if (pb_get_varint(&d, &tag) != 0) break;
+            if (pb_get_varint(&d, &tag) != 0) { resp = -1; break; }
             uint32_t f = (uint32_t)(tag >> 3);
             uint8_t wt = (uint8_t)(tag & 7u);
             if (f == 1u && wt == 2u) {
-                if (pb_get_bytes(&d, &bytes, &blen) == 0 && blen >= 6u) {
+                if (pb_get_bytes(&d, &bytes, &blen) != 0) { resp = -1; break; }
+                if (blen >= 6u) {
                     memcpy(wifi.mac, bytes, 6u);
                 }
             } else if (f == 2u && wt == 0u) {
-                if (pb_get_varint(&d, &val) == 0) resp = (int32_t)val;
+                if (pb_get_varint(&d, &val) != 0) { resp = -1; break; }
+                resp = (int32_t)val;
             } else if (pb_skip_field(&d, wt) != 0) {
+                resp = -1;
                 break;
             }
         }
@@ -664,17 +668,20 @@ static void handle_rpc_response(uint16_t resp_id, const uint8_t *payload, size_t
     }
     if (step == RPC_STEP_SCAN_NUM && resp_id == RPC_RESP_WIFI_SCAN_AP_NUM) {
         pb_dec_t d = { .buf = payload, .len = plen, .pos = 0 };
-        int32_t resp = -1, num = 0;
+        int32_t resp = 0, num = 0;
         while (d.pos < d.len) {
             uint64_t tag = 0, val = 0;
-            if (pb_get_varint(&d, &tag) != 0) break;
+            if (pb_get_varint(&d, &tag) != 0) { resp = -1; break; }
             uint32_t f = (uint32_t)(tag >> 3);
             uint8_t wt = (uint8_t)(tag & 7u);
             if (f == 1u && wt == 0u) {
-                if (pb_get_varint(&d, &val) == 0) resp = (int32_t)val;
+                if (pb_get_varint(&d, &val) != 0) { resp = -1; break; }
+                resp = (int32_t)val;
             } else if (f == 2u && wt == 0u) {
-                if (pb_get_varint(&d, &val) == 0) num = (int32_t)val;
+                if (pb_get_varint(&d, &val) != 0) { resp = -1; break; }
+                num = (int32_t)val;
             } else if (pb_skip_field(&d, wt) != 0) {
+                resp = -1;
                 break;
             }
         }
