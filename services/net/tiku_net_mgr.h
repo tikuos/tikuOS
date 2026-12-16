@@ -128,6 +128,10 @@ typedef struct {
     int  (*wifi_disconnect)(void *ctx);
     int  (*wifi_forget)(void *ctx);
     int  (*wifi_link_state)(void *ctx);
+    int  (*wifi_is_up)(void *ctx);
+    int  (*wifi_is_ap)(void *ctx);
+    void (*wifi_ap_poll)(void *ctx);
+    void (*wifi_ap_stop_service)(void *ctx);
     int  (*wifi_profile_lifetime)(void *ctx, char *buf, size_t max);
     tiku_net_vault_state_t (*wifi_vault_state)(void *ctx);
     int  (*wifi_vault_save)(void *ctx, const char *passphrase, size_t len);

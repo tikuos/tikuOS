@@ -38,6 +38,12 @@ extern "C" {
 /* TYPES                                                                     */
 /*---------------------------------------------------------------------------*/
 
+/** Scan-reported authentication flavor in tiku_wireless_ap_t.auth. */
+#define TIKU_WIRELESS_SCAN_AUTH_UNKNOWN 0U
+#define TIKU_WIRELESS_SCAN_AUTH_OPEN    1U
+#define TIKU_WIRELESS_SCAN_AUTH_WPA2    2U
+#define TIKU_WIRELESS_SCAN_AUTH_WPA3    3U
+
 /** One discovered access point (deduplicated by BSSID). */
 typedef struct {
     uint8_t  bssid[6];        /**< 802.11 BSSID */
@@ -45,7 +51,7 @@ typedef struct {
     uint8_t  ssid[32];        /**< not null-terminated */
     int16_t  rssi;            /**< dBm, signed */
     uint8_t  channel;         /**< 1..13 (2.4 GHz) */
-    uint8_t  _pad;            /**< explicit pad, keep size predictable */
+    uint8_t  auth;            /**< TIKU_WIRELESS_SCAN_AUTH_* */
 } tiku_wireless_ap_t;
 
 /** Link state. */
@@ -230,14 +236,14 @@ int tiku_wireless_saved_profile(tiku_wireless_saved_profile_t *out);
 int tiku_wireless_connect(const char *ssid, const char *psk);
 
 /**
- * @brief Join a WPA2-PSK or WPA3-SAE network. Same semantics as
+ * @brief Join an open, WPA2-PSK or WPA3-SAE network. Same semantics as
  *        tiku_wireless_connect with explicit auth flavor.
  *
  * @param ssid Network SSID (1..32 chars, null-terminated)
- * @param psk  Passphrase (WPA2-PSK: 8..63 chars; WPA3-SAE: 1..63 chars)
- * @param auth TIKU_WIRELESS_AUTH_WPA2_PSK or _WPA3_SAE
- * @return As tiku_wireless_connect(); TIKU_DRV_ERR_INVALID for WPA3-SAE on
- *         a radio without it
+ * @param psk  Passphrase (open: empty; WPA2-PSK: 8..63 chars; WPA3-SAE: 1..63 chars)
+ * @param auth TIKU_WIRELESS_AUTH_OPEN, _WPA2_PSK or _WPA3_SAE
+ * @return As tiku_wireless_connect(); TIKU_DRV_ERR_INVALID for unsupported
+ *         auth on a radio without it
  */
 int tiku_wireless_connect_auth(const char *ssid, const char *psk,
                                tiku_wireless_auth_t auth);

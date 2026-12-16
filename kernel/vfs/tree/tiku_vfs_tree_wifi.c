@@ -295,13 +295,20 @@ disconnect_write(const char *buf, size_t len)
 static int
 forget_write(const char *buf, size_t len)
 {
+    int rc;
+
     if (!token(buf, len, "forget")) {
         return TIKU_VFS_EINVAL;
     }
     if (wifi_ops != NULL && wifi_ops->forget != NULL) {
-        return wifi_ops->forget();
+        rc = wifi_ops->forget();
+    } else {
+        rc = wifi_result(tiku_wireless_forget());
     }
-    return wifi_result(tiku_wireless_forget());
+    if (rc == TIKU_VFS_OK) {
+        wifi_clear(profiles, sizeof profiles);
+    }
+    return rc;
 }
 
 /** @brief Map tiku_wireless_auth_t to its VFS name. */
@@ -353,8 +360,25 @@ lifetime_read(char *buf, size_t max)
 /* SCAN RESULTS                                                              */
 /*---------------------------------------------------------------------------*/
 
+/** @brief Map scan auth tag to its VFS token, or NULL when unspecified. */
+static const char *
+scan_auth_name(uint8_t auth)
+{
+    if (auth == TIKU_WIRELESS_SCAN_AUTH_OPEN) {
+        return "open";
+    }
+    if (auth == TIKU_WIRELESS_SCAN_AUTH_WPA2) {
+        return "wpa2";
+    }
+    if (auth == TIKU_WIRELESS_SCAN_AUTH_WPA3) {
+        return "wpa3";
+    }
+    return NULL;
+}
+
 /**
- * @brief Render cached scan result @p index: BSSID, channel, RSSI, SSID.
+ * @brief Render cached scan result @p index: BSSID, channel, RSSI, optional
+ *        auth, and SSID.
  *
  * @return Bytes rendered, or TIKU_VFS_ENOENT past the last result
  */
@@ -364,6 +388,7 @@ scan_result_read(unsigned index, char *buf, size_t max)
     tiku_wireless_ap_t aps[TIKU_WIRELESS_MAX_SCAN_RESULTS];
     char escaped[WIFI_SSID_TEXT_MAX];
     const tiku_wireless_ap_t *ap;
+    const char *auth;
     uint8_t n = tiku_wireless_scan_results(aps,
                                            TIKU_WIRELESS_MAX_SCAN_RESULTS);
 
@@ -372,6 +397,13 @@ scan_result_read(unsigned index, char *buf, size_t max)
     }
     ap = &aps[index];
     ssid_text(ap->ssid, ap->ssid_len, escaped);
+    auth = scan_auth_name(ap->auth);
+    if (auth != NULL) {
+        return snprintf(buf, max, "%02x:%02x:%02x:%02x:%02x:%02x channel=%u "
+                        "rssi_dbm=%d auth=%s ssid=%s\n", ap->bssid[0],
+                        ap->bssid[1], ap->bssid[2], ap->bssid[3], ap->bssid[4],
+                        ap->bssid[5], ap->channel, ap->rssi, auth, escaped);
+    }
     return snprintf(buf, max, "%02x:%02x:%02x:%02x:%02x:%02x channel=%u "
                     "rssi_dbm=%d ssid=%s\n", ap->bssid[0], ap->bssid[1],
                     ap->bssid[2], ap->bssid[3], ap->bssid[4], ap->bssid[5],

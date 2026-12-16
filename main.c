@@ -170,8 +170,7 @@ int main(void) {
   }
 #if (TIKU_NET_MGR_ENABLE + 0)
   tiku_net_boot_start();
-#endif
-
+#else
 #if TIKU_DRV_WIFI_IPC_ENABLE && TIKU_KITS_NET_WIFI_ENABLE
   (void)tiku_kits_net_wifi_init();
 #endif
@@ -179,6 +178,7 @@ int main(void) {
   /* The registry has initialised the radio driver; IPv4 follows the
    * radio's station and access-point state from a process. */
   tiku_boot_s31_net_start();
+#endif
 #endif
 
 #if TEST_ENABLE

@@ -115,6 +115,9 @@ ifeq ($(TIKU_KIT_NET_ENABLE):$(TIKU_KITS_NET_WIFI_ENABLE),1:1)
 ifneq ($(TIKU_KITS_NET_DHCP_ENABLE),1)
 $(error IPv4 over the S31's Wi-Fi needs TIKU_KITS_NET_DHCP_ENABLE=1)
 endif
-SRCS += boot/tiku_boot_s31_net.c tikukits/net/ipv4/tiku_kits_net_dhcps.c
+SRCS += tikukits/net/ipv4/tiku_kits_net_dhcps.c
+ifneq ($(TIKU_NET_MGR_ENABLE),1)
+SRCS += boot/tiku_boot_s31_net.c
+endif
 endif
 endif

@@ -14,6 +14,15 @@
 #include "tiku_net_ntp.h"
 #include "tiku_net_slip.h"
 #include "tiku_net_vfs.h"
+#if (defined(TIKU_KITS_NET_WIFI_ENABLE) && TIKU_KITS_NET_WIFI_ENABLE) && \
+    ((defined(TIKU_DRV_WIFI_ESP_ENABLE) && TIKU_DRV_WIFI_ESP_ENABLE) || \
+     (defined(TIKU_DRV_WIFI_CYW43_ENABLE) && TIKU_DRV_WIFI_CYW43_ENABLE) || \
+     (defined(TIKU_DRV_WIFI_IPC_ENABLE) && TIKU_DRV_WIFI_IPC_ENABLE))
+#include "tiku_net_wifi.h"
+#define NET_MGR_HAS_WIFI_ADAPTER 1
+#else
+#define NET_MGR_HAS_WIFI_ADAPTER 0
+#endif
 #include <tiku.h>
 #include <kernel/vfs/tiku_vfs.h>
 #include <kernel/timers/tiku_clock.h>
@@ -62,6 +71,7 @@ static uint32_t snapshot_gen;
 static uint32_t link_gen;
 static uint32_t wifi_scan_gen;
 static uint8_t wifi_scan_was_busy;
+static uint8_t wifi_ap_active;
 static uint8_t dhcp_started_for_gen;
 static uint32_t dhcp_started_gen;
 static uint8_t lease_tracking;
@@ -410,6 +420,7 @@ tiku_net_mgr_init(void)
     link_gen = 1u;
     wifi_scan_gen = 0u;
     wifi_scan_was_busy = 0u;
+    wifi_ap_active = 0u;
     dhcp_started_for_gen = 0u;
     dhcp_started_gen = 0u;
     lease_tracking = 0u;
@@ -1071,10 +1082,32 @@ tiku_net_mgr_wifi_forget(void)
     if (active_idx == idx) {
         stop_dhcp(1);
         clear_effective_ip();
+        if (slots[idx].desc.wifi_ap_stop_service != NULL) {
+            slots[idx].desc.wifi_ap_stop_service(slots[idx].desc.ctx);
+        }
+        wifi_ap_active = 0u;
     }
     rc = slots[idx].desc.wifi_forget(slots[idx].desc.ctx);
-    if (active_idx == idx && rc == TIKU_VFS_OK) {
-        mgr_state = TIKU_NET_STATE_IDLE;
+    if (active_idx == idx) {
+        int radio_up = (slots[idx].desc.wifi_is_up != NULL)
+                       ? slots[idx].desc.wifi_is_up(slots[idx].desc.ctx)
+                       : 1;
+        if (!radio_up) {
+            link_gen++;
+            tiku_net_ntp_abort();
+            tiku_kits_net_ipv4_set_link(NULL);
+            active_idx = -1;
+            mgr_state = (rc == TIKU_VFS_OK) ? TIKU_NET_STATE_OFFLINE
+                                            : TIKU_NET_STATE_FAILED;
+            if (rc != TIKU_VFS_OK) {
+                set_error("wifi forget failed");
+            } else {
+                set_error("");
+            }
+        } else if (rc == TIKU_VFS_OK) {
+            mgr_state = TIKU_NET_STATE_IDLE;
+            set_error("");
+        }
     }
     bump_snapshot();
     return rc;
@@ -1134,9 +1167,23 @@ tiku_net_mgr_wifi_vault_save(const char *passphrase, size_t len)
     if (active_idx == idx) {
         stop_dhcp(1);
         clear_effective_ip();
+        if (slots[idx].desc.wifi_ap_stop_service != NULL) {
+            slots[idx].desc.wifi_ap_stop_service(slots[idx].desc.ctx);
+        }
+        wifi_ap_active = 0u;
     }
     rc = slots[idx].desc.wifi_vault_save(slots[idx].desc.ctx, key_copy, len);
     tiku_net_mgr_wipe_secret(key_copy, sizeof key_copy);
+    if (active_idx == idx && slots[idx].desc.wifi_is_up != NULL &&
+        !slots[idx].desc.wifi_is_up(slots[idx].desc.ctx)) {
+        /* Driver stopped the radio for flash save: reflect actual off state. */
+        link_gen++;
+        tiku_net_ntp_abort();
+        tiku_kits_net_ipv4_set_link(NULL);
+        active_idx = -1;
+        mgr_state = (rc == TIKU_VFS_OK) ? TIKU_NET_STATE_OFFLINE
+                                        : TIKU_NET_STATE_FAILED;
+    }
     if (rc != TIKU_VFS_OK) {
         set_error("vault save failed");
     } else {
@@ -1157,7 +1204,11 @@ tiku_net_mgr_wifi_vault_unlock(const char *passphrase, size_t len)
         slots[idx].desc.wifi_vault_unlock == NULL) {
         return TIKU_VFS_ENOTSUP;
     }
-    if (is_transitioning()) {
+    if (is_transitioning() || (active_idx >= 0 && active_idx != idx)) {
+        return TIKU_VFS_EBUSY;
+    }
+    if (slots[idx].desc.wifi_is_up != NULL &&
+        slots[idx].desc.wifi_is_up(slots[idx].desc.ctx)) {
         return TIKU_VFS_EBUSY;
     }
     if (passphrase == NULL || len < TIKU_NET_VAULT_KEY_MIN ||
@@ -1170,8 +1221,30 @@ tiku_net_mgr_wifi_vault_unlock(const char *passphrase, size_t len)
     rc = slots[idx].desc.wifi_vault_unlock(slots[idx].desc.ctx, key_copy, len);
     tiku_net_mgr_wipe_secret(key_copy, sizeof key_copy);
     if (rc != TIKU_VFS_OK) {
+        /* Reflect actual radio state if unlock failed after power-up. */
+        if (slots[idx].desc.wifi_is_up != NULL &&
+            slots[idx].desc.wifi_is_up(slots[idx].desc.ctx)) {
+            (void)slots[idx].desc.stop(slots[idx].desc.ctx);
+        }
         set_error("vault unlock failed");
     } else {
+        int is_ap = (slots[idx].desc.wifi_is_ap != NULL &&
+                     slots[idx].desc.wifi_is_ap(slots[idx].desc.ctx));
+        active_idx = idx;
+        link_gen++;
+        dhcp_started_for_gen = 0u;
+        dhcp_started_gen = 0u;
+        lease_tracking = 0u;
+        wifi_ap_active = is_ap ? 1u : 0u;
+        apply_dns_config(&slots[idx].committed);
+        if (is_ap) {
+            if (slots[idx].desc.wifi_ap_poll != NULL) {
+                slots[idx].desc.wifi_ap_poll(slots[idx].desc.ctx);
+            }
+            mgr_state = TIKU_NET_STATE_READY;
+        } else {
+            mgr_state = TIKU_NET_STATE_JOINING;
+        }
         set_error("");
     }
     bump_snapshot();
@@ -1280,6 +1353,60 @@ tiku_net_mgr_poll(void)
                 bump_snapshot();
             } else if (busy) {
                 wifi_scan_was_busy = 1u;
+            }
+        }
+
+        /* 2a. Reflect external radio power-down (e.g. shell wifi down). */
+        if (s->desc.kind == TIKU_NET_KIND_WIFI &&
+            s->desc.wifi_is_up != NULL &&
+            !s->desc.wifi_is_up(s->desc.ctx)) {
+            link_gen++;
+            stop_dhcp(0);
+            tiku_net_ntp_abort();
+            if (s->desc.wifi_ap_stop_service != NULL) {
+                s->desc.wifi_ap_stop_service(s->desc.ctx);
+            }
+            wifi_ap_active = 0u;
+            clear_effective_ip();
+            tiku_kits_net_ipv4_set_link(NULL);
+            active_idx = -1;
+            mgr_state = TIKU_NET_STATE_OFFLINE;
+            bump_snapshot();
+            return;
+        }
+
+        /* 2b. Track Wi-Fi AP mode (e.g. shell AP start or vault AP restore)
+         * and clean return to station mode. */
+        if (s->desc.kind == TIKU_NET_KIND_WIFI &&
+            s->desc.wifi_is_ap != NULL) {
+            int ap_now = s->desc.wifi_is_ap(s->desc.ctx);
+            if (ap_now) {
+                if (!wifi_ap_active) {
+                    stop_dhcp(0);
+                    link_gen++;
+                    wifi_ap_active = 1u;
+                    mgr_state = TIKU_NET_STATE_READY;
+                    set_error("");
+                    bump_snapshot();
+                }
+                if (s->desc.wifi_ap_poll != NULL) {
+                    s->desc.wifi_ap_poll(s->desc.ctx);
+                }
+                return;
+            }
+            if (wifi_ap_active) {
+                wifi_ap_active = 0u;
+                link_gen++;
+                if (s->desc.wifi_ap_stop_service != NULL) {
+                    s->desc.wifi_ap_stop_service(s->desc.ctx);
+                }
+                if (s->desc.reset_adapter != NULL) {
+                    s->desc.reset_adapter(s->desc.ctx);
+                }
+                clear_effective_ip();
+                mgr_state = TIKU_NET_STATE_IDLE;
+                set_error("");
+                bump_snapshot();
             }
         }
 
@@ -1478,7 +1605,7 @@ tiku_net_boot_prepare(void)
     (defined(TIKU_DRV_WIFI_CYW43_ENABLE) && TIKU_DRV_WIFI_CYW43_ENABLE) || \
     (defined(TIKU_DRV_WIFI_IPC_ENABLE) && TIKU_DRV_WIFI_IPC_ENABLE)
     (void)tiku_net_mgr_prepare("wifi");
-#if defined(TIKU_DRV_WIFI_ESP_ENABLE) && TIKU_DRV_WIFI_ESP_ENABLE
+#if defined(TIKU_ESP_PROFILE_ENABLE) && TIKU_ESP_PROFILE_ENABLE
     prof.has_wifi_vault = 1u;
 #endif
 #endif
@@ -1490,6 +1617,9 @@ tiku_net_boot_start(void)
 {
 #if !defined(TIKU_NET_SLIP_DISABLE) || !TIKU_NET_SLIP_DISABLE
     (void)tiku_net_slip_register();
+#endif
+#if NET_MGR_HAS_WIFI_ADAPTER
+    (void)tiku_net_wifi_register();
 #endif
     (void)tiku_process_register("net", &tiku_kits_net_process);
     if (!tiku_kits_net_process.is_running) {

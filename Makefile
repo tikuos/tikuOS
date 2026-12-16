@@ -4009,6 +4009,11 @@ ifeq ($(TIKU_NET_MGR_ENABLE),1)
 CFLAGS += -DTIKU_NET_MGR_ENABLE=1
 SRCS   += services/net/tiku_net_mgr.c services/net/tiku_net_ntp.c \
           services/net/tiku_net_slip.c services/net/tiku_net_vfs.c
+ifneq ($(filter 1,$(TIKU_DRV_WIFI_CYW43_ENABLE) $(TIKU_DRV_WIFI_ESP_ENABLE) $(TIKU_DRV_WIFI_IPC_ENABLE)),)
+ifeq ($(TIKU_KITS_NET_WIFI_ENABLE),1)
+SRCS   += services/net/tiku_net_wifi.c
+endif
+endif
 endif
 ifeq ($(TIKU_UART_TX_QUEUE_ENABLE),1)
 CFLAGS += -DTIKU_UART_TX_QUEUE_ENABLE=1
