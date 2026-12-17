@@ -126,14 +126,14 @@
 
 /*
  * The portable ADC and I2C layers build when their gate macro is defined,
- * whatever its value.  This port's ADC driver works; its I2C and 1-Wire
- * drivers touch no hardware, and their init calls return -1.  No Ambiq code
- * reads the 1-Wire, I2C0 or SPI0 pad macros; the sensor port's SPI pads are
- * TIKU_BOARD_SPI_* below.
+ * whatever its value.  This port's ADC driver works, and its I2C driver runs
+ * on IOM5 (below); its 1-Wire driver touches no hardware.  No Ambiq code
+ * reads the 1-Wire, I2C0 or SPI0 pad macros; the sensor port's pads are
+ * TIKU_BOARD_SPI_* and TIKU_BOARD_I2C_* below.
  */
 /** @brief ADC driver is available. */
 #define TIKU_BOARD_ADC_AVAILABLE    1
-/** @brief I2C gate: defined, so the I2C bus API builds on the stub driver. */
+/** @brief I2C gate: defined, so the I2C bus API builds. */
 #define TIKU_BOARD_I2C_BRW_100K     1
 /** @brief No 1-Wire bus: /dev/sensors carries no ds18b20 node. */
 #define TIKU_BOARD_OW_AVAILABLE     0
@@ -210,6 +210,34 @@
 #define TIKU_BOARD_FRAM_SPI_ADDR_BYTES  3u
 #define TIKU_BOARD_FRAM_SPI_CS_PORT     7u
 #define TIKU_BOARD_FRAM_SPI_CS_PIN      1u
+/** @} */
+
+/*---------------------------------------------------------------------------*/
+/* SENSOR-PORT I2C (IOM5) AND THE I2C FRAM                                   */
+/*---------------------------------------------------------------------------*/
+
+/*
+ * IOM5 reaches J9, J10 and the FM24V02A (U13) through U25 (TXS0102) and the
+ * bus switches, with the same rail and switch conditions as the SPI above.
+ */
+/** @brief IOM instance the sensor port's I2C is wired to (I/O Master 5). */
+#define TIKU_BOARD_I2C_IOM_MODULE   5
+/**
+ * @name IOM5 I2C pads and their FUNCSEL values (M5SCL, M5SDAWIR3)
+ * @{
+ */
+#define TIKU_BOARD_I2C_SCL_PIN      47U
+#define TIKU_BOARD_I2C_SCL_FUNCSEL  0U
+#define TIKU_BOARD_I2C_SDA_PIN      48U
+#define TIKU_BOARD_I2C_SDA_FUNCSEL  0U
+/** @} */
+
+/**
+ * @name The FM24V02A (U13, 32 KB) at address 0x50
+ * @{
+ */
+#define TIKU_BOARD_FRAM_I2C_SIZE    32768UL
+#define TIKU_BOARD_FRAM_I2C_ADDR    0x50u
 /** @} */
 
 /*---------------------------------------------------------------------------*/

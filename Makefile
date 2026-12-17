@@ -374,10 +374,10 @@ BOARD_CAPS_esp32s31_function_coreboard1 :=
 # tiku_bare declares no parts, so the eMMC, PSRAM, NOR and USB gates below
 # refuse it.
 BOARD_CAPS_tiku_bare           :=
-# tikucomputer_apollo: the FM25V10 on the sensor port's SPI (FRAM_SPI), a UART
-# to the MSP430 (LINK_UART), the MSP430 as its peer, and the FM25V10 as their
-# shared mailbox.  The I2C FRAM's footprint is empty.
-BOARD_CAPS_tikucomputer_apollo := FRAM_SPI LINK_UART PEER MAILBOX
+# tikucomputer_apollo: the FM25V10 on the sensor port's SPI (FRAM_SPI) and the
+# FM24V02A on its I2C (FRAM_I2C), a UART to the MSP430 (LINK_UART), the MSP430
+# as its peer, and the FM25V10 as their shared mailbox.
+BOARD_CAPS_tikucomputer_apollo := FRAM_SPI FRAM_I2C LINK_UART PEER MAILBOX
 # tikucomputer_apollo_msp: the board controls, the SPI FRAM, the UART to the
 # Apollo510, the Apollo510 as its peer, and the shared mailbox.
 BOARD_CAPS_tikucomputer_apollo_msp := FRAM_SPI BOARD_CTL LINK_UART PEER MAILBOX
