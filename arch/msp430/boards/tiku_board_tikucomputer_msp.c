@@ -32,6 +32,7 @@
 #define CTL_LINK_TX   BIT5              /* P2.5 UCA1TXD to the coprocessor */
 #define CTL_LINK_RX   BIT6              /* P2.6 UCA1RXD from the coprocessor */
 #define CTL_LINK      (CTL_LINK_TX | CTL_LINK_RX)
+#define CTL_I2C       (BIT0 | BIT1)     /* P7.0 SDA, P7.1 SCL, behind the switches */
 
 /* P3.5's level while it asserts the reset: low into the nRF54L's nRESET, or
  * high with TIKU_BOARD_CTL_RESET_HIGH, where Q1 pulls the Apollo510's RSTN
@@ -116,6 +117,28 @@ ctl_bus_now(void)
 }
 
 /**
+ * @brief Set the I2C pins for the bus as it stands: inputs while the rail is
+ *        on and the switches connect them to the bus, whose pull-ups hold
+ *        them high; GPIO outputs driven low otherwise.
+ *
+ * Driven low on the powered bus, each pin sinks its 4.7 kohm pull-up's
+ * current.  An I2C user opens the bus (tiku_i2c_init()) after it has the
+ * switches and closes it before it gives them back.
+ */
+static void
+ctl_i2c_pins(void)
+{
+    if (ctl_rail_on() != 0u && ctl_bus_now() == TIKU_BOARD_BUS_HOST) {
+        P7DIR &= (uint8_t)~CTL_I2C;
+        return;
+    }
+    P7SEL0 &= (uint8_t)~CTL_I2C;
+    P7SEL1 &= (uint8_t)~CTL_I2C;
+    P7OUT  &= (uint8_t)~CTL_I2C;
+    P7DIR  |= CTL_I2C;
+}
+
+/**
  * @brief Set the switch control lines for @p owner: open the switches, move
  *        the select line, then close them unless @p owner is OFF.
  */
@@ -124,15 +147,15 @@ ctl_bus_set(uint8_t owner)
 {
     P4DIR |= CTL_SEL | CTL_EN_N;
     P4OUT |= CTL_EN_N;
-    if (owner == TIKU_BOARD_BUS_OFF) {
-        return;
+    if (owner != TIKU_BOARD_BUS_OFF) {
+        if (owner == TIKU_BOARD_BUS_COPROC) {
+            P4OUT |= CTL_SEL;
+        } else {
+            P4OUT &= (uint8_t)~CTL_SEL;
+        }
+        P4OUT &= (uint8_t)~CTL_EN_N;
     }
-    if (owner == TIKU_BOARD_BUS_COPROC) {
-        P4OUT |= CTL_SEL;
-    } else {
-        P4OUT &= (uint8_t)~CTL_SEL;
-    }
-    P4OUT &= (uint8_t)~CTL_EN_N;
+    ctl_i2c_pins();
 }
 
 /** @brief Give the bus to the coprocessor when it is the default owner and
@@ -164,6 +187,7 @@ tiku_board_ctl_rail(uint8_t on)
         P3DIR |= CTL_RAIL;
         P3OUT |= CTL_RAIL;
         ctl_bus_settle();
+        ctl_i2c_pins();
         return TIKU_BOARD_CTL_OK;
     }
     /* The switch controls go low with the rail: the bus back to the MSP430,
@@ -173,6 +197,7 @@ tiku_board_ctl_rail(uint8_t on)
     P4OUT &= (uint8_t)~CTL_EN_N;
     P3DIR |= CTL_RAIL;
     P3OUT &= (uint8_t)~CTL_RAIL;
+    ctl_i2c_pins();
     return TIKU_BOARD_CTL_OK;
 }
 
