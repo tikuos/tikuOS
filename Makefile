@@ -378,9 +378,9 @@ BOARD_CAPS_tiku_bare           :=
 # FM24V02A on its I2C (FRAM_I2C), a UART to the MSP430 (LINK_UART), the MSP430
 # as its peer, and the FM25V10 as their shared mailbox.
 BOARD_CAPS_tikucomputer_apollo := FRAM_SPI FRAM_I2C LINK_UART PEER MAILBOX
-# tikucomputer_apollo_msp: the board controls, the SPI FRAM, the UART to the
-# Apollo510, the Apollo510 as its peer, and the shared mailbox.
-BOARD_CAPS_tikucomputer_apollo_msp := FRAM_SPI BOARD_CTL LINK_UART PEER MAILBOX
+# tikucomputer_apollo_msp: the board controls, the SPI and I2C FRAM, the UART
+# to the Apollo510, the Apollo510 as its peer, and the shared mailbox.
+BOARD_CAPS_tikucomputer_apollo_msp := FRAM_SPI FRAM_I2C BOARD_CTL LINK_UART PEER MAILBOX
 
 # $(call board_has,EMMC) -> non-empty when this board declares that cap.
 board_has = $(filter $(1),$(BOARD_CAPS_$(BOARD)))

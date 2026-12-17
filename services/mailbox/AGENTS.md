@@ -116,7 +116,10 @@ the bus switches, and the nRF54L10 holds the bus by default:
 
 The sensor port is behind the same switches, so a borrow moves the sensors
 with the mailbox.  While the MSP430 boots, the switch pull-downs give it the
-bus, and the nRF's operations answer `ENOTSUP`.
+bus, and the nRF's operations answer `ENOTSUP`.  The MSP430's `fram` command
+borrows the bus for each operation in the same way and closes its I2C bus
+before giving it back; the coprocessor's `fram` command takes no part in the
+handshake.
 
 Measured on the board (2026-11-27): the nRF writes and reads back a 64-byte
 file in about 10 ms alone; with the MSP430 writing at the same time, 2000

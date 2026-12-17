@@ -8,7 +8,8 @@
  * tiku_shell_cmd_fram.c - "fram" command implementation.
  *
  * The parts are the ones the board header describes (TIKU_BOARD_FRAM_SPI_*,
- * TIKU_BOARD_FRAM_I2C_*).  Numbers parse as decimal or 0x-prefixed hex.
+ * TIKU_BOARD_FRAM_I2C_*).  On the side that switches a shared bus
+ * (BOARD_CTL) each operation borrows it.  Numbers parse as decimal or hex.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -17,6 +18,10 @@
 #include <shell/tiku_shell.h>
 #include <interfaces/fram/tiku_fram.h>
 #include "tiku.h"
+#if defined(TIKU_BOARD_HAS_BOARD_CTL) && TIKU_BOARD_HAS_BOARD_CTL
+#include <interfaces/board/tiku_board_ctl.h>
+#include <interfaces/bus/tiku_i2c_bus.h>
+#endif
 
 #if TIKU_SHELL_CMD_FRAM
 
@@ -140,6 +145,38 @@ fram_dump(const uint8_t *b, uint8_t n)
     SHELL_PRINTF("\n");
 }
 
+/**
+ * @brief Take the bus for one operation where this side borrows it from a
+ *        coprocessor (BOARD_CTL); 1 if the operation may go ahead.
+ */
+static uint8_t
+fram_take(void)
+{
+#if defined(TIKU_BOARD_HAS_BOARD_CTL) && TIKU_BOARD_HAS_BOARD_CTL
+    if (tiku_board_ctl_borrow() != TIKU_BOARD_CTL_OK) {
+        SHELL_PRINTF("fram: the bus could not be borrowed\n");
+        return 0;
+    }
+#endif
+    return 1;
+}
+
+/**
+ * @brief Give the bus back after fram_take().  The I2C bus closes first, so
+ *        the next operation opens it on the bus: left open while its pins are
+ *        switched away, it fails every transfer after the first.
+ */
+static void
+fram_give(void)
+{
+#if defined(TIKU_BOARD_HAS_BOARD_CTL) && TIKU_BOARD_HAS_BOARD_CTL
+#if defined(TIKU_BOARD_HAS_FRAM_I2C) && TIKU_BOARD_HAS_FRAM_I2C
+    tiku_i2c_close();
+#endif
+    tiku_board_ctl_borrow_end();
+#endif
+}
+
 /*---------------------------------------------------------------------------*/
 /* PUBLIC HANDLER                                                            */
 /*---------------------------------------------------------------------------*/
@@ -171,7 +208,11 @@ tiku_shell_cmd_fram(uint8_t argc, const char *argv[])
         return;
     }
     if (fram_streq(argv[2], "id")) {
+        if (!fram_take()) {
+            return;
+        }
         rc = tiku_fram_id(f, buf, (uint8_t)sizeof(buf));
+        fram_give();
         if (rc < 0) {
             fram_fail(rc);
             return;
@@ -192,7 +233,11 @@ tiku_shell_cmd_fram(uint8_t argc, const char *argv[])
             }
             n = (uint8_t)v;
         }
+        if (!fram_take()) {
+            return;
+        }
         rc = tiku_fram_read(f, addr, buf, n);
+        fram_give();
         if (rc != TIKU_FRAM_OK) {
             fram_fail(rc);
             return;
@@ -213,7 +258,11 @@ tiku_shell_cmd_fram(uint8_t argc, const char *argv[])
             }
             buf[i] = (uint8_t)v;
         }
+        if (!fram_take()) {
+            return;
+        }
         rc = tiku_fram_write(f, addr, buf, n);
+        fram_give();
         if (rc != TIKU_FRAM_OK) {
             fram_fail(rc);
             return;
