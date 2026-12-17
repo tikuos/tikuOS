@@ -33,6 +33,9 @@
 #define CTL_LINK_RX   BIT6              /* P2.6 UCA1RXD from the coprocessor */
 #define CTL_LINK      (CTL_LINK_TX | CTL_LINK_RX)
 #define CTL_I2C       (BIT0 | BIT1)     /* P7.0 SDA, P7.1 SCL, behind the switches */
+#define CTL_SPI       (BIT0 | BIT1 | BIT2)  /* P5.0 SIMO, P5.1 SOMI, P5.2 CLK */
+#define CTL_FCS       BIT0              /* P4.0 FRAM chip select */
+#define CTL_CS        BIT3              /* P5.3 sensor chip select */
 
 /* P3.5's level while it asserts the reset: low into the nRF54L's nRESET, or
  * high with TIKU_BOARD_CTL_RESET_HIGH, where Q1 pulls the Apollo510's RSTN
@@ -62,6 +65,12 @@ static struct {
     uint8_t sel0, sel1, dir, ren, out;
     uint8_t valid;
 } link_saved;
+
+/** @brief Port 5 function select of the SPI pins at the last rail off. */
+static struct {
+    uint8_t sel0, sel1;
+    uint8_t valid;
+} spi_saved;
 
 /** @brief The owner the bus goes back to, and 1 while a borrow holds it. */
 static uint8_t bus_default = TIKU_BOARD_BUS_HOST;
@@ -179,11 +188,17 @@ tiku_board_ctl_rail(uint8_t on)
 {
     ctl_claim();
     if (on != 0u) {
-        /* Both chip selects idle high before the parts get power. */
-        P4OUT |= BIT0;
-        P4DIR |= BIT0;
-        P5OUT |= BIT3;
-        P5DIR |= BIT3;
+        /* Both chip selects idle high before the parts get power, and the
+         * SPI pins go back to the function they had. */
+        P4OUT |= CTL_FCS;
+        P4DIR |= CTL_FCS;
+        P5OUT |= CTL_CS;
+        P5DIR |= CTL_CS;
+        if (spi_saved.valid != 0u) {
+            P5SEL1 |= spi_saved.sel1;
+            P5SEL0 |= spi_saved.sel0;
+            spi_saved.valid = 0u;
+        }
         P3DIR |= CTL_RAIL;
         P3OUT |= CTL_RAIL;
         ctl_bus_settle();
@@ -197,6 +212,21 @@ tiku_board_ctl_rail(uint8_t on)
     P4OUT &= (uint8_t)~CTL_EN_N;
     P3DIR |= CTL_RAIL;
     P3OUT &= (uint8_t)~CTL_RAIL;
+    /* Every pin that reaches the unpowered parts goes low: a chip select or
+     * an SPI pin left high feeds the rail through the part's input, and the
+     * rail's discharge path sinks about 18 mA from it.  SIMO rests high
+     * after a read. */
+    P4OUT &= (uint8_t)~CTL_FCS;
+    P4DIR |= CTL_FCS;
+    if (spi_saved.valid == 0u) {
+        spi_saved.sel0 = (uint8_t)(P5SEL0 & CTL_SPI);
+        spi_saved.sel1 = (uint8_t)(P5SEL1 & CTL_SPI);
+        spi_saved.valid = 1u;
+    }
+    P5SEL0 &= (uint8_t)~CTL_SPI;
+    P5SEL1 &= (uint8_t)~CTL_SPI;
+    P5OUT  &= (uint8_t)~(CTL_SPI | CTL_CS);
+    P5DIR  |= CTL_SPI | CTL_CS;
     ctl_i2c_pins();
     return TIKU_BOARD_CTL_OK;
 }

@@ -49,9 +49,12 @@
 
 #undef  TIKU_BOARD_PINS_SAFE_INIT
 /**
- * @brief The TikuComputer-nRF's safe state, then P3.4 high: the Apollo510's
- *        1.8 V rail goes on at every boot (J4 on CTL+EN).  P3.5 is left an
- *        input, and R31 holds Q1 off, so the Apollo510 is out of reset.
+ * @brief The link input pulled down, P3.5 and P3.6 inputs, then P3.4 high:
+ *        the Apollo510's 1.8 V rail goes on at every boot (J4 on CTL+EN).
+ *        R31 holds Q1 off, so the Apollo510 is out of reset.
+ *
+ * The chip selects stay low with the other outputs: the sensor rail is off
+ * at boot, and tiku_board_ctl_rail() raises them as it switches the rail on.
  */
 #define TIKU_BOARD_PINS_SAFE_INIT()                                            \
     do {                                                                       \
@@ -59,8 +62,6 @@
         P2OUT &= (uint8_t)~BIT6;                                               \
         P2REN |= BIT6;                                                         \
         P3DIR &= (uint8_t)~(BIT5 | BIT6);                                      \
-        P4OUT |= BIT0;                                                         \
-        P5OUT |= BIT3;                                                         \
         P3OUT |= BIT4;                                                         \
     } while(0)
 
