@@ -50,27 +50,39 @@
 #define TIKU_BOARD_SPI_HZ   16000000UL
 #endif
 
-/** @brief HFRC tap (FSEL) that is three times the SPI clock. */
-#if TIKU_BOARD_SPI_HZ == 16000000UL
+/**
+ * @brief HFRC tap (FSEL) and the /3 prescaler (DIV3) that give the SPI
+ *        clock: 24 MHz is the 24 MHz tap undivided, every other rate a tap
+ *        three times the clock.
+ */
+#if TIKU_BOARD_SPI_HZ == 24000000UL
+#define SPI_FSEL            IOM0_CLKCFG_FSEL_HFRC_24MHZ
+#define SPI_DIV3            0u
+#elif TIKU_BOARD_SPI_HZ == 16000000UL
 #define SPI_FSEL            IOM0_CLKCFG_FSEL_HFRC_48MHZ
+#define SPI_DIV3            1u
 #elif TIKU_BOARD_SPI_HZ == 8000000UL
 #define SPI_FSEL            IOM0_CLKCFG_FSEL_HFRC_24MHZ
+#define SPI_DIV3            1u
 #elif TIKU_BOARD_SPI_HZ == 4000000UL
 #define SPI_FSEL            IOM0_CLKCFG_FSEL_HFRC_12MHZ
+#define SPI_DIV3            1u
 #elif TIKU_BOARD_SPI_HZ == 2000000UL
 #define SPI_FSEL            IOM0_CLKCFG_FSEL_HFRC_6MHZ
+#define SPI_DIV3            1u
 #elif TIKU_BOARD_SPI_HZ == 1000000UL
 #define SPI_FSEL            IOM0_CLKCFG_FSEL_HFRC_3MHZ
+#define SPI_DIV3            1u
 #else
-#error "tiku_spi_arch (IOM): TIKU_BOARD_SPI_HZ must be 1, 2, 4, 8 or 16 MHz"
+#error "tiku_spi_arch (IOM): TIKU_BOARD_SPI_HZ must be 1, 2, 4, 8, 16 or 24 MHz"
 #endif
 
 /**
- * @brief The SPI clock: the HFRC tap through the /3 prescaler (DIV3);
- *        IOCLKEN turns the generated clock on.
+ * @brief The SPI clock: the HFRC tap, through the /3 prescaler when DIV3 is
+ *        set; IOCLKEN turns the generated clock on.
  */
 #define SPI_CLKCFG          ( ((uint32_t)SPI_FSEL << IOM0_CLKCFG_FSEL_Pos) | \
-                              (1u << IOM0_CLKCFG_DIV3_Pos)   |  \
+                              ((uint32_t)SPI_DIV3 << IOM0_CLKCFG_DIV3_Pos) | \
                               (1u << IOM0_CLKCFG_IOCLKEN_Pos) )
 
 /** Max bytes per single IOM command; word-aligned scratch below sizes to it.

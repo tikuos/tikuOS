@@ -187,8 +187,12 @@
  */
 /** @brief IOM instance the sensor port's SPI is wired to (I/O Master 4). */
 #define TIKU_BOARD_SPI_IOM_MODULE   4U
-/** @brief SPI clock in Hz. */
-#define TIKU_BOARD_SPI_HZ           8000000UL
+/**
+ * @brief SPI clock in Hz: the highest IOM rate at which the FM25V10's
+ *        replies, through the translator and bus switches, arrive in time
+ *        to be sampled.
+ */
+#define TIKU_BOARD_SPI_HZ           24000000UL
 /**
  * @name IOM4 SPI pads and their FUNCSEL values
  * @{
