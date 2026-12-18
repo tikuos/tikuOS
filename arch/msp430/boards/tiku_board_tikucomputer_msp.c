@@ -199,6 +199,10 @@ tiku_board_ctl_rail(uint8_t on)
             P5SEL0 |= spi_saved.sel0;
             spi_saved.valid = 0u;
         }
+        /* SOMI gets a pull-down: nothing drives it while the FRAM is
+         * deselected or the switches are turned away. */
+        P5OUT &= (uint8_t)~BIT1;
+        P5REN |= BIT1;
         P3DIR |= CTL_RAIL;
         P3OUT |= CTL_RAIL;
         ctl_bus_settle();
