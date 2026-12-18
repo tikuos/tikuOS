@@ -244,6 +244,12 @@
 #define TIKU_BOARD_FRAM_I2C_ADDR    0x50u
 /** @} */
 
+/**
+ * @brief I2C speed the FRAM layer opens the bus at: Fast-mode Plus (1 MHz),
+ *        the IOM's fastest, which U25 and the FM24V02A also take.
+ */
+#define TIKU_BOARD_FRAM_I2C_SPEED   TIKU_I2C_SPEED_FAST_PLUS
+
 /*---------------------------------------------------------------------------*/
 /* PARTS NOT FITTED                                                          */
 /*---------------------------------------------------------------------------*/

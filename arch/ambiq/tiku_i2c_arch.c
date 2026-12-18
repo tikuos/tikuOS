@@ -46,18 +46,22 @@
                             GPIO_PINCFG0_OUTCFG0_Pos))
 
 /*
- * SCL is the 12 MHz HFRC tap divided by TOTPER + 1 clocks, of which LOWPER + 1
- * are low: 120 clocks (60 low) give 100 kHz, 30 clocks (17 low) 400 kHz, and
- * both meet the I2C low and high minimums (4.7/4.0 us, 1.3/0.6 us).
+ * The IOM's I2C master drives SCL at the 12 MHz HFRC tap divided by
+ * 2 x (TOTPER + 1), with equal high and low halves whatever LOWPER holds; it
+ * is set to half of TOTPER.  Standard mode runs at 100 kHz, Fast mode at
+ * 375 kHz and Fast-mode Plus at 1 MHz: the fastest rates the tap gives at or
+ * under each mode's limit whose low half lasts the mode's minimum low time
+ * (4.7, 1.3 and 0.5 us).
  */
-#define I2C_CLKCFG(totper, lowper)                                       \
+#define I2C_CLKCFG(totper)                                               \
     (((uint32_t)(totper) << IOM0_CLKCFG_TOTPER_Pos) |                    \
-     ((uint32_t)(lowper) << IOM0_CLKCFG_LOWPER_Pos) |                    \
+     ((uint32_t)(totper) / 2u << IOM0_CLKCFG_LOWPER_Pos) |               \
      (1u << IOM0_CLKCFG_DIVEN_Pos) |                                     \
      ((uint32_t)IOM0_CLKCFG_FSEL_HFRC_12MHZ << IOM0_CLKCFG_FSEL_Pos) |   \
      (1u << IOM0_CLKCFG_IOCLKEN_Pos))
-#define I2C_CLKCFG_100K         I2C_CLKCFG(119u, 59u)
-#define I2C_CLKCFG_400K         I2C_CLKCFG(29u, 16u)
+#define I2C_CLKCFG_100K         I2C_CLKCFG(59u)
+#define I2C_CLKCFG_375K         I2C_CLKCFG(15u)
+#define I2C_CLKCFG_1M           I2C_CLKCFG(5u)
 
 /*
  * Master settings: 7-bit addresses, MSB first, no multi-master arbitration,
@@ -230,12 +234,17 @@ tiku_i2c_arch_init(const tiku_i2c_config_t *config)
     if (config == NULL) {
         return TIKU_I2C_ERR_PARAM;
     }
-    if (config->speed == TIKU_I2C_SPEED_FAST) {
-        s_clkcfg = I2C_CLKCFG_400K;
-        s_reset_us = 30u;
-    } else {
+    if (config->speed == TIKU_I2C_SPEED_STANDARD) {
         s_clkcfg = I2C_CLKCFG_100K;
         s_reset_us = 120u;
+    } else if (config->speed == TIKU_I2C_SPEED_FAST) {
+        s_clkcfg = I2C_CLKCFG_375K;
+        s_reset_us = 32u;
+    } else if (config->speed == TIKU_I2C_SPEED_FAST_PLUS) {
+        s_clkcfg = I2C_CLKCFG_1M;
+        s_reset_us = 12u;
+    } else {
+        return TIKU_I2C_ERR_PARAM;
     }
 
     PWRCTRL->DEVPWREN_b.I2C_PWREN = 1u;

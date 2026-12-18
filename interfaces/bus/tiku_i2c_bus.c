@@ -52,7 +52,11 @@ tiku_i2c_init(const tiku_i2c_config_t *config)
         return TIKU_I2C_ERR_PARAM;
     }
     if (config->speed != TIKU_I2C_SPEED_STANDARD &&
-        config->speed != TIKU_I2C_SPEED_FAST) {
+        config->speed != TIKU_I2C_SPEED_FAST
+#if defined(TIKU_I2C_ARCH_FAST_PLUS)
+        && config->speed != TIKU_I2C_SPEED_FAST_PLUS
+#endif
+        ) {
         return TIKU_I2C_ERR_PARAM;
     }
 

@@ -7,9 +7,9 @@
  *
  * tiku_i2c_bus.h - platform-independent I2C bus interface.
  *
- * A portable I2C master API supporting standard (100 kHz) and fast (400 kHz)
- * modes.  All operations block.  On a board that does not define
- * TIKU_BOARD_I2C_BRW_100K every call returns TIKU_I2C_ERR_PARAM.
+ * A blocking I2C master API: standard (100 kHz) and fast (400 kHz) modes,
+ * and Fast-mode Plus (1 MHz) where the port defines TIKU_I2C_ARCH_FAST_PLUS.
+ * Without TIKU_BOARD_I2C_BRW_100K every call returns TIKU_I2C_ERR_PARAM.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -29,8 +29,9 @@
 
 /** @defgroup TIKU_I2C_SPEED I2C Speed Modes
  * @{ */
-#define TIKU_I2C_SPEED_STANDARD     0   /**< 100 kHz SCL */
-#define TIKU_I2C_SPEED_FAST         1   /**< 400 kHz SCL */
+#define TIKU_I2C_SPEED_STANDARD     0   /**< Standard mode, SCL 100 kHz at most */
+#define TIKU_I2C_SPEED_FAST         1   /**< Fast mode, SCL 400 kHz at most */
+#define TIKU_I2C_SPEED_FAST_PLUS    2   /**< Fast-mode Plus, SCL 1 MHz at most */
 /** @} */
 
 /** @defgroup TIKU_I2C_STATUS I2C Status Codes
@@ -50,7 +51,7 @@
  * @brief I2C bus configuration.
  */
 typedef struct tiku_i2c_config {
-    uint8_t speed;  /**< TIKU_I2C_SPEED_STANDARD or TIKU_I2C_SPEED_FAST */
+    uint8_t speed;  /**< A TIKU_I2C_SPEED_* value */
 } tiku_i2c_config_t;
 
 /*---------------------------------------------------------------------------*/
@@ -64,7 +65,8 @@ typedef struct tiku_i2c_config {
  * for I2C master operation at the requested clock speed.
  *
  * @param config  Pointer to configuration structure
- * @return TIKU_I2C_OK on success, negative error code on failure
+ * @return TIKU_I2C_OK on success, negative error code on failure;
+ *         TIKU_I2C_ERR_PARAM for a speed this port does not offer
  */
 int tiku_i2c_init(const tiku_i2c_config_t *config);
 

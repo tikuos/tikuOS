@@ -19,15 +19,20 @@
 
 #include <interfaces/bus/tiku_i2c_bus.h>
 
+/** @brief This port's I2C master offers TIKU_I2C_SPEED_FAST_PLUS. */
+#define TIKU_I2C_ARCH_FAST_PLUS     1
+
 /**
  * @brief Power the board's IOM and configure it as an I2C master.
  *
  * Routes TIKU_BOARD_I2C_SCL_PIN and TIKU_BOARD_I2C_SDA_PIN to the IOM as
- * open-drain pads; SCL runs at 100 kHz or 400 kHz.
+ * open-drain pads; SCL runs at 100 kHz (standard), 375 kHz (fast) or 1 MHz
+ * (Fast-mode Plus).
  *
  * @param config  Pointer to the I2C configuration structure.
  * @return TIKU_I2C_OK; TIKU_I2C_ERR_BUSY if the IOM does not go idle;
- *         TIKU_I2C_ERR_PARAM for NULL or on a board without an I2C IOM.
+ *         TIKU_I2C_ERR_PARAM for NULL, a speed not named above, or on a
+ *         board without an I2C IOM.
  */
 int  tiku_i2c_arch_init(const tiku_i2c_config_t *config);
 

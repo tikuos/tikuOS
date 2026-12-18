@@ -8,13 +8,14 @@
  * tiku_fram.c - external serial FRAM on the SPI or I2C bus.
  *
  * A closed bus is opened here: SPI in mode 0 at TIKU_FRAM_SPI_PRESCALER, I2C
- * at 100 kHz.  An open bus is used as it is, except an SPI bus in mode 1 or
- * 2, which the FM25V does not support and which is opened again in mode 0.
+ * at TIKU_BOARD_FRAM_I2C_SPEED, else standard mode.  An open bus is kept,
+ * except SPI in mode 1 or 2, which the FM25V lacks: it is reopened in mode 0.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
 
 #include "tiku_fram.h"
+#include "tiku.h"            /* the board header: TIKU_BOARD_FRAM_I2C_SPEED */
 #include <interfaces/bus/tiku_spi_bus.h>
 #include <interfaces/bus/tiku_i2c_bus.h>
 #include <interfaces/gpio/tiku_gpio.h>
@@ -27,6 +28,13 @@
  *         (500 kHz from the MSP430's 8 MHz SMCLK, 1 MHz on the nRF54L). */
 #ifndef TIKU_FRAM_SPI_PRESCALER
 #define TIKU_FRAM_SPI_PRESCALER   16u
+#endif
+
+/** @brief Speed of an I2C bus opened here. */
+#ifdef TIKU_BOARD_FRAM_I2C_SPEED
+#define FRAM_I2C_SPEED            TIKU_BOARD_FRAM_I2C_SPEED
+#else
+#define FRAM_I2C_SPEED            TIKU_I2C_SPEED_STANDARD
 #endif
 
 /** @brief Data bytes in one I2C write transaction. */
@@ -126,7 +134,7 @@ fram_spi_cmd(const tiku_fram_t *f, const uint8_t *hdr, uint16_t hdr_len,
     return (rc == TIKU_SPI_OK) ? TIKU_FRAM_OK : TIKU_FRAM_ERR_BUS;
 }
 
-/** @brief Open the I2C bus at 100 kHz if it is closed.
+/** @brief Open the I2C bus at FRAM_I2C_SPEED if it is closed.
  *  @return TIKU_FRAM_OK or TIKU_FRAM_ERR_BUS */
 static int
 fram_i2c_begin(void)
@@ -134,7 +142,7 @@ fram_i2c_begin(void)
     if (tiku_i2c_get_config() == (const tiku_i2c_config_t *)0) {
         tiku_i2c_config_t cfg;
 
-        cfg.speed = TIKU_I2C_SPEED_STANDARD;
+        cfg.speed = FRAM_I2C_SPEED;
         if (tiku_i2c_init(&cfg) != TIKU_I2C_OK) {
             return TIKU_FRAM_ERR_BUS;
         }
