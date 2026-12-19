@@ -7,8 +7,9 @@
  *
  * tiku_power_policy.h - the idle mode the scheduler enters, chosen by name.
  *
- * One setter behind the sleep command and /sys/power/policy.  A mode is taken
- * only when the port has its own entry for it and an armed source wakes it.
+ * One setter behind the sleep command and /sys/power/policy, which saves the
+ * mode for the next boot.  A mode is taken only when the port has its own
+ * entry for it and an armed source wakes it.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -96,15 +97,24 @@ const char *tiku_power_policy_mode_name(void);
 /*---------------------------------------------------------------------------*/
 
 /**
- * @brief Make @p mode the scheduler's idle mode until the next boot.
+ * @brief Make @p mode the scheduler's idle mode, and save it for the next
+ *        boot unless it loses console input.
  *
  * Refused when the port has no entry of its own for the mode, when the mode
  * loses console input and @p allow_console_loss is 0, or when no armed
- * source wakes it.  Nothing is written to NVM.
+ * source wakes it.  A mode already saved is not written again.
  *
  * @return TIKU_POWER_OK or one of the negative result codes
  */
 int tiku_power_policy_set(tiku_cpu_idle_mode_t mode,
                           uint8_t allow_console_loss);
+
+/**
+ * @brief Take the saved mode again, as tiku_power_policy_set() would with
+ *        no acknowledgement; call after tiku_sched_init().
+ *
+ * Does nothing when no whole saved mode exists or the set is refused.
+ */
+void tiku_power_policy_boot(void);
 
 #endif /* TIKU_POWER_POLICY_H_ */

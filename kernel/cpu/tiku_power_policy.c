@@ -7,8 +7,9 @@
  *
  * tiku_power_policy.c - the idle mode the scheduler enters, chosen by name.
  *
- * The choice lasts one boot.  The scheduler calls policy_idle(), which checks
- * the wake sources again before each sleep because a driver can disarm one.
+ * A choice that keeps console input is saved and taken again at boot.  The
+ * scheduler calls policy_idle(), which checks the wake sources again before
+ * each sleep because a driver can disarm one.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -18,6 +19,7 @@
 /*---------------------------------------------------------------------------*/
 
 #include "tiku_power_policy.h"
+#include <kernel/memory/tiku_mem.h>
 #include <kernel/scheduler/tiku_sched.h>
 #include <hal/tiku_wake_hal.h>
 #include <string.h>
@@ -29,6 +31,15 @@
 /** The mode policy_idle() enters while it is the scheduler's hook. */
 static tiku_cpu_idle_mode_t selected = TIKU_CPU_IDLE_LIGHT;
 
+/* The mode saved for the next boot beside its complement: a save torn
+ * between the two words leaves a pair that does not match, which the boot
+ * ignores.  The cell stores its gate last. */
+static TIKU_DURABLE struct {
+    uint32_t mode;
+    uint32_t inverse;
+} saved_policy;
+TIKU_PERSIST_CELL(saved_policy_cell, saved_policy, 0x504F4C31UL, NULL, 0);
+
 /** Policy names, indexed by tiku_cpu_idle_mode_t. */
 static const char *const mode_tokens[] = { "off", "light", "deep", "deepest" };
 
@@ -37,6 +48,30 @@ static const char *const mode_tokens[] = { "off", "light", "deep", "deepest" };
 /*---------------------------------------------------------------------------*/
 /* HELPERS                                                                   */
 /*---------------------------------------------------------------------------*/
+
+/** @brief 1 when the saved pair is whole and names a mode. */
+static int
+saved_valid(void)
+{
+    return tiku_persist_cell_valid(&saved_policy_cell) &&
+           saved_policy.inverse == ~saved_policy.mode &&
+           saved_policy.mode < MODE_COUNT;
+}
+
+/** @brief Save @p mode for the next boot, unless it is saved already. */
+static void
+policy_save(tiku_cpu_idle_mode_t mode)
+{
+    uint32_t value[2];
+
+    if (saved_valid() && saved_policy.mode == (uint32_t)mode) {
+        return;
+    }
+    value[0] = (uint32_t)mode;
+    value[1] = ~value[0];
+    (void)tiku_persist_cell_commit_status(&saved_policy_cell, value,
+                                          sizeof value);
+}
 
 /**
  * @brief Is a source that wakes @p mode armed?  Always true for off.
@@ -188,5 +223,17 @@ tiku_power_policy_set(tiku_cpu_idle_mode_t mode, uint8_t allow_console_loss)
     tiku_sched_set_idle_tick_wakes(
         (uint8_t)tiku_cpu_idle_mode_wakes_on_tick(mode));
     tiku_sched_set_idle_hook(mode == TIKU_CPU_IDLE_OFF ? NULL : policy_idle);
+    if (!tiku_power_policy_loses_console(mode)) {
+        policy_save(mode);
+    }
     return TIKU_POWER_OK;
+}
+
+void
+tiku_power_policy_boot(void)
+{
+    if (saved_valid()) {
+        (void)tiku_power_policy_set((tiku_cpu_idle_mode_t)saved_policy.mode,
+                                    0u);
+    }
 }

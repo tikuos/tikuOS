@@ -41,6 +41,7 @@
 #include "kernel/memory/tiku_mem.h"
 #include "kernel/timers/tiku_clock.h"
 #include "kernel/scheduler/tiku_sched.h"
+#include <kernel/cpu/tiku_power_policy.h>
 #include <hal/tiku_cpu_cores.h>
 #if TIKU_CPU_CORES > 1 && (TIKU_THREADS_ENABLE + 0)
 #include "kernel/threads/tiku_thread.h"
@@ -370,6 +371,8 @@ tiku_boot_init_services(void)
     /* After the peers start, so the bus goes to a peer already powered. */
     tiku_mailbox_start();
 #endif
+    /* The saved idle mode replaces the hook tiku_sched_init() set. */
+    tiku_power_policy_boot();
 
     return TIKU_BOOT_SUCCESS;
 }

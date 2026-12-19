@@ -511,14 +511,17 @@ leaves the board in LPM0. The ESP32-C61's light sleep keeps console input
 and needs no acknowledgement.
 
 A port offers a deeper mode only when its HAL entry differs from the
-shallower one: MSP430 offers all four, the ESP32-C61 offers off, light and
-deep, and ports where every mode is WFI offer off and light. A mode is taken
+shallower one: MSP430 offers all four, the ESP32-C61 and the Apollo510 offer
+off, light and deep, and ports where every mode is WFI offer off and light. A mode is taken
 only while a wake source it honours (`tiku_cpu_idle_mode_wakes()`) is armed.
 The source is checked again before each sleep; when it has been disarmed,
 the core sleeps in light mode instead.
 
-The setting lasts one boot and is not written to NVM. It does not change
-voltage rails, memory retention or peripheral power gating.
+A mode that keeps console input is saved in a persist cell and taken again
+at the next boot, after the scheduler starts; a mode set with
+`allow-console-loss` lasts one boot. On the Apollo510, deep retains the core
+and its FP/MVE unit and lets the buck drop to low power while no peripheral
+needs it; the setting changes no other rail, retention or power gating.
 
 ### Testing the device controls
 
