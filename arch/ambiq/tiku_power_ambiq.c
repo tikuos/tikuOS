@@ -222,7 +222,6 @@ static uint32_t ambiq_probe(uint32_t ms, unsigned flags, int spin)
     uint32_t freeze = 0u;
     uint32_t hz_used = TIKU_AMBIQ_STIMER_HZ;
     uint32_t lfrc_hz = 0u;
-    uint32_t elp_saved = 0u;
     uint32_t uart_was_on = 0u;
     uint32_t target;
 
@@ -260,20 +259,6 @@ static uint32_t ambiq_probe(uint32_t ms, unsigned flags, int spin)
     if (!spin && (flags & TIKU_AMBIQ_SLEEP_DBGLOCK) != 0u) {
         MCUCTRL->DEBUGGER = 1u;          /* lockout; cleared below */
     }
-    if (!spin && (flags & TIKU_AMBIQ_SLEEP_DEEP) != 0u) {
-        /* A wake from SLEEPDEEP with ELPSTATE=RET (2) faults (MemManage
-         * IACCVIOL or HardFault at a garbage PC): the FP/MVE context does not
-         * survive the deep wake path.  ELPSTATE=1 (on, clock stopped) wakes
-         * without a fault, so the window writes 1 in place of 2 and
-         * restores 2 after.  Any SLEEPDEEP entry needs the same save and
-         * restore. */
-        elp_saved = (PWRMODCTL->CPDLPSTATE >> 4) & 0x3u;
-        if (elp_saved == 2u) {
-            PWRMODCTL->CPDLPSTATE =
-                (PWRMODCTL->CPDLPSTATE & ~(0x3u << 4)) | (1u << 4);
-        }
-        SCB->SCR |= (1ul << 2);          /* SLEEPDEEP */
-    }
     __DSB();
     s_wakes = 0u;
     s_passes = 0u;
@@ -282,6 +267,13 @@ static uint32_t ambiq_probe(uint32_t ms, unsigned flags, int spin)
         if (spin) {
             (void)tiku_ambiq_spin_pass(TIKU_AMBIQ_SPIN_INNER);
             s_passes++;
+        } else if ((flags & TIKU_AMBIQ_SLEEP_DEEP) != 0u) {
+            /* The deep entry needs interrupts masked; the wake interrupt
+             * runs at the cpsie. */
+            __asm__ volatile ("cpsid i" ::: "memory");
+            tiku_cpu_boot_ambiq_power_deep_enter();
+            __asm__ volatile ("cpsie i" ::: "memory");
+            s_wakes++;
         } else {
             __asm__ volatile ("wfi" ::: "memory");
             s_wakes++;
@@ -305,13 +297,6 @@ static uint32_t ambiq_probe(uint32_t ms, unsigned flags, int spin)
         }
     } while (dt < target);
 
-    if (!spin && (flags & TIKU_AMBIQ_SLEEP_DEEP) != 0u) {
-        SCB->SCR &= ~(1ul << 2);   /* else it applies to every later WFI */
-        if (elp_saved == 2u) {     /* restore the caller's ELPSTATE=RET */
-            PWRMODCTL->CPDLPSTATE =
-                (PWRMODCTL->CPDLPSTATE & ~(0x3u << 4)) | (2u << 4);
-        }
-    }
     if (!spin && (flags & TIKU_AMBIQ_SLEEP_DBGLOCK) != 0u) {
         MCUCTRL->DEBUGGER = 0u;
     }

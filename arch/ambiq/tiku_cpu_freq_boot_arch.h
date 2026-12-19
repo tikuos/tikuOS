@@ -55,6 +55,16 @@ void tiku_cpu_freq_ambiq_init(unsigned int cpu_freq);
 void tiku_cpu_boot_ambiq_power_wfi_enter(void);
 
 /**
+ * @brief Idle the core in deep sleep until the next enabled interrupt;
+ *        call with interrupts masked.
+ *
+ * Apollo510 only: the core and its FP/MVE unit are retained, and the buck
+ * drops to low power when nothing needs it active.  In 250 MHz mode and with
+ * the OTP powered this is a plain WFI.
+ */
+void tiku_cpu_boot_ambiq_power_deep_enter(void);
+
+/**
  * @brief Query the current core (MCLK) frequency.
  *
  * Read from the perf-mode status after the last mode change.  Busy delays

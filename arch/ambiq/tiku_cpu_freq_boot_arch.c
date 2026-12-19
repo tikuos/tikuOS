@@ -594,6 +594,90 @@ void tiku_cpu_boot_ambiq_power_wfi_enter(void) {
 }
 
 /*---------------------------------------------------------------------------*/
+/* DEEP SLEEP                                                                */
+/*---------------------------------------------------------------------------*/
+
+/* The sleep instruction and the read of the system bus's sync address that
+ * completes posted peripheral writes before it (AmbiqSuite's SYNC_READ); a
+ * host model defines both to its own. */
+#ifndef TIKU_AMBIQ_DEEP_WFI
+#define TIKU_AMBIQ_DEEP_WFI() __asm__ volatile ("wfi" ::: "memory")
+#endif
+#ifndef TIKU_AMBIQ_SYNC_READ
+#define TIKU_AMBIQ_SYNC_READ() ((void)*(volatile uint32_t *)0x47FF0000UL)
+#endif
+
+/** @brief CPDLPSTATE in deep sleep: cache on, FP/MVE and core retained. */
+#define AMBIQ_DEEP_CPDLP ((0u << PWRMODCTL_CPDLPSTATE_RLPSTATE_Pos) |   \
+                          (2u << PWRMODCTL_CPDLPSTATE_ELPSTATE_Pos) |   \
+                          (2u << PWRMODCTL_CPDLPSTATE_CLPSTATE_Pos))
+
+/** @brief The buck and LDO active overrides the buck start-up sets. */
+#define AMBIQ_VR_OVERRIDES (MCUCTRL_VRCTRL_SIMOBUCKOVER_Msk |           \
+                            MCUCTRL_VRCTRL_CORELDOOVER_Msk  |           \
+                            MCUCTRL_VRCTRL_MEMLDOOVER_Msk)
+
+/**
+ * @brief 1 when nothing needs the buck active in deep sleep (AmbiqSuite's
+ *        test): no device or audio domain powered, the system PLL off, and
+ *        no TIMER instance running.
+ */
+static int ambiq_deep_buck_may_idle(void) {
+    uint32_t n;
+
+    if (PWRCTRL->DEVPWRSTATUS != 0u || PWRCTRL->AUDSSPWRSTATUS != 0u ||
+        MCUCTRL->PLLCTL0_b.SYSPLLPDB == MCUCTRL_PLLCTL0_SYSPLLPDB_ENABLE) {
+        return 0;
+    }
+    for (n = 0u; n < 16u; n++) {
+        if ((TIMER->GLOBEN & (1u << n)) != 0u &&
+            ((&TIMER->CTRL0)[n * 8u] & TIMER_CTRL0_TMR0EN_Msk) != 0u) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+void tiku_cpu_boot_ambiq_power_deep_enter(void) {
+    uint32_t cpdlp, ovr = 0u;
+
+    /* AmbiqSuite sleeps deep from LP mode only with the OTP off; 250 MHz
+     * mode would also need its power-switch overrides cleared. */
+    if (PWRCTRL->MCUPERFREQ_b.MCUPERFSTATUS ==
+            PWRCTRL_MCUPERFREQ_MCUPERFSTATUS_HP ||
+        PWRCTRL->DEVPWRSTATUS_b.PWRSTOTP != 0u) {
+        __asm__ volatile ("wfi" ::: "memory");
+        return;
+    }
+
+    cpdlp = PWRMODCTL->CPDLPSTATE;
+    if (ambiq_deep_buck_may_idle()) {
+        ovr = MCUCTRL->VRCTRL & AMBIQ_VR_OVERRIDES;
+        MCUCTRL->VRCTRL_b.SIMOBUCKOVER = 0u;
+        MCUCTRL->VRCTRL_b.CORELDOOVER  = 0u;
+        MCUCTRL->VRCTRL_b.MEMLDOOVER   = 0u;
+    }
+    PWRMODCTL->CPDLPSTATE = AMBIQ_DEEP_CPDLP;
+    SCB->SCR |= SCB_SCR_SLEEPDEEP_Msk;
+    TIKU_AMBIQ_SYNC_READ();
+    __DSB();
+    TIKU_AMBIQ_DEEP_WFI();
+    __ISB();
+    SCB->SCR &= ~SCB_SCR_SLEEPDEEP_Msk;
+    /* Each override back in the order the buck start-up set them. */
+    if ((ovr & MCUCTRL_VRCTRL_SIMOBUCKOVER_Msk) != 0u) {
+        MCUCTRL->VRCTRL_b.SIMOBUCKOVER = 1u;
+    }
+    if ((ovr & MCUCTRL_VRCTRL_CORELDOOVER_Msk) != 0u) {
+        MCUCTRL->VRCTRL_b.CORELDOOVER = 1u;
+    }
+    if ((ovr & MCUCTRL_VRCTRL_MEMLDOOVER_Msk) != 0u) {
+        MCUCTRL->VRCTRL_b.MEMLDOOVER = 1u;
+    }
+    PWRMODCTL->CPDLPSTATE = cpdlp;
+}
+
+/*---------------------------------------------------------------------------*/
 /* HP-TURBO IDENTITY PROBE (`freq probe`)                                    */
 /*---------------------------------------------------------------------------*/
 

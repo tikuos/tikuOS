@@ -79,7 +79,7 @@ unsigned long tiku_ambiq_cpu_hz_measure(void);
 
 /* Flags for tiku_ambiq_sleep_probe(), OR'd together.  The probe applies
  * each one for the window and reverses it before returning. */
-#define TIKU_AMBIQ_SLEEP_DEEP  0x1u   /**< WFI with SCR.SLEEPDEEP set */
+#define TIKU_AMBIQ_SLEEP_DEEP  0x1u   /**< tiku_cpu_boot_ambiq_power_deep_enter() */
 /** @brief Power the console UART1 domain off for the window: its clock
  *         request keeps HFRC running in deep sleep. */
 #define TIKU_AMBIQ_SLEEP_STOP_UART 0x2u

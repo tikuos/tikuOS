@@ -476,11 +476,18 @@ tiku_cpu_idle_enter_t tiku_cpu_idle_hook(tiku_cpu_idle_mode_t mode) {
 #elif defined(PLATFORM_AMBIQ)
     switch (mode) {
         case TIKU_CPU_IDLE_LIGHT:
+            /* WFI: the STIMER tick and enabled peripheral interrupts wake
+             * the core; SysTick stops in WFI. */
+            return tiku_cpu_boot_ambiq_power_wfi_enter;
         case TIKU_CPU_IDLE_DEEP:
         case TIKU_CPU_IDLE_DEEPEST:
-            /* Plain WFI on every Ambiq part: the STIMER tick and enabled
-             * peripheral interrupts wake the core; SysTick stops in WFI. */
+#if defined(TIKU_DEVICE_APOLLO4L) || defined(TIKU_DEVICE_APOLLO4P)
             return tiku_cpu_boot_ambiq_power_wfi_enter;
+#else
+            /* Deep sleep with the core retained; the same interrupts wake
+             * it. */
+            return tiku_cpu_boot_ambiq_power_deep_enter;
+#endif
         case TIKU_CPU_IDLE_OFF:
         default:
             return NULL;
@@ -616,6 +623,15 @@ const char *tiku_cpu_idle_mode_name(tiku_cpu_idle_mode_t mode) {
         case TIKU_CPU_IDLE_OFF:
         default:                    return "off";
     }
+#elif defined(PLATFORM_AMBIQ) && \
+      !(defined(TIKU_DEVICE_APOLLO4L) || defined(TIKU_DEVICE_APOLLO4P))
+    switch (mode) {
+        case TIKU_CPU_IDLE_LIGHT:   return "WFI";
+        case TIKU_CPU_IDLE_DEEP:    return "deep sleep";
+        case TIKU_CPU_IDLE_DEEPEST: return "deep sleep";
+        case TIKU_CPU_IDLE_OFF:
+        default:                    return "off";
+    }
 #elif defined(PLATFORM_RP2350) || defined(PLATFORM_AMBIQ) || \
       defined(PLATFORM_NORDIC) || defined(PLATFORM_STM32N6) || \
       defined(PLATFORM_RA8P1)
@@ -657,13 +673,17 @@ const char *tiku_cpu_idle_mode_desc(tiku_cpu_idle_mode_t mode) {
     }
 #elif defined(PLATFORM_AMBIQ)
     switch (mode) {
+#if defined(TIKU_DEVICE_APOLLO4L) || defined(TIKU_DEVICE_APOLLO4P)
         case TIKU_CPU_IDLE_LIGHT:
         case TIKU_CPU_IDLE_DEEP:
         case TIKU_CPU_IDLE_DEEPEST:
-#if defined(TIKU_DEVICE_APOLLO4L) || defined(TIKU_DEVICE_APOLLO4P)
             return "WFI (Cortex-M4F wait-for-interrupt)";
 #else
+        case TIKU_CPU_IDLE_LIGHT:
             return "WFI (Cortex-M55 wait-for-interrupt)";
+        case TIKU_CPU_IDLE_DEEP:
+        case TIKU_CPU_IDLE_DEEPEST:
+            return "deep sleep (core and FP/MVE retained)";
 #endif
         case TIKU_CPU_IDLE_OFF:
         default:
