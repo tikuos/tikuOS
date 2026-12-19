@@ -205,7 +205,8 @@ tiku_boot_is_complete(void)
 /*---------------------------------------------------------------------------*/
 
 /**
- * @brief Arch CPU boot, then the CPU clock at @p cpu_freq.
+ * @brief Arch CPU boot, the board's boot pad levels, then the CPU clock at
+ *        @p cpu_freq.
  * @param cpu_freq Boot CPU rate: MHz, or on MSP430 a DCO preset index
  * @return TIKU_BOOT_SUCCESS
  */
@@ -213,6 +214,10 @@ static int
 tiku_boot_init_cpu(unsigned int cpu_freq)
 {
     tiku_cpu_boot_init();
+#if defined(TIKU_BOARD_PINS_SAFE_INIT) && !defined(PLATFORM_MSP430)
+    /* The MSP430 boot applies these itself, before it unlocks its pins. */
+    TIKU_BOARD_PINS_SAFE_INIT();
+#endif
     tiku_cpu_freq_init(cpu_freq);
 
     /* tiku_cpu_boot_init() has cleared LOCKLPM5 already, so this write has

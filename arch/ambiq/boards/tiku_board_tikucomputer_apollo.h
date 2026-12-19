@@ -58,9 +58,10 @@
 /*---------------------------------------------------------------------------*/
 
 /*
- * The console is RTT by default (the Makefile's choice for this board) and
- * uses no pads.  A build with TIKU_CONSOLE=uart puts it on UART1, which the
- * board brings to J5 at 3.3 V: TX on pad 66, RX on pad 68, FUNCSEL 5.
+ * The console is RTT by default (the Makefile's choice for this board), and
+ * pad 66 is then held high (TIKU_BOARD_PINS_SAFE_INIT).  A build with
+ * TIKU_CONSOLE=uart puts it on UART1, which the board brings to J5 at 3.3 V:
+ * TX on pad 66, RX on pad 68, FUNCSEL 5.
  */
 #define TIKU_BOARD_UART_TX_PIN      66U     /**< UART1 TX pad, J5 pin 1. */
 #define TIKU_BOARD_UART_RX_PIN      68U     /**< UART1 RX pad, J5 pin 2. */
@@ -249,6 +250,39 @@
  *        the IOM's fastest, which U25 and the FM24V02A also take.
  */
 #define TIKU_BOARD_FRAM_I2C_SPEED   TIKU_I2C_SPEED_FAST_PLUS
+
+/*---------------------------------------------------------------------------*/
+/* SAFE STATE AT BOOT                                                        */
+/*---------------------------------------------------------------------------*/
+
+/** @brief Pad 1: the sensor port's chip select A, through a level translator
+ *         to S_CS, which R19 (10k) pulls up to the sensor rail. */
+#define TIKU_BOARD_SENS_CS_A_PIN    1U
+
+/** @brief Drive @p pad high: the output level first, then the output. */
+#define TIKU_BOARD_PAD_HIGH(pad)                                               \
+    do {                                                                       \
+        tiku_ambiq_gpio_set((pad), 1);                                         \
+        tiku_ambiq_gpio_init_output(pad);                                      \
+    } while (0)
+
+/**
+ * @brief The pads that feed a level translator and that no driver configures,
+ *        driven high at boot: pad 1 (chip select A deselected) and, with the
+ *        console on RTT, pad 66 (UART1 TX idle).  An unconfigured pad leaves
+ *        the translator's input floating, which draws current, and pad 1 low
+ *        holds S_CS low against R19.
+ */
+#if defined(TIKU_CONSOLE_RTT)
+#define TIKU_BOARD_PINS_SAFE_INIT()                                            \
+    do {                                                                       \
+        TIKU_BOARD_PAD_HIGH(TIKU_BOARD_SENS_CS_A_PIN);                         \
+        TIKU_BOARD_PAD_HIGH(TIKU_BOARD_UART_TX_PIN);                           \
+    } while (0)
+#else
+#define TIKU_BOARD_PINS_SAFE_INIT()                                            \
+    TIKU_BOARD_PAD_HIGH(TIKU_BOARD_SENS_CS_A_PIN)
+#endif
 
 /*---------------------------------------------------------------------------*/
 /* PARTS NOT FITTED                                                          */
