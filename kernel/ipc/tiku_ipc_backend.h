@@ -44,6 +44,9 @@ typedef struct {
     /** Accept a reset; retain access fences until each transfer is quiescent. */
     tiku_ipc_err_t (*reset)(void *context, uint16_t endpoint);
     tiku_ipc_reset_scope_t reset_scope;
+    /** Non-zero: the backend calls tiku_ipc_status_moved() whenever what status
+     *  reports changes; zero: each call into it counts as a change. */
+    uint8_t reports_status;
 } tiku_ipc_backend_ops_t;
 
 /**
@@ -72,6 +75,9 @@ tiku_ipc_err_t tiku_ipc_control_bind(uint16_t endpoint,
 
 /** @brief Request service after delay ticks; zero requests immediate progress. */
 tiku_ipc_err_t tiku_ipc_service_at(uint16_t endpoint, tiku_clock_time_t delay);
+/** @brief Note that what an endpoint's status reports has changed, so the
+ *         status observer runs after the next progress; IRQ-safe. */
+void tiku_ipc_status_moved(void);
 /** @brief Remove a backend's poll/retry deadline after it becomes inactive. */
 tiku_ipc_err_t tiku_ipc_service_stop(uint16_t endpoint);
 /** @brief IRQ-safe copied ingress; wrong session or full queue is refused. */

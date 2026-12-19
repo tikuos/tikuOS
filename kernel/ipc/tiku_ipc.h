@@ -157,7 +157,8 @@ tiku_ipc_err_t tiku_ipc_reset(uint16_t index);
 tiku_ipc_err_t tiku_ipc_control(uint16_t index, uint16_t operation,
                                tiku_ipc_control_t *request);
 /**
- * @brief Install a boot-lifetime observer called after kernel progress.
+ * @brief Install a boot-lifetime observer called after a kernel progress pass
+ *        that follows a change to what tiku_ipc_status() reports.
  * @note Kernel context, no current process; one observer, no recursive progress.
  */
 tiku_ipc_err_t tiku_ipc_observe(void (*callback)(void *), void *context);

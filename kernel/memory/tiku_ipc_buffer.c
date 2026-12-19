@@ -12,6 +12,7 @@
 #include "tiku_ipc_buffer.h"
 #include "tiku_mem_internal.h"
 #include <kernel/ipc/tiku_ipc_internal.h>
+#include <kernel/ipc/tiku_ipc_backend.h>
 #include <hal/tiku_cpu.h>
 #include <string.h>
 
@@ -57,6 +58,7 @@ static void collect(unsigned i)
     (void)tiku_backing_pin(&pool, pool.backing, TIKU_BACKING_POOL, 0);
     buffers[i].data = NULL;
     buffers[i].owner = NULL;
+    tiku_ipc_status_moved();
 }
 
 tiku_ipc_err_t tiku_ipc_buffer_alloc(uint16_t length, tiku_ipc_buffer_t *out)
@@ -91,6 +93,7 @@ tiku_ipc_err_t tiku_ipc_buffer_alloc(uint16_t length, tiku_ipc_buffer_t *out)
     buffers[i].caller = buffers[i].valid = 1;
     buffers[i].loan = buffers[i].quarantined = 0;
     memset(buffers[i].data, 0, length);
+    tiku_ipc_status_moved();
     *out = (tiku_ipc_buffer_t){buffers[i].generation, (uint16_t)(i + 1u)};
     return TIKU_IPC_OK;
 }
@@ -143,6 +146,7 @@ void tiku_ipc_buffer_return(tiku_ipc_buffer_t h, tiku_ipc_err_t status)
     if (i < 0 || !buffers[i].loan) return;
     if (buffers[i].loan == (uint8_t)TIKU_IPC_OUTPUT + 1u)
         buffers[i].valid = status == TIKU_IPC_OK;
+    if (buffers[i].quarantined) tiku_ipc_status_moved();
     buffers[i].loan = buffers[i].quarantined = 0;
     collect((unsigned)i);
 }
@@ -150,7 +154,10 @@ void tiku_ipc_buffer_return(tiku_ipc_buffer_t h, tiku_ipc_err_t status)
 void tiku_ipc_buffer_quarantine(tiku_ipc_buffer_t h)
 {
     int i = buffer_index(h);
-    if (i >= 0 && buffers[i].loan) buffers[i].quarantined = 1;
+    if (i >= 0 && buffers[i].loan && !buffers[i].quarantined) {
+        buffers[i].quarantined = 1;
+        tiku_ipc_status_moved();
+    }
 }
 
 void tiku_ipc_buffer_owner_exit(struct tiku_process *p, uint32_t instance)

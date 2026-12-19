@@ -87,6 +87,7 @@ typedef struct {
     tiku_ipc_err_t control_result;
     uint32_t rate;
     tiku_clock_time_t rest;
+    uint32_t shown_counts, shown_shape;
 } tiku_ipc_wire_t;
 
 /**

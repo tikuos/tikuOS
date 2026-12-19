@@ -71,11 +71,27 @@ static struct tiku_timer deadline_timer;
 static void (*status_observer)(void *);
 static void *status_observer_context;
 static uint32_t invalid_handles;
+/* Set by each change to what tiku_ipc_status() reports; the status observer
+ * runs after a progress pass only while it is set. */
+static volatile uint8_t status_moved;
+
+void tiku_ipc_status_moved(void)
+{
+    status_moved = 1;
+}
+
+/** @brief After a call into endpoint @p e's backend: a backend that does not
+ *         report its own status changes is taken to have changed. */
+static void backend_called(unsigned e)
+{
+    if (config[e].ops != NULL && !config[e].ops->reports_status) status_moved = 1;
+}
 
 int tiku_ipc_reject_handle(void)
 {
     tiku_atomic_enter();
     if (invalid_handles != UINT32_MAX) invalid_handles++;
+    status_moved = 1;
     tiku_atomic_exit();
     return -1;
 }
@@ -106,6 +122,7 @@ static void end_binding(endpoint_state_t *s)
         s->session = s->session == UINT32_MAX ? 0 : s->session + 1u;
     s->bound = 0;
     s->cleanup = 1;
+    status_moved = 1;
     tiku_atomic_exit();
 }
 
@@ -189,7 +206,11 @@ static void observer(const tiku_process_observation_t *record, void *context)
 {
     unsigned i;
     (void)context;
+    /* Only an exit and an IPC event change a notice or a binding. */
+    if (record->transition != TIKU_PROCESS_EXITING &&
+        record->event != TIKU_EVENT_IPC) return;
     tiku_atomic_enter();
+    status_moved = 1;
     for (i = 0; i < TIKU_IPC_ENDPOINTS_MAX; i++) {
         if (notices[i].owner != record->process ||
             notices[i].instance != record->instance) continue;
@@ -262,6 +283,7 @@ tiku_ipc_err_t tiku_ipc_init(const tiku_ipc_endpoint_config_t *table,
     tiku_timer_stop(&deadline_timer);
     tiku_ipc_buffer_init();
     initialized = 1;
+    status_moved = 1;
     return TIKU_IPC_OK;
 }
 
@@ -292,6 +314,7 @@ tiku_ipc_err_t tiku_ipc_open(const char *name, tiku_ipc_endpoint_t *out)
     endpoints[e].instance = TIKU_THIS()->instance;
     endpoints[e].generation = ((endpoints[e].generation >> 2) + 1u) * 4u + 1u;
     endpoints[e].bound = 1;
+    status_moved = 1;
     *out = (tiku_ipc_endpoint_t){endpoints[e].generation, (uint16_t)(e + 1u)};
     return TIKU_IPC_OK;
 }
@@ -312,6 +335,7 @@ static tiku_ipc_err_t enqueue(unsigned e, const tiku_ipc_received_t *message)
 {
     endpoint_state_t *s = &endpoints[e];
     if (!s->bound || !s->session) return TIKU_IPC_DOWN;
+    status_moved = 1;
     if (s->used == TIKU_IPC_QUEUE_DEPTH) { s->drops++; return TIKU_IPC_AGAIN; }
     s->queue[(s->head + s->used) % TIKU_IPC_QUEUE_DEPTH] = *message;
     s->used++;
@@ -330,6 +354,7 @@ tiku_ipc_err_t tiku_ipc_deliver(uint16_t e, uint32_t session,
     tiku_atomic_enter();
     if (!session || session != endpoints[e].session) {
         endpoints[e].stale++;
+        status_moved = 1;
         tiku_atomic_exit();
         return TIKU_IPC_INVALID;
     }
@@ -353,12 +378,16 @@ tiku_ipc_err_t tiku_ipc_send(tiku_ipc_endpoint_t h,
         if (config[e].ops->send == NULL) return TIKU_IPC_UNSUPPORTED;
         result = config[e].ops->send(config[e].context, (uint16_t)e,
                                     endpoints[e].session, data, length);
+        backend_called((unsigned)e);
     } else {
         unsigned peer = config[e].peer;
         result = tiku_ipc_deliver((uint16_t)peer, endpoints[peer].session,
                                   data, length);
     }
-    if (result == TIKU_IPC_OK) endpoints[e].sent++;
+    if (result == TIKU_IPC_OK) {
+        endpoints[e].sent++;
+        status_moved = 1;
+    }
     return result;
 }
 
@@ -374,6 +403,7 @@ tiku_ipc_err_t tiku_ipc_receive(tiku_ipc_endpoint_t h, tiku_ipc_received_t *out)
     s->head = (uint16_t)((s->head + 1u) % TIKU_IPC_QUEUE_DEPTH);
     s->used--;
     s->delivered++;
+    status_moved = 1;
     if (out->is_buffer) {
         int t = submission_get(out->submission);
         if (t < 0 || submissions[t].state != LOCAL_QUEUED) {
@@ -427,6 +457,7 @@ tiku_ipc_err_t tiku_ipc_submit(tiku_ipc_endpoint_t h, tiku_ipc_buffer_t buffer,
     submissions[i].deadline = (tiku_clock_time_t)(tiku_clock_time() + timeout);
     submissions[i].state = WAITING;
     endpoints[e].sent++;
+    status_moved = 1;
     *out = submissions[i].transfer.submission;
     timer_dirty = 1;
     wake_kernel();
@@ -574,6 +605,7 @@ tiku_ipc_err_t tiku_ipc_peer_reset(uint16_t e)
         endpoints[i].session = endpoints[i].session == UINT32_MAX
                                ? 0 : endpoints[i].session + 1u;
         endpoints[i].head = endpoints[i].used = 0;
+        status_moved = 1;
         for (t = 0; t < TIKU_IPC_SUBMISSIONS_MAX; t++) {
             if (submissions[t].endpoint == i &&
                 submissions[t].state != FREE && submissions[t].state != TERMINAL) {
@@ -598,6 +630,7 @@ tiku_ipc_err_t tiku_ipc_reset(uint16_t e)
     if (!ops || !ops->reset || ops->reset_scope == TIKU_IPC_RESET_NONE)
         return TIKU_IPC_UNSUPPORTED;
     result = ops->reset(config[e].context, e);
+    status_moved = 1;
     if (result == TIKU_IPC_OK) {
         if (ops->reset_scope == TIKU_IPC_RESET_ENDPOINT) {
             unsigned t;
@@ -636,6 +669,7 @@ tiku_ipc_err_t tiku_ipc_control_bind(uint16_t e, tiku_ipc_control_fn call, void 
     if (!initialized || TIKU_THIS() || e >= endpoint_count || !call || endpoints[e].control)
         return TIKU_IPC_INVALID;
     endpoints[e].control = call;
+    status_moved = 1;
     endpoints[e].control_context = context;
     return TIKU_IPC_OK;
 }
@@ -645,6 +679,7 @@ tiku_ipc_err_t tiku_ipc_control(uint16_t e, uint16_t operation, tiku_ipc_control
     TIKU_MEM_KERNEL_ONLY(TIKU_IPC_INVALID);
     if (!initialized || e >= endpoint_count || !request || pumping) return TIKU_IPC_INVALID;
     if (!endpoints[e].control) return TIKU_IPC_UNSUPPORTED;
+    backend_called(e);
     return endpoints[e].control(endpoints[e].control_context,operation,request);
 }
 
@@ -652,6 +687,7 @@ tiku_ipc_err_t tiku_ipc_control(uint16_t e, uint16_t operation, tiku_ipc_control
 static void purge_ticket(tiku_ipc_submission_t ticket)
 {
     unsigned e, i;
+    status_moved = 1;
     for (e = 0; e < endpoint_count; e++) {
         endpoint_state_t *s = &endpoints[e];
         uint16_t kept = 0;
@@ -705,10 +741,13 @@ static void service_submission(unsigned t)
             purge_ticket(s->transfer.submission);
             tiku_atomic_exit();
         }
-        if (s->state == ACTIVE && config[e].ops && config[e].ops->quiesce)
+        if (s->state == ACTIVE && config[e].ops && config[e].ops->quiesce) {
             quiescent = config[e].ops->quiesce(config[e].context, (uint16_t)e,
                                               &s->transfer);
+            backend_called(e);
+        }
         endpoints[e].cancelled++;
+        status_moved = 1;
         finalize(t, quiescent);
         return;
     }
@@ -720,6 +759,7 @@ static void service_submission(unsigned t)
             s->state = ACTIVE;
             result = config[e].ops->start(config[e].context, (uint16_t)e,
                                            &s->transfer);
+            backend_called(e);
             if (result == TIKU_IPC_AGAIN) {
                 s->state = WAITING;
                 s->retry_due = (tiku_clock_time_t)(tiku_clock_time() + 1u);
@@ -797,6 +837,7 @@ void tiku_ipc_progress(uint16_t budget)
         if (s->cleanup) {
             s->head = s->used = 0;
             s->cleanup = 0;
+            status_moved = 1;
             for (unsigned t = 0; t < TIKU_IPC_SUBMISSIONS_MAX; t++) {
                 if ((submissions[t].endpoint == i ||
                     (!config[submissions[t].endpoint].ops &&
@@ -820,8 +861,10 @@ void tiku_ipc_progress(uint16_t budget)
         if (endpoints[e].service_armed &&
             !TIKU_CLOCK_LT(tiku_clock_time(), endpoints[e].service_due)) {
             endpoints[e].service_armed = 0;
-            if (config[e].ops && config[e].ops->progress)
+            if (config[e].ops && config[e].ops->progress) {
                 config[e].ops->progress(config[e].context, (uint16_t)e, budget);
+                backend_called(e);
+            }
             timer_dirty = 1;
         }
     }
@@ -831,14 +874,18 @@ void tiku_ipc_progress(uint16_t budget)
         if (notices[i].owner != NULL && !notices[i].queued && !notices[i].inside &&
             eligible(notices[i].owner, notices[i].instance) &&
             process_ready(notices[i].owner, notices[i].instance)) {
-            if (tiku_process_post(notices[i].owner, TIKU_EVENT_IPC, NULL))
+            if (tiku_process_post(notices[i].owner, TIKU_EVENT_IPC, NULL)) {
                 notices[i].queued = 1;
-            else wake_kernel();
+                status_moved = 1;
+            } else wake_kernel();
         }
     }
     rearm_timer();
     tiku_atomic_exit();
-    if (status_observer) status_observer(status_observer_context);
+    if (status_observer && status_moved) {
+        status_moved = 0;
+        status_observer(status_observer_context);
+    }
     pumping = 0;
 }
 

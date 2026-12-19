@@ -138,8 +138,13 @@ sample its cycle counter.
 
 `/sys/ipc/<name>/` has eight files: `state`, `caps`, `queue`, `credits`,
 `counters`, `buffers`, `transport` and `reset`. Boot builds stable nodes so
-VFS watches retain their identities. Progress compares status snapshots and
-notifies its observable files when an endpoint snapshot changes. `TIKU_IPC_VFS_NODES_MAX` bounds the complete tree,
+VFS watches retain their identities. A progress pass that follows a change
+to what an endpoint's status reports compares status snapshots and notifies
+the observable files of each endpoint whose snapshot changed; a pass after no
+change compares nothing.  The core marks its own changes, a backend that sets
+`reports_status` marks its own through `tiku_ipc_status_moved()` (the wire
+does), and a call into any other backend counts as a change.
+`TIKU_IPC_VFS_NODES_MAX` bounds the complete tree,
 including intermediate directories. Insufficient capacity returns `E2BIG`
 before publication. The default is `1 + 10 * TIKU_IPC_ENDPOINTS_MAX`; the P4
 firmware profile selects 40 nodes and permits an explicit override.

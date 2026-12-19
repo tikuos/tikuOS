@@ -75,11 +75,22 @@ static int emit(tiku_ipc_wire_t *c, uint8_t kind, uint32_t id, uint16_t offset,
     return sent;
 }
 static void response(tiku_ipc_wire_t *c, const uint8_t *p);
+/** @brief Tell the core when what status() reports has changed since the last
+ *         report: the counters only rise, so their sum moves with any one. */
+static void report(tiku_ipc_wire_t *c)
+{
+    uint32_t counts = c->bad + c->stale + c->duplicate + c->failed;
+    uint32_t shape = (uint32_t)c->ready | (uint32_t)c->peer_directions << 1 |
+                     (uint32_t)c->peer_message << 3 | (uint32_t)c->peer_buffer << 16;
+    if (counts == c->shown_counts && shape == c->shown_shape) return;
+    c->shown_counts = counts;
+    c->shown_shape = shape;
+    tiku_ipc_status_moved();
+}
 /** @brief Reserve control and each bulk lane's separate receive frame; a
  *         copied message's acknowledgement is applied at once and takes none. */
-static void receive(void *context, uint8_t *frame, size_t length)
+static void take(tiku_ipc_wire_t *c, uint8_t *frame, size_t length)
 {
-    tiku_ipc_wire_t *c = context;
     uint32_t id;
     unsigned lane;
     if (length < TIKU_IPC_WIRE_HEADER || length > c->frame_size ||
@@ -104,6 +115,12 @@ static void receive(void *context, uint8_t *frame, size_t length)
     memcpy(c->inbox[lane].data, frame, length);
     c->inbox[lane].length = (uint16_t)length;
     (void)tiku_ipc_service_at(c->endpoint, 0);
+}
+/** @brief A frame from the link: taken, then any change reported. */
+static void receive(void *context, uint8_t *frame, size_t length)
+{
+    take(context, frame, length);
+    report(context);
 }
 /** @brief Invalidate local work while fencing all later private copy-out. */
 static void lose(tiku_ipc_wire_t *c)
@@ -396,6 +413,7 @@ void tiku_ipc_wire_pump(tiku_ipc_wire_t *c, uint16_t budget)
             RETRY_TICKS+carry(c,amount)));
         if (!sent) c->client_cursor = (uint8_t)((i + 1u) % 2u);
     }
+    report(c);
     (void)tiku_ipc_service_at(c->endpoint,next_pass(c));
 }
 
@@ -489,7 +507,8 @@ static void status(void *context, tiku_ipc_status_t *out)
 const tiku_ipc_backend_ops_t tiku_ipc_wire_ops = {
     .send = send, .start = start, .progress = progress, .quiesce = quiesce,
     .max_message = 64, .max_buffer = TIKU_IPC_WIRE_BLOCK,
-    .status = status, .reset = reset, .reset_scope = TIKU_IPC_RESET_CONNECTION
+    .status = status, .reset = reset, .reset_scope = TIKU_IPC_RESET_CONNECTION,
+    .reports_status = 1
 };
 
 tiku_ipc_err_t tiku_ipc_wire_init(tiku_ipc_wire_t *c, tiku_link_t *link,
@@ -503,6 +522,7 @@ tiku_ipc_err_t tiku_ipc_wire_init(tiku_ipc_wire_t *c, tiku_link_t *link,
     c->link = link; c->name = name; c->endpoint = endpoint;
     c->epoch = epoch; c->frame_size = frame_size; c->sink = sink;
     c->rest = 0;
+    c->shown_counts = c->shown_shape = 0;
     c->initialized = 1;
     tiku_link_on_recv(link,receive,c);
     (void)tiku_ipc_service_at(endpoint,0);
