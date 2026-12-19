@@ -256,12 +256,13 @@ tiku_uart_link_errors(void)
     return link_errors;
 }
 
-void
+int
 tiku_uart_link_on_event(void (*hook)(void), uint8_t end)
 {
     link_hook = (void (*)(void))0;
     link_end = end;
     link_hook = hook;
+    return 1;
 }
 
 int
@@ -333,11 +334,12 @@ tiku_uart_link_errors(void)
     return 0u;
 }
 
-void
+int
 tiku_uart_link_on_event(void (*hook)(void), uint8_t end)
 {
     (void)hook;
     (void)end;
+    return 0;
 }
 
 int

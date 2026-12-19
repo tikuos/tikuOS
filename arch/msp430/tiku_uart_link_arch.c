@@ -237,11 +237,12 @@ tiku_uart_link_errors(void)
 
 /* The DMA takes each received byte with no interrupt, so nothing here calls
  * a hook: the link is read on the tick. */
-void
+int
 tiku_uart_link_on_event(void (*hook)(void), uint8_t end)
 {
     (void)hook;
     (void)end;
+    return 0;
 }
 
 int
@@ -299,11 +300,12 @@ tiku_uart_link_errors(void)
     return 0u;
 }
 
-void
+int
 tiku_uart_link_on_event(void (*hook)(void), uint8_t end)
 {
     (void)hook;
     (void)end;
+    return 0;
 }
 
 int

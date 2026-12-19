@@ -241,8 +241,12 @@ wire_bind(void *context, uint16_t first_endpoint)
     w->first_endpoint = first_endpoint;
     w->waiting_since = tiku_clock_time();
     w->bound = 1u;
-    if (w->board->attend != 0) {
-        w->board->attend(first_endpoint);
+    /* A medium whose interrupt requests service when a frame is in and when
+     * a write has gone needs no pass a tick to be read and written. */
+    if (w->board->attend != 0 && w->board->attend(first_endpoint) != 0u) {
+        for (i = 0; i < p->service_count; i++) {
+            tiku_ipc_wire_rest(&w->wire[i], TIKU_PEER_WIRE_REST);
+        }
     }
     if (wire_powered(w) != 0u) {
         return wire_carrier(w, 1u);

@@ -86,6 +86,7 @@ typedef struct {
     uint32_t control_seen;
     tiku_ipc_err_t control_result;
     uint32_t rate;
+    tiku_clock_time_t rest;
 } tiku_ipc_wire_t;
 
 /**
@@ -105,6 +106,14 @@ tiku_ipc_err_t tiku_ipc_wire_init(tiku_ipc_wire_t *context, tiku_link_t *link,
  * fixed waits, for a carrier that moves a frame within a clock tick.
  */
 void tiku_ipc_wire_rate(tiku_ipc_wire_t *context, uint32_t rate);
+/**
+ * @brief Let a session wait up to @p ticks between passes while it has no
+ *        frame to send, answer or retry.
+ * @note For a carrier that requests the endpoint's service when a frame
+ * arrives and when a write has been sent.  0, the value after init, keeps a
+ * pass every tick.
+ */
+void tiku_ipc_wire_rest(tiku_ipc_wire_t *context, tiku_clock_time_t ticks);
 /** @brief Service a peer with no local submissions; budget bounds frame handling. */
 void tiku_ipc_wire_pump(tiku_ipc_wire_t *context, uint16_t budget);
 extern const tiku_ipc_backend_ops_t tiku_ipc_wire_ops;

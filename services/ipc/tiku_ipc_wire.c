@@ -314,6 +314,36 @@ void tiku_ipc_wire_rate(tiku_ipc_wire_t *c, uint32_t rate)
     if (c) c->rate = rate;
 }
 
+void tiku_ipc_wire_rest(tiku_ipc_wire_t *c, tiku_clock_time_t ticks)
+{
+    if (c) c->rest = ticks;
+}
+
+/** @brief The lesser of @p wait and the ticks from @p now until @p at, which
+ *         is at least one. */
+static tiku_clock_time_t sooner(tiku_clock_time_t now, tiku_clock_time_t at,
+                                tiku_clock_time_t wait)
+{
+    tiku_clock_time_t left = TIKU_CLOCK_LT(now,at) ? (tiku_clock_time_t)(at-now) : 1u;
+    return left < wait ? left : wait;
+}
+
+/** @brief Ticks until a session's next pass: one while a frame waits in an
+ *         inbox or a hello wants its answer, else its next hello or resend,
+ *         at most its rest. */
+static tiku_clock_time_t next_pass(const tiku_ipc_wire_t *c)
+{
+    tiku_clock_time_t now = tiku_clock_time();
+    tiku_clock_time_t wait = c->rest > 1u ? c->rest : 1u;
+    if (c->hello_reply || c->inbox[0].length || c->inbox[1].length ||
+        c->inbox[2].length) return 1u;
+    if (!c->ready) return sooner(now,c->hello_at,wait);
+    if (c->control.busy) wait = sooner(now,c->control.retry,wait);
+    for (unsigned i = 0; i < 2; i++)
+        if (c->client[i].busy) wait = sooner(now,c->client[i].retry,wait);
+    return wait;
+}
+
 void tiku_ipc_wire_pump(tiku_ipc_wire_t *c, uint16_t budget)
 {
     tiku_clock_time_t now = tiku_clock_time();
@@ -366,7 +396,7 @@ void tiku_ipc_wire_pump(tiku_ipc_wire_t *c, uint16_t budget)
             RETRY_TICKS+carry(c,amount)));
         if (!sent) c->client_cursor = (uint8_t)((i + 1u) % 2u);
     }
-    (void)tiku_ipc_service_at(c->endpoint,1);
+    (void)tiku_ipc_service_at(c->endpoint,next_pass(c));
 }
 
 /** @brief Start a loan only after peer limits and direction are negotiated. */
@@ -472,6 +502,7 @@ tiku_ipc_err_t tiku_ipc_wire_init(tiku_ipc_wire_t *c, tiku_link_t *link,
         endpoint >= tiku_ipc_endpoint_count()) return TIKU_IPC_INVALID;
     c->link = link; c->name = name; c->endpoint = endpoint;
     c->epoch = epoch; c->frame_size = frame_size; c->sink = sink;
+    c->rest = 0;
     c->initialized = 1;
     tiku_link_on_recv(link,receive,c);
     (void)tiku_ipc_service_at(endpoint,0);

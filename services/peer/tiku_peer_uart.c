@@ -75,11 +75,14 @@ peer_uart_event(void)
     (void)tiku_ipc_service_at(peer_endpoint, 0);
 }
 
-void
+uint8_t
 tiku_peer_uart_attend(uint16_t endpoint)
 {
+    int hooked;
+
     peer_endpoint = endpoint;
-    tiku_uart_link_on_event(peer_uart_event, 0xC0u);
+    hooked = tiku_uart_link_on_event(peer_uart_event, 0xC0u);
+    return (uint8_t)(hooked != 0);
 }
 
 int

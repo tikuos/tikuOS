@@ -54,6 +54,13 @@ time that frame, its answer and one frame of the peer's take at that speed,
 four seconds at most, and the copied message's deadline grows by twice that
 time. A session with no rate set keeps the fixed waits.
 
+A session's pass reads and writes its link, and it asks for the next pass a
+tick later.  `tiku_ipc_wire_rest()` lets it wait longer, up to the ticks
+given, while it holds no frame to deliver or answer: the next pass then
+comes at its next resend or hello, or at the rest.  The rest is for a carrier
+that requests the endpoint's service itself when a frame arrives and when a
+write has gone.
+
 Copied messages occupy one frame, so their usable limit also fits both frame
 payload capacities. An 80-byte frame carries at most 40 copied bytes. Peer
 advertisements exceeding their own frame capacity are refused before binding.

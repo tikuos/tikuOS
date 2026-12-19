@@ -29,6 +29,12 @@
 #define TIKU_PEER_WIRE_SERVICES  3u
 #endif
 
+/** @brief Ticks a session waits between passes with nothing to send or
+ *         retry, on a medium whose interrupt requests its service. */
+#ifndef TIKU_PEER_WIRE_REST
+#define TIKU_PEER_WIRE_REST  TIKU_CLOCK_SECOND
+#endif
+
 /**
  * @brief What the board supplies for one wire peer.
  *
@@ -43,8 +49,9 @@ typedef struct {
     int          (*reset)(void);
     uint8_t      (*powered)(void);
     /** Called at bind with the peer's first endpoint, for a medium whose
-     *  interrupt requests that endpoint's service; NULL: none. */
-    void         (*attend)(uint16_t first_endpoint);
+     *  interrupt requests that endpoint's service: 1 if it will, else 0;
+     *  NULL: none. */
+    uint8_t      (*attend)(uint16_t first_endpoint);
     /** Check (apply 0) or set (1) the medium's speed in bits a second: 0,
      *  1 while it is still sending, -1 for no setting; NULL: fixed. */
     int          (*speed)(uint32_t bits, uint8_t apply);
@@ -106,8 +113,9 @@ tiku_link_t *tiku_peer_uart_link(void);
 int tiku_peer_uart_carrier(uint8_t up);
 
 /** @brief Have the link UART's interrupt request service of @p endpoint when
- *         a frame's last byte is in and when a write has been sent. */
-void tiku_peer_uart_attend(uint16_t endpoint);
+ *         a frame's last byte is in and when a write has been sent.
+ *  @return 1, or 0 from a port whose UART has no such interrupt */
+uint8_t tiku_peer_uart_attend(uint16_t endpoint);
 
 /** @brief The board's speed call on the link UART: the board's speed member
  *         of tiku_peer_wire_board_t; it waits for frames the link holds. */

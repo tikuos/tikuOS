@@ -108,9 +108,11 @@ endpoint (`attend`).  With the link UART it registers a hook
 (`tiku_uart_link_on_event()`): on the nRF54L and the Apollo510 the UART's
 interrupt requests that endpoint's service when a frame's last byte is in
 and when a write has been sent, and the session's pass then reads and writes
-the link.  The
-MSP430's link UART has no such interrupt and is read on the tick; its
-console line wakes its own reader when a burst has landed.
+the link.  There each session rests `TIKU_PEER_WIRE_REST` ticks (a second)
+between passes while it has nothing to send, answer or retry, so an idle
+peer link does not wake the processor every tick.  The MSP430's link UART
+has no such interrupt and is read on the tick; its console line wakes its
+own reader when a burst has landed.
 
 ## The link's speed
 
