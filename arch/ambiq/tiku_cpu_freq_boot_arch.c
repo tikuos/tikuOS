@@ -64,6 +64,8 @@ static unsigned long tiku_ambiq_core_hz(void) {
  * domain, the OTP reader, the M55 trace unit, and the TPIU trace port with
  * its clock and the ETB, which the boot loader leaves on (DBGCTRL 0x4103 on
  * the TikuComputer-Apollo, whose idle current falls 0.08 mA with them off).
+ * It also clears PWRENDBG, the software request for the debug domain; a
+ * debugger's own power-up request still powers the domain.
  * Each user powers its block up itself:
  *   - OTP:    hp_trims_load() and tiku_cpu_freq_ambiq_hp_probe() raise
  *             PWRENOTP around their INFO1 reads and restore it after.
@@ -79,8 +81,8 @@ static unsigned long tiku_ambiq_core_hz(void) {
 #endif
 
 /**
- * @brief Power down the trace unit, TPIU, ETB, CryptoCell and OTP reader;
- *        does nothing when TIKU_AMBIQ_BOOT_TIDY is 0.
+ * @brief Power down the trace unit, TPIU, ETB, CryptoCell and OTP reader and
+ *        release the debug domain; nothing when TIKU_AMBIQ_BOOT_TIDY is 0.
  */
 static void tiku_ambiq_boot_tidy(void) {
 #if (TIKU_AMBIQ_BOOT_TIDY + 0)
@@ -92,6 +94,7 @@ static void tiku_ambiq_boot_tidy(void) {
     MCUCTRL->DBGCTRL_b.DBGETBENABLE = 0u;              /* ETB        */
     PWRCTRL->DEVPWREN_b.PWRENCRYPTO = 0u;              /* CryptoCell */
     PWRCTRL->DEVPWREN_b.PWRENOTP    = 0u;              /* OTP reader */
+    PWRCTRL->DEVPWREN_b.PWRENDBG    = 0u;              /* debug      */
     __DSB();
 #endif
 }
