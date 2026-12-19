@@ -7,9 +7,9 @@
  *
  * tiku_trng_arch.c - Ambiq CryptoCell-312 TRNG driver.
  *
- * A ring oscillator is sampled until 192 whitened bits fill the EHR.  A failed
- * health test re-arms and retries; a source that never fills returns
- * TIKU_TRNG_ERR_TIMEOUT.  A collection powers the CRYPTO domain if it is off.
+ * A ring oscillator is sampled until 192 whitened bits fill the EHR; a failed
+ * health test re-arms.  A collection powers the CRYPTO domain, and on the
+ * Apollo510 the read that collected powers it down before it returns.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -46,6 +46,7 @@
 #define TRNG_CACHE_WORDS     6u          /* EHR_DATA[0..5]                   */
 #define TRNG_SPIN_LIMIT      4000000ul   /* EHRVALID polls per re-arm        */
 #define TRNG_MAX_RETRIES     16u         /* health-test re-arm attempts      */
+#define TRNG_PWRDN_SPIN      20000ul     /* idle / ready polls at power-down */
 
 /* RNGISR bits this driver acts on. */
 #define RNG_ISR_EHR_VALID    (1ul << 0)
@@ -122,15 +123,49 @@ static int trng_collect(void)
     return TIKU_TRNG_ERR_TIMEOUT;
 }
 
-int tiku_trng_arch_read_u32(uint32_t *out)
+#if defined(TIKU_DEVICE_APOLLO510) || defined(TIKU_DEVICE_APOLLO510B)
+/**
+ * @brief Power the CRYPTO domain down, in the AmbiqSuite order: wait for the
+ *        CryptoCell to go idle, set HOSTPOWERDOWN, wait for
+ *        CRYPTOPWRDOWREADY, then clear PWRENCRYPTO.
+ *
+ * A powered CryptoCell adds about 0.5 mA to the Apollo510's idle current.
+ * When CRYPTOPWRDOWREADY does not rise within TRNG_PWRDN_SPIN polls the
+ * domain stays on.
+ */
+static void trng_power_down(void)
 {
-    if (out == (uint32_t *)0) {
-        return TIKU_TRNG_ERR_INVALID;
+    volatile uint32_t spin = 0;
+
+    while (CRYPTO->HOSTCCISIDLE_b.HOSTCCISIDLE == 0u &&
+           ++spin < TRNG_PWRDN_SPIN) {
     }
+    CRYPTO->HOSTPOWERDOWN_b.HOSTPOWERDOWN = 1u;
+    spin = 0;
+    while (MCUCTRL->MRAMCRYPTOPWRCTRL_b.CRYPTOPWRDOWREADY == 0u) {
+        if (++spin >= TRNG_PWRDN_SPIN) {
+            return;
+        }
+    }
+    PWRCTRL->DEVPWREN_b.PWRENCRYPTO = 0u;
+}
+#define TRNG_POWER_DOWN() trng_power_down()
+#else
+/* The Apollo4 keeps the domain on. */
+#define TRNG_POWER_DOWN() do { } while (0)
+#endif
+
+/**
+ * @brief Take the next cached word into @p out, collecting first when the
+ *        cache is empty; sets @p collected once a collection has run.
+ */
+static int trng_word(uint32_t *out, uint8_t *collected)
+{
     if (trng_have == 0u) {
         int rc;
 
         tiku_trng_arch_init();
+        *collected = 1u;
         rc = trng_collect();
         if (rc != TIKU_TRNG_OK) {
             return rc;
@@ -140,9 +175,26 @@ int tiku_trng_arch_read_u32(uint32_t *out)
     return TIKU_TRNG_OK;
 }
 
+int tiku_trng_arch_read_u32(uint32_t *out)
+{
+    uint8_t collected = 0u;
+    int rc;
+
+    if (out == (uint32_t *)0) {
+        return TIKU_TRNG_ERR_INVALID;
+    }
+    rc = trng_word(out, &collected);
+    if (collected) {
+        TRNG_POWER_DOWN();
+    }
+    return rc;
+}
+
 int tiku_trng_arch_read_bytes(uint8_t *buf, size_t len)
 {
     size_t i = 0u;
+    uint8_t collected = 0u;
+    int rc = TIKU_TRNG_OK;
 
     if (buf == (uint8_t *)0 && len != 0u) {
         return TIKU_TRNG_ERR_INVALID;
@@ -150,13 +202,17 @@ int tiku_trng_arch_read_bytes(uint8_t *buf, size_t len)
     while (i < len) {
         uint32_t w;
         unsigned k;
-        int rc = tiku_trng_arch_read_u32(&w);
+
+        rc = trng_word(&w, &collected);
         if (rc != TIKU_TRNG_OK) {
-            return rc;
+            break;
         }
         for (k = 0u; k < 4u && i < len; k++) {
             buf[i++] = (uint8_t)(w >> (8u * k));
         }
     }
-    return TIKU_TRNG_OK;
+    if (collected) {
+        TRNG_POWER_DOWN();
+    }
+    return rc;
 }

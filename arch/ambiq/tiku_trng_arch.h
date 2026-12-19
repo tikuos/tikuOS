@@ -38,9 +38,9 @@ void tiku_trng_arch_init(void);
 /**
  * @brief Block until a 32-bit random word is available; store it in @p out.
  *
- * The fast path returns the next word from the 6-word software cache the
- * hardware already filled; the slow path re-arms the ring-oscillator source and
- * spins on EHR_VALID for a bounded budget, re-arming on a health-test failure.
+ * The fast path returns the next of the 6 cached words; the slow path spins on
+ * EHR_VALID for a bounded budget, re-arming on a health-test failure, and on
+ * the Apollo510 powers the CRYPTO domain down before it returns.
  *
  * @param out  Where to store the random word. Must not be NULL.
  * @return TIKU_TRNG_OK; TIKU_TRNG_ERR_INVALID for a NULL @p out;
@@ -51,8 +51,9 @@ int tiku_trng_arch_read_u32(uint32_t *out);
 /**
  * @brief Fill a byte buffer with `len` cryptographically random bytes.
  *
- * Takes one tiku_trng_arch_read_u32() word per 4 bytes, low byte first.  On
- * TIKU_TRNG_ERR_TIMEOUT the buffer may be partly written.
+ * One cached word per 4 bytes, low byte first; on the Apollo510 the CRYPTO
+ * domain stays powered across the call's collections and goes down before it
+ * returns.  On TIKU_TRNG_ERR_TIMEOUT the buffer may be partly written.
  *
  * @param buf  Destination buffer.
  * @param len  Number of bytes to write.

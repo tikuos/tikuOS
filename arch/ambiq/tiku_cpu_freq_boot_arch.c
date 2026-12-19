@@ -60,28 +60,36 @@ static unsigned long tiku_ambiq_core_hz(void) {
 }
 
 /*
- * The boot tidy powers down blocks the SBL leaves on and an idle image does
- * not use: the CryptoCell domain, the OTP reader and the M55 trace unit.
+ * The boot tidy powers down blocks an idle image does not use: the CryptoCell
+ * domain, the OTP reader, the M55 trace unit, and the TPIU trace port with
+ * its clock and the ETB, which the boot loader leaves on (DBGCTRL 0x4103 on
+ * the TikuComputer-Apollo, whose idle current falls 0.08 mA with them off).
  * Each user powers its block up itself:
  *   - OTP:    hp_trims_load() and tiku_cpu_freq_ambiq_hp_probe() raise
  *             PWRENOTP around their INFO1 reads and restore it after.
  *   - crypto: tiku_trng_arch_init() raises PWRENCRYPTO and waits PWRSTCRYPTO.
  *   - trace:  every DWT user sets DEMCR.TRCENA before reading CYCCNT.
+ *   - TPIU and ETB: no tikuOS code uses them.
  * The boot ROM and the upper MRAM bank stay powered: MRAM writes go through
  * the boot ROM, so powering them down faults the next NVM write.
- * TIKU_AMBIQ_BOOT_TIDY=0 leaves all three blocks on.
+ * TIKU_AMBIQ_BOOT_TIDY=0 leaves all of these blocks on.
  */
 #ifndef TIKU_AMBIQ_BOOT_TIDY
 #define TIKU_AMBIQ_BOOT_TIDY 1
 #endif
 
 /**
- * @brief Power down the trace unit, CryptoCell and OTP reader; does nothing
- *        when TIKU_AMBIQ_BOOT_TIDY is 0.
+ * @brief Power down the trace unit, TPIU, ETB, CryptoCell and OTP reader;
+ *        does nothing when TIKU_AMBIQ_BOOT_TIDY is 0.
  */
 static void tiku_ambiq_boot_tidy(void) {
 #if (TIKU_AMBIQ_BOOT_TIDY + 0)
     CoreDebug->DEMCR &= ~CoreDebug_DEMCR_TRCENA_Msk;   /* trace unit */
+    MCUCTRL->DBGCTRL_b.DBGTPIUTRACEENABLE =
+        MCUCTRL_DBGCTRL_DBGTPIUTRACEENABLE_DIS;        /* TPIU       */
+    MCUCTRL->DBGCTRL_b.DBGTPIUCLKSEL =
+        MCUCTRL_DBGCTRL_DBGTPIUCLKSEL_OFF;             /* its clock  */
+    MCUCTRL->DBGCTRL_b.DBGETBENABLE = 0u;              /* ETB        */
     PWRCTRL->DEVPWREN_b.PWRENCRYPTO = 0u;              /* CryptoCell */
     PWRCTRL->DEVPWREN_b.PWRENOTP    = 0u;              /* OTP reader */
     __DSB();
