@@ -400,10 +400,13 @@ static int hp_simobuck_enable(void) {
 
     MCUCTRL->SIMOBUCK15_b.TRIMLATCHOVER = 1u;
 
-    MCUCTRL->SIMOBUCK0_b.VDDCRXCOMPEN   = 1u;
-    MCUCTRL->SIMOBUCK0_b.VDDFRXCOMPEN   = 1u;
-    MCUCTRL->SIMOBUCK0_b.VDDSRXCOMPEN   = 1u;
-    MCUCTRL->SIMOBUCK0_b.VDDCLVRXCOMPEN = 1u;
+    /* SIMOBUCK0 reads back as zero, so the four compensation enables go in
+     * one write: field by field, each write clears the ones before it, and a
+     * core in deep-sleep retention then never wakes. */
+    MCUCTRL->SIMOBUCK0 |= MCUCTRL_SIMOBUCK0_VDDCRXCOMPEN_Msk |
+                          MCUCTRL_SIMOBUCK0_VDDFRXCOMPEN_Msk |
+                          MCUCTRL_SIMOBUCK0_VDDSRXCOMPEN_Msk |
+                          MCUCTRL_SIMOBUCK0_VDDCLVRXCOMPEN_Msk;
 
     /* Enable the buck. */
     PWRCTRL->VRCTRL_b.SIMOBUCKEN = 1u;
