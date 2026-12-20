@@ -77,8 +77,16 @@ peer_link(void)
                                   peer_console_frame,
                                   sizeof(peer_console_frame));
 }
+/** @brief The console's pump hands each of the peer's frames to its session,
+ *         and the console link holds no write for a later pass.  @return 1 */
+static uint8_t
+peer_console_attend(uint16_t first_endpoint)
+{
+    (void)first_endpoint;
+    return 1u;
+}
 #define PEER_CARRIER       0
-#define PEER_ATTEND        0
+#define PEER_ATTEND        peer_console_attend
 #define PEER_SPEED         0
 #define PEER_HEARD         0
 #define PEER_FIRST_SPEED   0u

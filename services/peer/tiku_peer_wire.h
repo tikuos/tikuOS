@@ -48,9 +48,9 @@ typedef struct {
     int          (*power)(uint8_t on);
     int          (*reset)(void);
     uint8_t      (*powered)(void);
-    /** Called at bind with the peer's first endpoint, for a medium whose
-     *  interrupt requests that endpoint's service: 1 if it will, else 0;
-     *  NULL: none. */
+    /** Called at bind with the peer's first endpoint, or NULL: 1 for a medium
+     *  that serves the sessions with no pass a tick (an interrupt requests
+     *  the endpoint's service, or a pump hands them their frames), else 0. */
     uint8_t      (*attend)(uint16_t first_endpoint);
     /** Check (apply 0) or set (1) the medium's speed in bits a second: 0,
      *  1 while it is still sending, -1 for no setting; NULL: fixed. */

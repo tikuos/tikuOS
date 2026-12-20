@@ -111,8 +111,9 @@ and when a write has been sent, and the session's pass then reads and writes
 the link.  There each session rests `TIKU_PEER_WIRE_REST` ticks (a second)
 between passes while it has nothing to send, answer or retry, so an idle
 peer link does not wake the processor every tick.  The MSP430's link UART
-has no such interrupt and is read on the tick; its console line wakes its
-own reader when a burst has landed.
+has no such interrupt and is read on the tick.  On the console line
+(`TIKU_PEER_ON_CONSOLE`) the console's pump hands each frame to its session,
+woken by the UART when a burst has landed, so the sessions rest there too.
 
 ## The link's speed
 
