@@ -50,6 +50,12 @@ int      tiku_uart_getc(void);
 void     tiku_uart_rx_hook(void (*fn)(void));
 #endif
 
+#if (TIKU_CONSOLE_RTT + 0)
+/** @brief 1 while a debugger is attached (DHCSR.C_DEBUGEN), the only writer
+ *         of the RTT console's input, else 0. */
+uint8_t  tiku_uart_rx_attended(void);
+#endif
+
 /** @brief Bytes lost to a full ring or a hardware overrun since init or
  *         the last reset; saturates at 0xFFFF. */
 uint16_t tiku_uart_overrun_count(void);

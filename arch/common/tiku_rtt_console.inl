@@ -225,6 +225,13 @@ int tiku_uart_getc(void)
     return (int)c;
 }
 
+/* DHCSR sits at the same address on every Cortex-M; a debugger sets its
+ * C_DEBUGEN bit (bit 0) when it attaches. */
+uint8_t tiku_uart_rx_attended(void)
+{
+    return (uint8_t)((*(volatile const uint32_t *)0xE000EDF0u) & 1u);
+}
+
 /* The J-Link writes input only into free space, so none is lost and the
  * counters of the UARTE driver stay at zero. */
 uint16_t tiku_uart_overrun_count(void)

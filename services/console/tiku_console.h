@@ -218,6 +218,23 @@ uint8_t tiku_console_from_inject(void);
 /** @brief Install where pumped text goes; NULL discards it. */
 void tiku_console_set_text_sink(tiku_console_text_fn fn, void *ctx);
 
+struct tiku_process;
+
+/**
+ * @brief Poll @p p whenever text arrives for tiku_console_getc(), from the
+ *        wire or tiku_console_inject(); NULL stops it.
+ */
+void tiku_console_wake_on_text(struct tiku_process *p);
+
+/** @brief 1 while text arriving on the wire polls the process given to
+ *         tiku_console_wake_on_text() and no channel is registered, so it
+ *         need not poll the wire; else 0. */
+uint8_t tiku_console_text_wakes(void);
+
+/** @brief 0 while no byte can come down the wire, an RTT console with no
+ *         debugger attached, else 1. */
+uint8_t tiku_console_rx_possible(void);
+
 /**
  * @brief Drain the wire: frames to their channels, text to the sink, or
  *        dropped with none.

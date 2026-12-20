@@ -43,6 +43,19 @@ reports once a burst's last byte is in the ring, and at each start bit
 while the ring is half full.  The process sets the hook when it starts and
 clears it when it ends.
 
+## Waking the reader
+
+`tiku_console_wake_on_text()` names a process to poll when text arrives for
+`tiku_console_getc()`: text the pump queues, text `tiku_console_inject()`
+adds and, in a shell build without the `Console` process, each report of the
+UART's hook.  `tiku_console_text_wakes()` says whether the wire reports its
+text and carries no channel's frames, which the reader's drain serves too
+(and alone in a shell build without the `Console` process), so the reader
+can stop polling the wire;
+`tiku_console_rx_possible()` is
+0 on an RTT console while no debugger is attached (`DHCSR.C_DEBUGEN`, set by
+a J-Link when it attaches), since only a debugger writes RTT's input.
+
 ## Decoder rules that must not change
 
 - An END is a delimiter, never a toggle.

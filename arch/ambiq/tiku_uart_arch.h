@@ -99,6 +99,12 @@ uint8_t  tiku_uart_rx_ready(void);
  */
 int      tiku_uart_getc(void);
 
+#if (TIKU_CONSOLE_RTT + 0)
+/** @brief 1 while a debugger is attached (DHCSR.C_DEBUGEN), the only writer
+ *         of the RTT console's input, else 0. */
+uint8_t  tiku_uart_rx_attended(void);
+#endif
+
 /**
  * @brief Return the count of RX overrun events since tiku_uart_init() or
  *        tiku_uart_overrun_reset().

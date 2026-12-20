@@ -105,6 +105,28 @@ static struct {
     tiku_clock_time_t opened;
 } rx;
 
+/* The boot wire is a UART whose driver reports received bytes from an
+ * interrupt (RTT, the Serial/JTAG port and a USB-only console have none). */
+#if defined(TIKU_UART_HAS_RX_HOOK) && !defined(TIKU_CONSOLE_JTAG) && \
+    !defined(TIKU_CONSOLE_RTT) && \
+    !(defined(TIKU_CONSOLE_USB) && !defined(TIKU_CONSOLE_BOTH))
+#define CONSOLE_RX_HOOK 1
+#else
+#define CONSOLE_RX_HOOK 0
+#endif
+
+/** @brief The process polled when text arrives for tiku_console_getc(). */
+static struct tiku_process *text_waiter;
+
+/** @brief Poll the text waiter, if one is set. */
+static void
+text_wake(void)
+{
+    if (text_waiter != (struct tiku_process *)0) {
+        tiku_process_poll(text_waiter);
+    }
+}
+
 /*---------------------------------------------------------------------------*/
 /* THE PUMP WITHOUT A SHELL                                                  */
 /*---------------------------------------------------------------------------*/
@@ -123,18 +145,13 @@ TIKU_PROCESS(tiku_console_process, "Console");
 /* The wire is the UART and its driver reports received bytes from an
  * interrupt: the pump runs on that report, and the timer is what remains
  * for a wire a test installed or a byte the report missed. */
-#if defined(TIKU_UART_HAS_RX_HOOK) && !defined(TIKU_CONSOLE_JTAG) && \
-    !(defined(TIKU_CONSOLE_USB) && !defined(TIKU_CONSOLE_BOTH))
-#define CONSOLE_RX_HOOK 1
-
+#if CONSOLE_RX_HOOK
 /** @brief In an interrupt of the UART driver: bytes wait, so poll the pump. */
 static void
 rx_arrived(void)
 {
     tiku_process_poll(&tiku_console_process);
 }
-#else
-#define CONSOLE_RX_HOOK 0
 #endif
 
 /** @brief Whether anyone would take what the wire carries. */
@@ -236,6 +253,46 @@ tiku_console_pumping(void)
 }
 
 #endif
+
+void
+tiku_console_wake_on_text(struct tiku_process *p)
+{
+    text_waiter = p;
+#if CONSOLE_RX_HOOK && TIKU_SHELL_ENABLE && !CONSOLE_CARRIER
+    /* No pump of the console's own: the interrupt polls the reader. */
+    tiku_uart_rx_hook((p != (struct tiku_process *)0) ? text_wake
+                                                      : (void (*)(void))0);
+#endif
+}
+
+uint8_t
+tiku_console_text_wakes(void)
+{
+    /* A channel's frames keep the reader polling: its drain serves them
+     * too, and in a shell build without the console's pump only it does. */
+    if (!CONSOLE_RX_HOOK || wire != &boot_wire ||
+        text_waiter == (struct tiku_process *)0 || n_channels != 0u) {
+        return 0u;
+    }
+#if !TIKU_SHELL_ENABLE || CONSOLE_CARRIER
+    /* The pump queues the text and polls the waiter; it runs only while a
+     * channel or a text sink is registered. */
+    return tiku_console_pumping();
+#else
+    return 1u;
+#endif
+}
+
+uint8_t
+tiku_console_rx_possible(void)
+{
+#if defined(TIKU_CONSOLE_RTT)
+    /* Only a debugger writes RTT's down ring. */
+    return (wire == &boot_wire) ? tiku_uart_rx_attended() : 1u;
+#else
+    return 1u;
+#endif
+}
 
 /*---------------------------------------------------------------------------*/
 /* THE WIRE                                                                  */
@@ -728,6 +785,9 @@ tiku_console_inject(const uint8_t *bytes, size_t len)
 #endif
         inject_head = next;
     }
+    if (i != 0u) {
+        text_wake();
+    }
     return i;
 }
 
@@ -801,13 +861,19 @@ tiku_console_set_text_sink(tiku_console_text_fn fn, void *ctx)
 void
 tiku_console_pump(void)
 {
+    uint8_t queued = 0u;
+
     if (wire->getc == (int (*)(void))0) {
         return;
     }
     while (wire->rx_ready()) {
         int ch;
 #if TIKU_SHELL_ENABLE && CONSOLE_CARRIER
-        if (!text_fn && (uint16_t)((inject_head+1u)%INJECT_CAP) == inject_tail) break;
+        /* A full text ring stops the pump until the reader drains it. */
+        if (!text_fn && (uint16_t)((inject_head+1u)%INJECT_CAP) == inject_tail) {
+            queued = 1u;
+            break;
+        }
 #endif
         ch = wire->getc();
         if (ch < 0) break;
@@ -818,9 +884,13 @@ tiku_console_pump(void)
                 inject_ring[inject_head] = (uint8_t)ch;
                 inject_origin[inject_head / 8u] &= (uint8_t)~(1u << (inject_head % 8u));
                 inject_head = (uint16_t)((inject_head+1u)%INJECT_CAP);
+                queued = 1u;
             }
 #endif
         }
+    }
+    if (queued) {
+        text_wake();
     }
 }
 
