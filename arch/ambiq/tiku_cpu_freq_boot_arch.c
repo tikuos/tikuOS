@@ -16,6 +16,8 @@
 
 #include "apollo510.h"       /* CMSIS: PWRCTRL, CLKGEN, MCUCTRL, MEMSYSCTL */
 #include "tiku_cpu_freq_boot_arch.h"
+#include <arch/ambiq/tiku_device_select.h>   /* the shared SRAM's place */
+#include <kernel/memory/tiku_mem.h>          /* tiku_tier_range_reserved() */
 
 /*
  * The core clock is 96 MHz in low-power mode (the SBL default) and ~250 MHz
@@ -641,6 +643,34 @@ static int ambiq_deep_buck_may_idle(void) {
     return 1;
 }
 
+/** @brief The shared SRAM's 1 MB groups, one SSRAMPWDSLP bit each. */
+#define AMBIQ_SSRAM_GROUP   (1024UL * 1024UL)
+#define AMBIQ_SSRAM_GROUPS  (TIKU_DEVICE_RAM2_SIZE / AMBIQ_SSRAM_GROUP)
+
+/* The end of the shared SRAM's static tenants; a host model defines its
+ * own. */
+#ifndef TIKU_AMBIQ_SSRAM_TOP
+extern uint8_t __ssram_top;
+#define TIKU_AMBIQ_SSRAM_TOP() ((uintptr_t)&__ssram_top)
+#endif
+
+/**
+ * @brief SSRAMPWDSLP bits for the shared SRAM groups wholly above the static
+ *        tenants that no tier reservation overlaps.
+ */
+static uint32_t ambiq_ssram_unheld(void) {
+    uintptr_t at = (uintptr_t)TIKU_DEVICE_RAM2_START;
+    uint32_t g, mask = 0u;
+
+    for (g = 0u; g < AMBIQ_SSRAM_GROUPS; g++, at += AMBIQ_SSRAM_GROUP) {
+        if (at >= TIKU_AMBIQ_SSRAM_TOP() &&
+            !tiku_tier_range_reserved((const void *)at, AMBIQ_SSRAM_GROUP)) {
+            mask |= 1u << g;
+        }
+    }
+    return mask;
+}
+
 void tiku_cpu_boot_ambiq_power_deep_enter(void) {
     uint32_t cpdlp, ovr = 0u;
 
@@ -661,12 +691,16 @@ void tiku_cpu_boot_ambiq_power_deep_enter(void) {
         MCUCTRL->VRCTRL_b.MEMLDOOVER   = 0u;
     }
     PWRMODCTL->CPDLPSTATE = AMBIQ_DEEP_CPDLP;
+    /* Shared SRAM groups no one holds power down for this sleep and come back
+     * powered, their contents lost; the mask is cleared after the wake. */
+    PWRCTRL->SSRAMRETCFG_b.SSRAMPWDSLP = ambiq_ssram_unheld();
     SCB->SCR |= SCB_SCR_SLEEPDEEP_Msk;
     TIKU_AMBIQ_SYNC_READ();
     __DSB();
     TIKU_AMBIQ_DEEP_WFI();
     __ISB();
     SCB->SCR &= ~SCB_SCR_SLEEPDEEP_Msk;
+    PWRCTRL->SSRAMRETCFG_b.SSRAMPWDSLP = 0u;
     /* Each override back in the order the buck start-up set them. */
     if ((ovr & MCUCTRL_VRCTRL_SIMOBUCKOVER_Msk) != 0u) {
         MCUCTRL->VRCTRL_b.SIMOBUCKOVER = 1u;

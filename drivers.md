@@ -527,7 +527,10 @@ ESP32-C61 and MSP430 ports: the first three move their tick compare there,
 and the MSP430's tick interrupts count the ticks in between without polling
 or ending the sleep. On the Apollo510, deep retains the core
 and its FP/MVE unit and lets the buck drop to low power while no peripheral
-needs it; the setting changes no other rail, retention or power gating.
+needs it. It also powers down, for that sleep, each 1 MB shared SRAM group
+above the static buffers that no tier reservation holds; memory outside a
+reservation there does not outlast the sleep. The setting changes no other
+rail, retention or power gating.
 
 ### Testing the device controls
 

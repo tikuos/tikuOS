@@ -399,6 +399,20 @@ tiku_mem_err_t tiku_mem_reservation_next(uint16_t *cursor,
     return TIKU_MEM_ERR_NOT_FOUND;
 }
 
+int tiku_tier_range_reserved(const void *start, tiku_mem_arch_size_t length)
+{
+    uintptr_t lo = (uintptr_t)start, hi = lo + length, at;
+    unsigned i;
+    for (i = 0; i < TIKU_MEM_MAX_RESERVATIONS; i++) {
+        const backing_record_t *r = &reservations[i];
+        /* A credit (state 4) has no span and holds no memory. */
+        if (!r->state || r->span == NULL || r->span->buf == NULL) continue;
+        at = (uintptr_t)r->span->buf + r->offset;
+        if (at < hi && at + r->length > lo) return 1;
+    }
+    return 0;
+}
+
 /**
  * @brief Lowest-offset record on @p span at or above @p at, or NULL.
  *

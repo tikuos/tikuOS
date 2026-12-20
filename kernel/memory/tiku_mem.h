@@ -1744,6 +1744,15 @@ tiku_mem_err_t tiku_mem_reservation_next(uint16_t *cursor,
                                          tiku_mem_reservation_info_t *info);
 
 /**
+ * @brief 1 when a reservation of any tier, live, held or being built,
+ *        overlaps the @p length bytes at @p start; else 0.
+ *
+ * Reads only the record table.  A port that powers down memory no one holds
+ * asks it before each sleep.
+ */
+int tiku_tier_range_reserved(const void *start, tiku_mem_arch_size_t length);
+
+/**
  * @brief Create a working arena; prefer this over named tiers in applications.
  *
  * The alignment option applies to the backing base; tiku_arena_alloc() still
