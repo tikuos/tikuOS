@@ -54,7 +54,8 @@ typedef struct {
  * @brief Switch the sensor rail.
  *
  * Off takes the bus back from the coprocessor first; the parts on the rail
- * and the bus switches lose power with it.
+ * and the bus switches lose power with it.  On puts the rail's I2C F-RAM to
+ * sleep while this side still holds the bus.
  */
 int tiku_board_ctl_rail(uint8_t on);
 

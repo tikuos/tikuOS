@@ -119,7 +119,14 @@ with the mailbox.  While the MSP430 boots, the switch pull-downs give it the
 bus, and the nRF's operations answer `ENOTSUP`.  The MSP430's `fram` command
 borrows the bus for each operation in the same way and closes its I2C bus
 before giving it back; the coprocessor's `fram` command takes no part in the
-handshake.
+handshake.  The I2C F-RAM (an FM24V02A) is asleep between uses:
+`tiku_fram_sleep()` sends it to sleep after each `fram` operation on it, and
+the MSP430 sends it to sleep when it switches the rail on, while it still
+holds the bus.  Each access wakes it first, by addressing it until it answers
+(the part needs up to 400 µs).  The sleep needs the I2C driver's
+`tiku_i2c_write_write()`, which the MSP430 and Apollo510 drivers offer and
+the nRF54L10's does not, so a part an nRF access woke stays awake until the
+MSP430 next uses it or switches the rail on.
 
 Measured on the board (2026-11-27): the nRF writes and reads back a 64-byte
 file in about 10 ms alone; with the MSP430 writing at the same time, 2000

@@ -19,6 +19,7 @@
 #include <interfaces/bus/tiku_spi_bus.h>
 #include <interfaces/bus/tiku_i2c_bus.h>
 #include <interfaces/gpio/tiku_gpio.h>
+#include <kernel/cpu/tiku_common.h>    /* tiku_common_delay_us() */
 
 /*---------------------------------------------------------------------------*/
 /* CONFIG                                                                    */
@@ -40,6 +41,15 @@
 /** @brief Data bytes in one I2C write transaction. */
 #define FRAM_I2C_CHUNK            16u
 
+/** @brief Microseconds between probes of an I2C part that does not answer:
+ *         one asleep answers within tREC (400 us), one just powered within
+ *         tPU (250 us) of its supply. */
+#define FRAM_I2C_WAKE_POLL_US     100u
+
+/** @brief Probes before an I2C part counts as absent: 200 span 20 ms, room
+ *         for its supply to come up as well. */
+#define FRAM_I2C_WAKE_POLLS       200u
+
 /*---------------------------------------------------------------------------*/
 /* FM25V OPCODES                                                             */
 /*---------------------------------------------------------------------------*/
@@ -51,6 +61,27 @@
 
 /** @brief Reserved 7-bit address of the I2C device-ID read (0xF8 >> 1). */
 #define FRAM_I2C_ID_ADDR  0x7Cu
+
+/** @brief The FM24V sleep command 86h as the 7-bit address it goes out as. */
+#define FRAM_I2C_SLEEP_ADDR  0x43u
+
+/*---------------------------------------------------------------------------*/
+/* THE BOARD'S PARTS                                                         */
+/*---------------------------------------------------------------------------*/
+
+#if (TIKU_BOARD_HAS_FRAM_SPI + 0)
+const tiku_fram_t tiku_fram_board_spi = {
+    TIKU_BOARD_FRAM_SPI_SIZE, TIKU_FRAM_BUS_SPI, TIKU_BOARD_FRAM_SPI_ADDR_BYTES,
+    TIKU_BOARD_FRAM_SPI_CS_PORT, TIKU_BOARD_FRAM_SPI_CS_PIN, 0u
+};
+#endif
+
+#if (TIKU_BOARD_HAS_FRAM_I2C + 0)
+const tiku_fram_t tiku_fram_board_i2c = {
+    TIKU_BOARD_FRAM_I2C_SIZE, TIKU_FRAM_BUS_I2C, 2u, 0u, 0u,
+    TIKU_BOARD_FRAM_I2C_ADDR
+};
+#endif
 
 /*---------------------------------------------------------------------------*/
 /* HELPERS                                                                   */
@@ -134,11 +165,15 @@ fram_spi_cmd(const tiku_fram_t *f, const uint8_t *hdr, uint16_t hdr_len,
     return (rc == TIKU_SPI_OK) ? TIKU_FRAM_OK : TIKU_FRAM_ERR_BUS;
 }
 
-/** @brief Open the I2C bus at FRAM_I2C_SPEED if it is closed.
- *  @return TIKU_FRAM_OK or TIKU_FRAM_ERR_BUS */
+/** @brief Open the I2C bus at FRAM_I2C_SPEED if it is closed, then probe
+ *         @p f until it answers: asleep, or just powered, it refuses its
+ *         address until it is ready.
+ *  @return TIKU_FRAM_OK, or TIKU_FRAM_ERR_BUS after FRAM_I2C_WAKE_POLLS */
 static int
-fram_i2c_begin(void)
+fram_i2c_begin(const tiku_fram_t *f)
 {
+    uint16_t n;
+
     if (tiku_i2c_get_config() == (const tiku_i2c_config_t *)0) {
         tiku_i2c_config_t cfg;
 
@@ -147,7 +182,13 @@ fram_i2c_begin(void)
             return TIKU_FRAM_ERR_BUS;
         }
     }
-    return TIKU_FRAM_OK;
+    for (n = 0; n < FRAM_I2C_WAKE_POLLS; n++) {
+        if (tiku_i2c_probe(f->i2c_addr) == TIKU_I2C_OK) {
+            return TIKU_FRAM_OK;
+        }
+        tiku_common_delay_us(FRAM_I2C_WAKE_POLL_US);
+    }
+    return TIKU_FRAM_ERR_BUS;
 }
 
 /*---------------------------------------------------------------------------*/
@@ -176,7 +217,7 @@ tiku_fram_id(const tiku_fram_t *f, uint8_t *id, uint8_t len)
         uint8_t dev = (uint8_t)(f->i2c_addr << 1);
 
         n = TIKU_FRAM_I2C_ID_BYTES;
-        rc = fram_i2c_begin();
+        rc = fram_i2c_begin(f);
         if (rc == TIKU_FRAM_OK &&
             tiku_i2c_write_read(FRAM_I2C_ID_ADDR, &dev, 1u, buf, n) !=
                 TIKU_I2C_OK) {
@@ -218,7 +259,7 @@ tiku_fram_read(const tiku_fram_t *f, uint32_t addr, uint8_t *buf,
                             (const uint8_t *)0, buf, len);
     }
     if (f->bus == TIKU_FRAM_BUS_I2C) {
-        rc = fram_i2c_begin();
+        rc = fram_i2c_begin(f);
         if (rc != TIKU_FRAM_OK) {
             return rc;
         }
@@ -256,7 +297,7 @@ tiku_fram_write(const tiku_fram_t *f, uint32_t addr, const uint8_t *buf,
                             buf, (uint8_t *)0, len);
     }
     if (f->bus == TIKU_FRAM_BUS_I2C) {
-        rc = fram_i2c_begin();
+        rc = fram_i2c_begin(f);
         while (rc == TIKU_FRAM_OK && len != 0u) {
             uint16_t n = (len > FRAM_I2C_CHUNK) ? FRAM_I2C_CHUNK : len;
             uint16_t i;
@@ -276,4 +317,28 @@ tiku_fram_write(const tiku_fram_t *f, uint32_t addr, const uint8_t *buf,
         return rc;
     }
     return TIKU_FRAM_ERR_PARAM;
+}
+
+int
+tiku_fram_sleep(const tiku_fram_t *f)
+{
+    uint8_t dev;
+    int rc;
+
+    if (f == (const tiku_fram_t *)0 || f->bus != TIKU_FRAM_BUS_I2C) {
+        return TIKU_FRAM_ERR_PARAM;
+    }
+    /* Awake first: a sleeping part does not answer F8h. */
+    rc = fram_i2c_begin(f);
+    if (rc != TIKU_FRAM_OK) {
+        return rc;
+    }
+    /* F8h, the part's own address, a repeated START and 86h. */
+    dev = (uint8_t)(f->i2c_addr << 1);
+    rc = tiku_i2c_write_write(FRAM_I2C_ID_ADDR, &dev, 1u,
+                              FRAM_I2C_SLEEP_ADDR, (const uint8_t *)0, 0u);
+    if (rc == TIKU_I2C_OK) {
+        return TIKU_FRAM_OK;
+    }
+    return (rc == TIKU_I2C_ERR_PARAM) ? TIKU_FRAM_ERR_PARAM : TIKU_FRAM_ERR_BUS;
 }

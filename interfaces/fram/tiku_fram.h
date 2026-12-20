@@ -7,9 +7,9 @@
  *
  * tiku_fram.h - external serial FRAM on the SPI or I2C bus.
  *
- * Reads, writes and identifies Cypress/Infineon FM25V (SPI) and FM24V (I2C)
- * parts through the portable bus interfaces.  FRAM writes complete at bus
- * speed, so no call waits for a write cycle.
+ * Reads, writes, identifies and puts to sleep Cypress/Infineon FM25V (SPI)
+ * and FM24V (I2C) parts through the portable bus interfaces.  FRAM writes
+ * complete at bus speed, so no call waits for a write cycle.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -100,5 +100,27 @@ int tiku_fram_read(const tiku_fram_t *f, uint32_t addr, uint8_t *buf,
  */
 int tiku_fram_write(const tiku_fram_t *f, uint32_t addr, const uint8_t *buf,
                     uint16_t len);
+
+/**
+ * @brief Put an I2C part into its sleep mode until its next access.
+ *
+ * An FM24V draws 5 uA asleep against 90 in standby.  Each call of this file
+ * on an I2C part first wakes it, whichever side of a shared bus put it to
+ * sleep: the part refuses its address until it is ready, within 400 us.
+ *
+ * @return TIKU_FRAM_OK; TIKU_FRAM_ERR_PARAM for an SPI part or on a port
+ *         without tiku_i2c_write_write(); TIKU_FRAM_ERR_BUS
+ */
+int tiku_fram_sleep(const tiku_fram_t *f);
+
+#if (TIKU_BOARD_HAS_FRAM_SPI + 0)
+/** @brief The board's SPI part, from its TIKU_BOARD_FRAM_SPI_* values. */
+extern const tiku_fram_t tiku_fram_board_spi;
+#endif
+
+#if (TIKU_BOARD_HAS_FRAM_I2C + 0)
+/** @brief The board's I2C part, from its TIKU_BOARD_FRAM_I2C_* values. */
+extern const tiku_fram_t tiku_fram_board_i2c;
+#endif
 
 #endif /* TIKU_FRAM_H_ */

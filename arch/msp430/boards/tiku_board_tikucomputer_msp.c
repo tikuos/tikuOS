@@ -16,6 +16,10 @@
 
 #include <interfaces/board/tiku_board_ctl.h>
 #include <interfaces/gpio/tiku_gpio_owner.h>
+#if (TIKU_BOARD_HAS_FRAM_I2C + 0)
+#include <interfaces/bus/tiku_i2c_bus.h>
+#include <interfaces/fram/tiku_fram.h>
+#endif
 #include "tiku.h"
 
 /*---------------------------------------------------------------------------*/
@@ -33,6 +37,11 @@
 #define CTL_LINK_RX   BIT6              /* P2.6 UCA1RXD from the coprocessor */
 #define CTL_LINK      (CTL_LINK_TX | CTL_LINK_RX)
 #define CTL_I2C       (BIT0 | BIT1)     /* P7.0 SDA, P7.1 SCL, behind the switches */
+
+/** @brief Microseconds from switching the rail on to an F-RAM that answers:
+ *         the TPS22917 turns on in 3.8 ms (3.8 us/pF typical at 3.6 V, 1 nF
+ *         on CT) and the FM24V02A needs 250 us after that. */
+#define CTL_RAIL_READY_US 6000u
 #define CTL_SPI       (BIT0 | BIT1 | BIT2)  /* P5.0 SIMO, P5.1 SOMI, P5.2 CLK */
 #define CTL_FCS       BIT0              /* P4.0 FRAM chip select */
 #define CTL_CS        BIT3              /* P5.3 sensor chip select */
@@ -148,6 +157,30 @@ ctl_i2c_pins(void)
 }
 
 /**
+ * @brief While this side holds the bus, send the rail's I2C F-RAM to sleep:
+ *        it powers up in standby.  An I2C bus this opened is closed again.
+ */
+static void
+ctl_fram_sleep(void)
+{
+#if (TIKU_BOARD_HAS_FRAM_I2C + 0)
+    uint8_t was_open;
+
+    if (ctl_bus_now() != TIKU_BOARD_BUS_HOST) {
+        return;
+    }
+    /* The bus's pull-ups and the part come up with the rail. */
+    tiku_cpu_msp430_delay_us(CTL_RAIL_READY_US);
+    was_open = (tiku_i2c_get_config() != (const tiku_i2c_config_t *)0)
+               ? 1u : 0u;
+    (void)tiku_fram_sleep(&tiku_fram_board_i2c);
+    if (was_open == 0u) {
+        tiku_i2c_close();
+    }
+#endif
+}
+
+/**
  * @brief Set the switch control lines for @p owner: open the switches, move
  *        the select line, then close them unless @p owner is OFF.
  */
@@ -205,6 +238,7 @@ tiku_board_ctl_rail(uint8_t on)
         P5REN |= BIT1;
         P3DIR |= CTL_RAIL;
         P3OUT |= CTL_RAIL;
+        ctl_fram_sleep();
         ctl_bus_settle();
         ctl_i2c_pins();
         return TIKU_BOARD_CTL_OK;

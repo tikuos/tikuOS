@@ -28,22 +28,6 @@
 /** @brief Most bytes one read or write takes. */
 #define FRAM_CMD_MAX  16u
 
-#if defined(TIKU_BOARD_HAS_FRAM_SPI) && TIKU_BOARD_HAS_FRAM_SPI
-/** @brief The board's SPI part. */
-static const tiku_fram_t fram_spi = {
-    TIKU_BOARD_FRAM_SPI_SIZE, TIKU_FRAM_BUS_SPI, TIKU_BOARD_FRAM_SPI_ADDR_BYTES,
-    TIKU_BOARD_FRAM_SPI_CS_PORT, TIKU_BOARD_FRAM_SPI_CS_PIN, 0u
-};
-#endif
-
-#if defined(TIKU_BOARD_HAS_FRAM_I2C) && TIKU_BOARD_HAS_FRAM_I2C
-/** @brief The board's I2C part. */
-static const tiku_fram_t fram_i2c = {
-    TIKU_BOARD_FRAM_I2C_SIZE, TIKU_FRAM_BUS_I2C, 2u, 0u, 0u,
-    TIKU_BOARD_FRAM_I2C_ADDR
-};
-#endif
-
 /*---------------------------------------------------------------------------*/
 /* HELPERS                                                                   */
 /*---------------------------------------------------------------------------*/
@@ -111,12 +95,12 @@ fram_lookup(const char *name)
 {
 #if defined(TIKU_BOARD_HAS_FRAM_SPI) && TIKU_BOARD_HAS_FRAM_SPI
     if (fram_streq(name, "spi")) {
-        return &fram_spi;
+        return &tiku_fram_board_spi;
     }
 #endif
 #if defined(TIKU_BOARD_HAS_FRAM_I2C) && TIKU_BOARD_HAS_FRAM_I2C
     if (fram_streq(name, "i2c")) {
-        return &fram_i2c;
+        return &tiku_fram_board_i2c;
     }
 #endif
     (void)name;
@@ -162,13 +146,17 @@ fram_take(void)
 }
 
 /**
- * @brief Give the bus back after fram_take().  The I2C bus closes first, so
- *        the next operation opens it on the bus: left open while its pins are
- *        switched away, it fails every transfer after the first.
+ * @brief After an operation on @p f: an I2C part back to sleep, then the bus
+ *        given back after fram_take().  The I2C bus closes first, so the next
+ *        operation opens it on the bus: left open while its pins are switched
+ *        away, it fails every transfer after the first.
  */
 static void
-fram_give(void)
+fram_give(const tiku_fram_t *f)
 {
+    if (f->bus == TIKU_FRAM_BUS_I2C) {
+        (void)tiku_fram_sleep(f);
+    }
 #if defined(TIKU_BOARD_HAS_BOARD_CTL) && TIKU_BOARD_HAS_BOARD_CTL
 #if defined(TIKU_BOARD_HAS_FRAM_I2C) && TIKU_BOARD_HAS_FRAM_I2C
     tiku_i2c_close();
@@ -192,11 +180,12 @@ tiku_shell_cmd_fram(uint8_t argc, const char *argv[])
 
     if (argc < 3) {
 #if defined(TIKU_BOARD_HAS_FRAM_SPI) && TIKU_BOARD_HAS_FRAM_SPI
-        SHELL_PRINTF("spi  %lu bytes\n", (unsigned long)fram_spi.size);
+        SHELL_PRINTF("spi  %lu bytes\n", (unsigned long)tiku_fram_board_spi.size);
 #endif
 #if defined(TIKU_BOARD_HAS_FRAM_I2C) && TIKU_BOARD_HAS_FRAM_I2C
         SHELL_PRINTF("i2c  %lu bytes at 0x%02x\n",
-                     (unsigned long)fram_i2c.size, (unsigned)fram_i2c.i2c_addr);
+                     (unsigned long)tiku_fram_board_i2c.size,
+                     (unsigned)tiku_fram_board_i2c.i2c_addr);
 #endif
         SHELL_PRINTF("Usage: fram <part> id | read <addr> [count] | "
                      "write <addr> <byte>...\n");
@@ -212,7 +201,7 @@ tiku_shell_cmd_fram(uint8_t argc, const char *argv[])
             return;
         }
         rc = tiku_fram_id(f, buf, (uint8_t)sizeof(buf));
-        fram_give();
+        fram_give(f);
         if (rc < 0) {
             fram_fail(rc);
             return;
@@ -237,7 +226,7 @@ tiku_shell_cmd_fram(uint8_t argc, const char *argv[])
             return;
         }
         rc = tiku_fram_read(f, addr, buf, n);
-        fram_give();
+        fram_give(f);
         if (rc != TIKU_FRAM_OK) {
             fram_fail(rc);
             return;
@@ -262,7 +251,7 @@ tiku_shell_cmd_fram(uint8_t argc, const char *argv[])
             return;
         }
         rc = tiku_fram_write(f, addr, buf, n);
-        fram_give();
+        fram_give(f);
         if (rc != TIKU_FRAM_OK) {
             fram_fail(rc);
             return;
