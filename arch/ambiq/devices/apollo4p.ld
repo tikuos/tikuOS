@@ -208,6 +208,8 @@ SECTIONS
     {
         __ssram_start = .;
         *(.ssram*)
+        /* Scratch buffers (.scratch) are static buffers here. */
+        *(.scratch*)
         . = ALIGN(32);
         __ssram_end = .;
     } > SSRAM

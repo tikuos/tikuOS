@@ -49,11 +49,12 @@ typedef int (*nv_program_main2_t)(uint32_t, uint32_t, uint32_t,
 #define NV_PROGRAM_MAIN2  ((nv_program_main2_t)(0x0200ff20UL + 1UL))
 #endif
 
-/* 16-byte-aligned read-modify-program staging window.  It sits in SSRAM,
- * which the M55 caches, so it is cleaned before each program. */
+/* 16-byte-aligned read-modify-program staging window, scratch in SSRAM
+ * (.scratch: each program fills it first).  The M55 caches SSRAM, so it is
+ * cleaned before each program. */
 #define NVMR_STAGE_BYTES  256U
 #ifndef TIKU_AMBIQ_NVMR_SECTION
-#define TIKU_AMBIQ_NVMR_SECTION __attribute__((section(".ssram")))
+#define TIKU_AMBIQ_NVMR_SECTION __attribute__((section(".scratch")))
 #endif
 static uint32_t nvmr_stage[NVMR_STAGE_BYTES / 4U]
     TIKU_AMBIQ_NVMR_SECTION __attribute__((aligned(16)));

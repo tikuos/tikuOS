@@ -44,6 +44,8 @@ extern uint32_t __bss_start;
 extern uint32_t __bss_end;
 extern uint32_t __ssram_start;
 extern uint32_t __ssram_end;
+extern uint32_t __scratch_start;
+extern uint32_t __scratch_end;
 extern uint32_t __stack;
 
 /*---------------------------------------------------------------------------*/
@@ -138,7 +140,7 @@ void tiku_ambiq_usb_isr(void)              __attribute__((weak, alias("ambiq_def
  *      from TIKU_AMBIQ_ELP_STATE, and enable ARMv8.1-M LOB (SCB.CCR bit 19).
  *   6. Power up the 3 MB shared SRAM (PWRCTRL.SSRAMPWREN, three groups)
  *      with a bounded wait; the .ssram buffers live there.
- *   7. Copy .data MRAM->DTCM, zero .bss, zero .ssram.
+ *   7. Copy .data MRAM->DTCM, zero .bss, zero .ssram and .scratch.
  *   8. Call main(); wait on WFE forever if main() returns.
  *
  * CMSIS SystemInit() is not called; steps 4 and 5 cover the part of its work
@@ -212,6 +214,10 @@ void tiku_ambiq_reset_handler(void) {
      * they live in the just-powered SSRAM bank, not in DTCM .bss. */
     dst = &__ssram_start;
     while (dst < &__ssram_end) {
+        *dst++ = 0U;
+    }
+    dst = &__scratch_start;
+    while (dst < &__scratch_end) {
         *dst++ = 0U;
     }
 

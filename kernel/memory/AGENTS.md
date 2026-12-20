@@ -215,7 +215,12 @@ On the Apollo510 the deep-sleep entry asks `tiku_tier_range_reserved()` about
 each 1 MB shared SRAM group above `__ssram_top` and powers down, for that
 sleep, every group no reservation (live, held or being built) overlaps.  Keep
 data there in a reservation; a write to unreserved shared SRAM is lost at the
-next deep sleep.  A connected debugger keeps the groups powered.
+next deep sleep.  A connected debugger keeps the groups powered.  The static
+tenants below `__ssram_top` (`.ssram`, `.shared`) keep their groups; scratch
+buffers (`.scratch`, the MRAM staging pages and BASIC's SAVE/LOAD buffer) sit
+above it, because each use fills one before reading it and finishes within
+one operation.  `TIKU_RETAINED` data is in DTCM, before `.uninit`: DTCM stays
+powered in deep sleep and keeps its contents across a warm reset.
 
 ## Proof
 

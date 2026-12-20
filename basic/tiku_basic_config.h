@@ -696,11 +696,11 @@ include here would silently select the non-region storage backend"
 #define BASIC_NVM_PERSISTENT
 #endif
 
-/** Placement of the transient SAVE/LOAD scratch: the multi-MB .ssram pool on
- *  Ambiq (zeroed at boot, like .bss), keeping it out of the DTCM; plain .bss
- *  elsewhere. */
+/** Placement of the transient SAVE/LOAD scratch: the shared SRAM's .scratch
+ *  on Ambiq (zeroed at boot; each statement fills it before reading it),
+ *  keeping it out of the DTCM; plain .bss elsewhere. */
 #if defined(PLATFORM_AMBIQ)
-#define BASIC_SCRATCH __attribute__((section(".ssram")))
+#define BASIC_SCRATCH __attribute__((section(".scratch")))
 #else
 #define BASIC_SCRATCH
 #endif

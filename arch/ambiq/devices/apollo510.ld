@@ -18,8 +18,8 @@
  * Memory map (AmbiqSuite am_reg_base_addresses.h):
  *   ITCM   : 256 KB at 0x00000000   (no section; modules run at 0x1000)
  *   MRAM   : 4 MB   at 0x00400000   (low 64 KB holds the SBL)
- *   DTCM   : 512 KB at 0x20000000   (.data, .bss, .uninit, stack)
- *   SSRAM  : 3 MB   at 0x20080000   (.ssram, .retained, SRAM tier)
+ *   DTCM   : 512 KB at 0x20000000   (.data, .bss, .retained, .uninit, stack)
+ *   SSRAM  : 3 MB   at 0x20080000   (.ssram, .scratch, SRAM tier)
  *
  * The image needs no boot header: the Secure Boot Loader in MRAM
  * 0x400000..0x410000 starts it from its vector table at 0x410000.
@@ -169,6 +169,18 @@ SECTIONS
         __mpu_diag_end = .;
     } > TCM
 
+    /* -------- 4c. RETAINED grade (NOLOAD, warm-reset durable) --------- */
+    /* Survives a warm reset and is lost on a power cycle.  Like .mpu_diag it
+     * lies past the crt zero loop, in the writable SRAM_LO MPU region, and
+     * outside the MRAM mirror; DTCM stays powered in deep sleep. */
+    .retained (NOLOAD) : ALIGN(4)
+    {
+        __retained_start = .;
+        *(.retained*)
+        . = ALIGN(4);
+        __retained_end = .;
+    } > TCM
+
     /* -------- 5. Persistent (skipped by zero-init) ------------------- */
     /* The crt does not zero .uninit; tiku_mem_arch_init() restores it from
      * the MRAM mirror at boot, or zeroes it when the mirror holds no image.
@@ -185,9 +197,6 @@ SECTIONS
         *(.persistent)
         . = ALIGN(32);
         __uninit_end = .;
-        /* The RETAINED grade is in SSRAM (see .ssram below), not here: the
-         * secure bootloader clears part of DTCM on every reset, so DTCM data
-         * survives a reset only through the MRAM mirror. */
     } > TCM
 
     /* End of static allocations / start of the _sbrk heap. Aliases for
@@ -213,14 +222,10 @@ SECTIONS
         *(.ssram*)
         . = ALIGN(32);
         __ssram_end = .;
-        /* RETAINED grade: survives a warm reset and is lost on a power
-         * cycle.  It sits past __ssram_end, outside the crt's .ssram zero
-         * loop. */
-        *(.retained*)
     } > SSRAM
 
     /* Collects any .shared and .resource_table input; __ssram_top marks the
-     * end of the bank's static tenants. */
+     * end of the bank's static tenants, whose groups deep sleep keeps. */
     .shared (NOLOAD) :
     {
         KEEP(*(.resource_table))
@@ -229,14 +234,25 @@ SECTIONS
         __ssram_top = .;
     } > SSRAM
 
+    /* Scratch buffers (.scratch): each use fills one before reading it and
+     * finishes within one operation, so deep sleep may power down its group
+     * like free memory.  The crt zeroes it at boot. */
+    .scratch (NOLOAD) : ALIGN(32)
+    {
+        __scratch_start = .;
+        *(.scratch*)
+        . = ALIGN(32);
+        __scratch_end = .;
+    } > SSRAM
+
     /*
      * The primary SRAM tier span is the rest of the shared bank: from
-     * __ssram_top, past every static tenant including the RETAINED data, to
-     * the end of the bank.  It lies outside the crt's .ssram zero loop; the
-     * tier allocator does not promise zeroed memory.  No tail reserve: the
-     * stack and its guard are in DTCM.
+     * __scratch_end, past every static tenant and the scratch buffers, to the
+     * end of the bank.  It lies outside the crt's zero loops; the tier
+     * allocator does not promise zeroed memory.  No tail reserve: the stack
+     * and its guard are in DTCM.
      */
-    __tiku_tier_span_start      = __ssram_top;
+    __tiku_tier_span_start      = __scratch_end;
     __tiku_tier_span_limit      = ORIGIN(SSRAM) + LENGTH(SSRAM);
     __tiku_tier_reserve_default = 0;
     __tiku_tier_floor_default   = 0x50000;

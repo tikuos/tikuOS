@@ -656,7 +656,7 @@ extern uint8_t __ssram_top;
 
 /**
  * @brief SSRAMPWDSLP bits for the shared SRAM groups wholly above the static
- *        tenants that no tier reservation overlaps.
+ *        tenants that no tier reservation overlaps; .scratch does not count.
  */
 static uint32_t ambiq_ssram_unheld(void) {
     uintptr_t at = (uintptr_t)TIKU_DEVICE_RAM2_START;

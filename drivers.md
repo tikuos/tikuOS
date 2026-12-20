@@ -528,8 +528,8 @@ and the MSP430's tick interrupts count the ticks in between without polling
 or ending the sleep. On the Apollo510, deep retains the core
 and its FP/MVE unit and lets the buck drop to low power while no peripheral
 needs it. It also powers down, for that sleep, each 1 MB shared SRAM group
-above the static buffers that no tier reservation holds; memory outside a
-reservation there does not outlast the sleep. The setting changes no other
+that holds no static buffer and no tier reservation; memory outside a
+reservation there, scratch buffers included, does not outlast the sleep. The setting changes no other
 rail, retention or power gating.
 
 ### Testing the device controls

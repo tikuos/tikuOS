@@ -58,12 +58,12 @@ typedef int (*nv_program_main2_t)(uint32_t, uint32_t, uint32_t, uint32_t, uint32
 /**
  * @brief Page-sized SSRAM staging buffer for MRAM programming
  *
- * Placed in the 3 MB shared SSRAM (.ssram section) and 16-byte aligned as the
- * bootrom MRAM programmer requires.  Layout: words 0-3 = mirror header, then
- * the .uninit image, 0xFF padding to a 16-byte boundary.
+ * Scratch in the shared SSRAM (.scratch: each flush composes it afresh) and
+ * 16-byte aligned as the bootrom MRAM programmer requires.  Layout: words
+ * 0-3 = mirror header, then the .uninit image, 0xFF padding to 16 bytes.
  */
 #ifndef TIKU_AMBIQ_SNAP_SECTION /* a host model defines its own */
-#define TIKU_AMBIQ_SNAP_SECTION __attribute__((section(".ssram")))
+#define TIKU_AMBIQ_SNAP_SECTION __attribute__((section(".scratch")))
 #endif
 static uint32_t g_nvm_snap[TIKU_NVM_MRAM_BYTES / 4U]
     TIKU_AMBIQ_SNAP_SECTION __attribute__((aligned(16)));
@@ -181,11 +181,10 @@ void tiku_mem_arch_nvm_write(uint8_t *dst, const uint8_t *src,
      * tiku_mpu_lock_nvm() via tiku_mem_arch_nvm_flush_status(), so direct
      * stores into .persistent inside the unlock window are captured too. */
     memcpy(dst, src, len);
-    /* TIKU_RETAINED data (.retained) lives in SSRAM, which the M55 D-cache
-     * holds write-back: a reset discards dirty lines and the write with
-     * them, so the bytes are cleaned to memory here.  TIKU_DURABLE data
-     * (.persistent) is in uncached DTCM and its mirror flush cleans its own
-     * staging, so the by-range clean costs little there. */
+    /* TIKU_RETAINED (.retained) and TIKU_DURABLE (.persistent) data are in
+     * DTCM, which the M55 D-cache does not hold; the by-range clean costs
+     * little there, and writes any other destination's cached bytes back to
+     * memory before a reset can discard them. */
     tiku_cpu_dcache_clean(dst, len);
 }
 
