@@ -562,18 +562,32 @@ int tiku_cpu_idle_mode_wakes_on_tick(tiku_cpu_idle_mode_t mode) {
 #define IDLE_WAKES_ALL  (TIKU_WAKE_SYSTICK | TIKU_WAKE_HTIMER |            \
                          TIKU_WAKE_UART_RX | TIKU_WAKE_WDT | TIKU_WAKE_GPIO)
 
+#if defined(PLATFORM_MSP430)
+#ifndef TIKU_BOARD_UART_BAUD
+#error "the board header gives TIKU_BOARD_UART_BAUD, the console's rate"
+#endif
+/* LPM3 wakes for console input at rates up to 9600 baud, the rate measured on
+ * the FR5994: the start bit requests SMCLK for the eUSCI and the DMA requests
+ * MCLK to move the byte. */
+#if TIKU_BOARD_UART_BAUD <= 9600
+#define LPM3_WAKES_UART  TIKU_WAKE_UART_RX
+#else
+#define LPM3_WAKES_UART  0u
+#endif
+#endif
+
 unsigned int tiku_cpu_idle_mode_wakes(tiku_cpu_idle_mode_t mode) {
 #if defined(PLATFORM_MSP430)
     switch (mode) {
         case TIKU_CPU_IDLE_DEEP:
             /* LPM3 keeps only ACLK, which runs the tick and, in its ACLK
-             * presets, the htimer.  The UART runs from SMCLK, as does the
-             * htimer in its SMCLK presets (the default), and the watchdog
-             * may too. */
+             * presets, the htimer.  The htimer in its SMCLK presets (the
+             * default) stops, and the watchdog may too. */
 #if TIKU_HTIMER_CLOCK_SOURCE == TIKU_HTIMER_SOURCE_ACLK
-            return TIKU_WAKE_SYSTICK | TIKU_WAKE_HTIMER | TIKU_WAKE_GPIO;
+            return TIKU_WAKE_SYSTICK | TIKU_WAKE_HTIMER | TIKU_WAKE_GPIO |
+                   LPM3_WAKES_UART;
 #else
-            return TIKU_WAKE_SYSTICK | TIKU_WAKE_GPIO;
+            return TIKU_WAKE_SYSTICK | TIKU_WAKE_GPIO | LPM3_WAKES_UART;
 #endif
         case TIKU_CPU_IDLE_DEEPEST:
             /* LPM4 stops every clock: only a pin edge wakes the core. */

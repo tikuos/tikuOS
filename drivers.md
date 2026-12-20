@@ -505,10 +505,12 @@ write /sys/power/policy off
 
 A mode that stops console input needs the acknowledgement
 `allow-console-loss`: `sleep deep allow-console-loss` in the shell, or
-`write /sys/power/policy "deep allow-console-loss"`. On MSP430 that is LPM3
-and LPM4, so a plain `sleep lpm3` is refused, and an init entry holding it
-leaves the board in LPM0. The ESP32-C61's light sleep keeps console input
-and needs no acknowledgement.
+`write /sys/power/policy "deep allow-console-loss"`. On MSP430 that is LPM4,
+and LPM3 on a console faster than 9600 baud, so there a plain `sleep lpm4` is
+refused and an init entry holding it leaves the board in LPM0. At 9600 baud
+and below LPM3 keeps console input: the eUSCI's start bit brings up SMCLK for
+the byte and the DMA moves it. The ESP32-C61's light sleep keeps console
+input and needs no acknowledgement.
 
 A port offers a deeper mode only when its HAL entry differs from the
 shallower one: MSP430 offers all four, the ESP32-C61 and the Apollo510 offer
