@@ -119,6 +119,45 @@ i2c_wait_stop(void)
     return TIKU_I2C_OK;
 }
 
+/**
+ * @brief Send STOP after an address the module is sending or holding in its
+ *        acknowledge cycle, and report the answer once the STOP is out.
+ * @return TIKU_I2C_OK on an ACK, TIKU_I2C_ERR_NACK or TIKU_I2C_ERR_TIMEOUT
+ */
+static int
+i2c_stop_answer(void)
+{
+    TIKU_I2C_CTLW0 |= UCTXSTP;
+    if (i2c_wait_stop() != TIKU_I2C_OK) {
+        return (TIKU_I2C_IFG & UCNACKIFG) ? TIKU_I2C_ERR_NACK
+                                           : TIKU_I2C_ERR_TIMEOUT;
+    }
+    return (TIKU_I2C_IFG & UCNACKIFG) ? TIKU_I2C_ERR_NACK : TIKU_I2C_OK;
+}
+
+/**
+ * @brief After a START from an idle bus with the write bit and IFG cleared,
+ *        and no byte to send: send STOP once the START is on the bus.
+ *
+ * With no byte loaded the module holds SCL in the address's acknowledge
+ * cycle, and UCTXSTT stays set, until UCTXSTP asks for the STOP.
+ *
+ * @return TIKU_I2C_OK on an ACK, TIKU_I2C_ERR_NACK or TIKU_I2C_ERR_TIMEOUT
+ */
+static int
+i2c_address_stop(void)
+{
+    uint16_t timeout = I2C_TIMEOUT;
+
+    while (!(TIKU_I2C_IFG & (UCTXIFG0 | UCNACKIFG))) {
+        if (--timeout == 0u) {
+            TIKU_I2C_CTLW0 |= UCTXSTP;
+            return TIKU_I2C_ERR_TIMEOUT;
+        }
+    }
+    return i2c_stop_answer();
+}
+
 /*---------------------------------------------------------------------------*/
 /* PUBLIC FUNCTIONS                                                          */
 /*---------------------------------------------------------------------------*/
@@ -259,8 +298,6 @@ tiku_i2c_arch_read(uint8_t addr, uint8_t *buf, uint16_t len)
 int
 tiku_i2c_arch_probe(uint8_t addr)
 {
-    int rc;
-
     /* Clear stale interrupt flags from any previous transaction */
     TIKU_I2C_IFG = 0;
 
@@ -270,24 +307,7 @@ tiku_i2c_arch_probe(uint8_t addr)
     /* Transmitter mode, generate START + address (no data follows) */
     TIKU_I2C_CTLW0 |= UCTR | UCTXSTT;
 
-    {
-        uint16_t timeout = I2C_TIMEOUT;
-        while ((TIKU_I2C_CTLW0 & UCTXSTT) && !(TIKU_I2C_IFG & UCNACKIFG)) {
-            if (--timeout == 0u) {
-                TIKU_I2C_CTLW0 |= UCTXSTP;
-                return TIKU_I2C_ERR_TIMEOUT;
-            }
-        }
-    }
-    rc = (TIKU_I2C_IFG & UCNACKIFG) ? TIKU_I2C_ERR_NACK : TIKU_I2C_OK;
-    TIKU_I2C_CTLW0 |= UCTXSTP;
-    if (i2c_wait_stop() != TIKU_I2C_OK) {
-        return rc == TIKU_I2C_ERR_NACK ? rc : TIKU_I2C_ERR_TIMEOUT;
-    }
-    if (TIKU_I2C_IFG & UCNACKIFG) {
-        rc = TIKU_I2C_ERR_NACK;
-    }
-    return rc;
+    return i2c_address_stop();
 }
 
 int

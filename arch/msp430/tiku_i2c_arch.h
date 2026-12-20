@@ -74,9 +74,9 @@ int tiku_i2c_arch_read(uint8_t addr, uint8_t *buf, uint16_t len);
 /**
  * @brief Architecture-specific address probe (bus-scan presence check).
  *
- * Sends START and the address with the write bit, checks the ACK and sends
- * STOP; no data byte moves.  The `i2c scan` command uses it; the bus layer
- * refuses zero-length writes.
+ * Sends START, the address with the write bit and STOP, and reports whether
+ * the address was acknowledged; no data byte moves.  The `i2c scan` command
+ * uses it; the bus layer refuses zero-length writes.
  *
  * @param addr  7-bit slave address (unshifted)
  * @return TIKU_I2C_OK if acknowledged, TIKU_I2C_ERR_NACK if not, or
