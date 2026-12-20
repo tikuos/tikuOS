@@ -643,6 +643,14 @@ static int ambiq_deep_buck_may_idle(void) {
     return 1;
 }
 
+/* 1 on a board that has deep sleep power down the shared SRAM groups no one
+ * holds (TIKU_BOARD_SSRAM_DROP); 0 keeps every group powered. */
+#if (TIKU_BOARD_SSRAM_DROP + 0)
+#define AMBIQ_SSRAM_DROP    1
+#else
+#define AMBIQ_SSRAM_DROP    0
+#endif
+
 /** @brief The shared SRAM's 1 MB groups, one SSRAMPWDSLP bit each. */
 #define AMBIQ_SSRAM_GROUP   (1024UL * 1024UL)
 #define AMBIQ_SSRAM_GROUPS  (TIKU_DEVICE_RAM2_SIZE / AMBIQ_SSRAM_GROUP)
@@ -693,14 +701,18 @@ void tiku_cpu_boot_ambiq_power_deep_enter(void) {
     PWRMODCTL->CPDLPSTATE = AMBIQ_DEEP_CPDLP;
     /* Shared SRAM groups no one holds power down for this sleep and come back
      * powered, their contents lost; the mask is cleared after the wake. */
-    PWRCTRL->SSRAMRETCFG_b.SSRAMPWDSLP = ambiq_ssram_unheld();
+    if (AMBIQ_SSRAM_DROP) {
+        PWRCTRL->SSRAMRETCFG_b.SSRAMPWDSLP = ambiq_ssram_unheld();
+    }
     SCB->SCR |= SCB_SCR_SLEEPDEEP_Msk;
     TIKU_AMBIQ_SYNC_READ();
     __DSB();
     TIKU_AMBIQ_DEEP_WFI();
     __ISB();
     SCB->SCR &= ~SCB_SCR_SLEEPDEEP_Msk;
-    PWRCTRL->SSRAMRETCFG_b.SSRAMPWDSLP = 0u;
+    if (AMBIQ_SSRAM_DROP) {
+        PWRCTRL->SSRAMRETCFG_b.SSRAMPWDSLP = 0u;
+    }
     /* Each override back in the order the buck start-up set them. */
     if ((ovr & MCUCTRL_VRCTRL_SIMOBUCKOVER_Msk) != 0u) {
         MCUCTRL->VRCTRL_b.SIMOBUCKOVER = 1u;

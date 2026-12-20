@@ -37,6 +37,17 @@
 #define TIKU_BOARD_STIMER_XTAL      0
 
 /*---------------------------------------------------------------------------*/
+/* POWER                                                                     */
+/*---------------------------------------------------------------------------*/
+
+/**
+ * @brief 1: deep sleep powers down each 1 MB shared SRAM group that holds no
+ *        static buffer and no tier reservation; memory outside a reservation
+ *        there does not outlast the sleep.  Boards without it keep them all.
+ */
+#define TIKU_BOARD_SSRAM_DROP       1
+
+/*---------------------------------------------------------------------------*/
 /* LED                                                                       */
 /*---------------------------------------------------------------------------*/
 

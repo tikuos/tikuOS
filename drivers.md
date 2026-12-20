@@ -527,9 +527,11 @@ ESP32-C61 and MSP430 ports: the first three move their tick compare there,
 and the MSP430's tick interrupts count the ticks in between without polling
 or ending the sleep. On the Apollo510, deep retains the core
 and its FP/MVE unit and lets the buck drop to low power while no peripheral
-needs it. It also powers down, for that sleep, each 1 MB shared SRAM group
-that holds no static buffer and no tier reservation; memory outside a
-reservation there, scratch buffers included, does not outlast the sleep. The setting changes no other
+needs it. On a board that sets `TIKU_BOARD_SSRAM_DROP` (the
+TikuComputer-Apollo), deep sleep also powers down, for that sleep, each 1 MB
+shared SRAM group that holds no static buffer and no tier reservation; memory
+outside a reservation there, scratch buffers included, does not outlast the
+sleep. Other Apollo510 boards keep every group powered. The setting changes no other
 rail, retention or power gating.
 
 ### Testing the device controls

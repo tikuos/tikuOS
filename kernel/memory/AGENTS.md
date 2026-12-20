@@ -211,9 +211,11 @@ ARM part; the floor is single-authored on the make line
 build whose span falls under it fails to link ("SRAM tier fell below its
 floor").  Shrink the static buffer that grew, or lower the floor on purpose.
 
-On the Apollo510 the deep-sleep entry asks `tiku_tier_range_reserved()` about
-each 1 MB shared SRAM group above `__ssram_top` and powers down, for that
-sleep, every group no reservation (live, held or being built) overlaps.  Keep
+On an Apollo510 board that sets `TIKU_BOARD_SSRAM_DROP` (the
+TikuComputer-Apollo; other boards keep every group powered), the deep-sleep
+entry asks `tiku_tier_range_reserved()` about each 1 MB shared SRAM group
+above `__ssram_top` and powers down, for that sleep, every group no
+reservation (live, held or being built) overlaps.  Keep
 data there in a reservation; a write to unreserved shared SRAM is lost at the
 next deep sleep.  A connected debugger keeps the groups powered.  The static
 tenants below `__ssram_top` (`.ssram`, `.shared`) keep their groups; scratch
