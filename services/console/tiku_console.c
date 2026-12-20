@@ -154,6 +154,15 @@ rx_arrived(void)
 }
 #endif
 
+/** @brief Ticks to the pump's next drain: TIKU_CONSOLE_IDLE_TICKS while the
+ *         boot UART reports its bytes, else TIKU_CONSOLE_POLL_TICKS. */
+static tiku_clock_time_t
+pump_period(void)
+{
+    return (CONSOLE_RX_HOOK && wire == &boot_wire) ? TIKU_CONSOLE_IDLE_TICKS
+                                                    : TIKU_CONSOLE_POLL_TICKS;
+}
+
 /** @brief Whether anyone would take what the wire carries. */
 static uint8_t
 listening(void)
@@ -181,7 +190,7 @@ TIKU_PROCESS_THREAD(tiku_console_process, ev, data)
     (void)data;
 
     TIKU_PROCESS_BEGIN();
-    tiku_timer_set_event(&pump_timer, TIKU_CONSOLE_POLL_TICKS);
+    tiku_timer_set_event(&pump_timer, pump_period());
 #if CONSOLE_RX_HOOK
     /* The poll takes the bytes that came before the hook was set. */
     tiku_uart_rx_hook(rx_arrived);
@@ -190,11 +199,11 @@ TIKU_PROCESS_THREAD(tiku_console_process, ev, data)
     while (listening()) {
         TIKU_PROCESS_WAIT_EVENT();
         if (ev == TIKU_EVENT_TIMER) {
-            /* Restarted from now, so drains are TIKU_CONSOLE_POLL_TICKS
-             * apart.  tiku_timer_reset() would move the start past a
-             * stalled clock, which the expiry test reads as already due,
-             * and the timer would fire on every pass. */
-            tiku_timer_restart(&pump_timer);
+            /* Set from now, so drains are pump_period() apart.
+             * tiku_timer_reset() would move the start past a stalled clock,
+             * which the expiry test reads as already due, and the timer
+             * would fire on every pass. */
+            tiku_timer_set_event(&pump_timer, pump_period());
         }
         service();
     }
@@ -268,18 +277,17 @@ tiku_console_wake_on_text(struct tiku_process *p)
 uint8_t
 tiku_console_text_wakes(void)
 {
-    /* A channel's frames keep the reader polling: its drain serves them
-     * too, and in a shell build without the console's pump only it does. */
     if (!CONSOLE_RX_HOOK || wire != &boot_wire ||
-        text_waiter == (struct tiku_process *)0 || n_channels != 0u) {
+        text_waiter == (struct tiku_process *)0) {
         return 0u;
     }
 #if !TIKU_SHELL_ENABLE || CONSOLE_CARRIER
-    /* The pump queues the text and polls the waiter; it runs only while a
-     * channel or a text sink is registered. */
+    /* The pump queues the text, polls the waiter and serves the channels'
+     * frames; it runs only while a channel or a text sink is registered. */
     return tiku_console_pumping();
 #else
-    return 1u;
+    /* The waiter's drain is the only pump: a channel's frames wait for it. */
+    return (n_channels == 0u) ? 1u : 0u;
 #endif
 }
 

@@ -41,7 +41,9 @@ arrives and the timer is the fallback.  The nRF54L's driver reports a byte
 queued into an empty ring.  The MSP430's, whose ring a DMA channel fills,
 reports once a burst's last byte is in the ring, and at each start bit
 while the ring is half full.  The process sets the hook when it starts and
-clears it when it ends.
+clears it when it ends.  On the boot UART the fallback runs every
+`TIKU_CONSOLE_IDLE_TICKS` (1 s); a wire a test installs reports nothing and
+is drained every `TIKU_CONSOLE_POLL_TICKS`.
 
 ## Waking the reader
 
@@ -49,9 +51,8 @@ clears it when it ends.
 `tiku_console_getc()`: text the pump queues, text `tiku_console_inject()`
 adds and, in a shell build without the `Console` process, each report of the
 UART's hook.  `tiku_console_text_wakes()` says whether the wire reports its
-text and carries no channel's frames, which the reader's drain serves too
-(and alone in a shell build without the `Console` process), so the reader
-can stop polling the wire;
+text and no channel's frames wait for the reader's drain (a shell build
+without the `Console` process), so the reader can stop polling the wire;
 `tiku_console_rx_possible()` is
 0 on an RTT console while no debugger is attached (`DHCSR.C_DEBUGEN`, set by
 a J-Link when it attaches), since only a debugger writes RTT's input.

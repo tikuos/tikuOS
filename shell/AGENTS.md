@@ -54,9 +54,8 @@ tiku_draw_shell.c` is the model).
 
 The shell process passes every `TIKU_SHELL_POLL_TICKS` (about 50 ms) while
 `shell_busy()` in `tiku_shell.c` finds a reason: input only a poll finds (a
-console that does not report its text, a line that also carries a channel's
-frames, which the shell's drain serves, or an RTT console with a debugger
-attached), a pump, a job due within a second, a mailbox job, a rule on the
+console that does not report its text, a channel's frames that only the
+shell's drain serves, or an RTT console with a debugger attached), a pump, a job due within a second, a mailbox job, a rule on the
 poll path, or a watch, BASIC or network command running.  Otherwise it passes
 every `TIKU_SHELL_IDLE_TICKS` (1 s), and typed text the console reports polls
 it (`tiku_console_wake_on_text()`).  A command that needs a pass to advance

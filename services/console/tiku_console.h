@@ -56,11 +56,19 @@
  * without runs a process of the console's own at this cadence, for as long
  * as a channel or a text sink is registered.
  * @note A UART driver with TIKU_UART_HAS_RX_HOOK also polls that process
- *       from an interrupt when bytes arrive, so this cadence is the fallback
- *       there.
+ *       from an interrupt when bytes arrive, so there the fallback is
+ *       TIKU_CONSOLE_IDLE_TICKS.
  */
 #ifndef TIKU_CONSOLE_POLL_TICKS
 #define TIKU_CONSOLE_POLL_TICKS (TIKU_CLOCK_SECOND / 20)
+#endif
+
+/**
+ * @brief The console process's fallback cadence while the boot wire is a UART
+ *        that reports received bytes, in ticks.
+ */
+#ifndef TIKU_CONSOLE_IDLE_TICKS
+#define TIKU_CONSOLE_IDLE_TICKS (TIKU_CLOCK_SECOND)
 #endif
 
 /*---------------------------------------------------------------------------*/
@@ -227,8 +235,8 @@ struct tiku_process;
 void tiku_console_wake_on_text(struct tiku_process *p);
 
 /** @brief 1 while text arriving on the wire polls the process given to
- *         tiku_console_wake_on_text() and no channel is registered, so it
- *         need not poll the wire; else 0. */
+ *         tiku_console_wake_on_text() and no channel's frames wait for its
+ *         drain, so it need not poll the wire; else 0. */
 uint8_t tiku_console_text_wakes(void);
 
 /** @brief 0 while no byte can come down the wire, an RTT console with no
