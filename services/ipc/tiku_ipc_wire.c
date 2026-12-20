@@ -21,6 +21,10 @@
 #if TIKU_IPC_ENABLE
 enum { HELLO = 1, HELLO_ACK, COPY, COPY_ACK, INPUT, INPUT_ACK, OUTPUT, OUTPUT_DATA };
 #define RETRY_TICKS 4u
+/** @brief Longest wait between hellos the peer leaves unanswered. */
+#define HELLO_GAP_MAX ((tiku_clock_time_t)(2u * TIKU_CLOCK_SECOND))
+/** @brief Doublings of the wait between unanswered hellos, at most. */
+#define HELLO_DOUBLINGS 6u
 #define COPY_TICKS 128u
 
 /** @brief Decode a little-endian word of at most eight bytes. */
@@ -54,6 +58,16 @@ static tiku_clock_time_t carry(const tiku_ipc_wire_t *c, uint16_t length)
     if (!c->rate) return 0;
     ticks = (bytes*TIKU_CLOCK_SECOND + c->rate - 1u)/c->rate;
     return (tiku_clock_time_t)(ticks > most ? most : ticks);
+}
+/** @brief Ticks to a session's next hello: the fixed wait and the carrier's
+ *         time, doubled for each earlier hello the peer left unanswered, at
+ *         most HELLO_GAP_MAX unless the undoubled wait is longer. */
+static tiku_clock_time_t hello_gap(const tiku_ipc_wire_t *c)
+{
+    uint32_t base = (uint32_t)RETRY_TICKS + carry(c,0);
+    uint32_t gap = base << c->hello_misses;
+    if (gap > HELLO_GAP_MAX) gap = base > HELLO_GAP_MAX ? base : HELLO_GAP_MAX;
+    return (tiku_clock_time_t)gap;
 }
 /** @brief Copy one frame to the carrier; refusal retains the source state. */
 static int emit(tiku_ipc_wire_t *c, uint8_t kind, uint32_t id, uint16_t offset,
@@ -184,6 +198,7 @@ static void negotiate(tiku_ipc_wire_t *c, const uint8_t *p)
         lose(c);
         if (p[5] == HELLO && was_ready) c->epoch++;
     }
+    c->hello_misses = 0;
     c->peer_epoch = peer;
     c->peer_frame = frame;
     c->peer_message = (uint16_t)get(data+n+2,2);
@@ -375,12 +390,14 @@ void tiku_ipc_wire_pump(tiku_ipc_wire_t *c, uint16_t budget)
             c->peer_epoch = 0;
             memset(c->inbox,0,sizeof c->inbox);
             c->hello_at = now;
+            c->hello_misses = 0;
         } else c->local_session = session;
     }
     tiku_link_pump(c->link);
     if (!c->ready && !TIKU_CLOCK_LT(now,c->hello_at)) {
         (void)hello(c,HELLO);
-        c->hello_at = (tiku_clock_time_t)(now+RETRY_TICKS+carry(c,0));
+        c->hello_at = (tiku_clock_time_t)(now+hello_gap(c));
+        if (c->hello_misses < HELLO_DOUBLINGS) c->hello_misses++;
     }
     if(budget&&c->inbox[0].length){budget--;inbox_step(c,0);}
     if (c->hello_reply && hello(c,HELLO_ACK) == 0) c->hello_reply = 0;
@@ -480,6 +497,7 @@ static tiku_ipc_err_t reset(void *context, uint16_t endpoint)
     c->peer_epoch = 0;
     c->local_session = 0;
     c->hello_at = tiku_clock_time();
+    c->hello_misses = 0;
     memset(c->inbox,0,sizeof c->inbox);
     (void)tiku_ipc_service_at(endpoint,0);
     return TIKU_IPC_OK;
@@ -522,6 +540,7 @@ tiku_ipc_err_t tiku_ipc_wire_init(tiku_ipc_wire_t *c, tiku_link_t *link,
     c->link = link; c->name = name; c->endpoint = endpoint;
     c->epoch = epoch; c->frame_size = frame_size; c->sink = sink;
     c->rest = 0;
+    c->hello_misses = 0;
     c->shown_counts = c->shown_shape = 0;
     c->initialized = 1;
     tiku_link_on_recv(link,receive,c);
