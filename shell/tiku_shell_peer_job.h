@@ -33,6 +33,9 @@
  *        10 s; looks again at once after a job.
  */
 void tiku_shell_peer_job_tick(void);
+
+/** @brief 1 while a job taken from the mailbox is still running, else 0. */
+uint8_t tiku_shell_peer_job_running(void);
 #endif
 
 #endif /* TIKU_SHELL_PEER_JOB_H_ */

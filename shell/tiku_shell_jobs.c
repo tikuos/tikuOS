@@ -272,3 +272,18 @@ tiku_shell_jobs_tick(void)
         tiku_shell_parser_execute(buf);
     }
 }
+
+uint8_t
+tiku_shell_jobs_due_within(unsigned long seconds)
+{
+    unsigned long now = tiku_clock_seconds();
+    uint8_t i;
+
+    for (i = 0; i < TIKU_SHELL_JOBS_MAX; i++) {
+        if (job_table[i].type != TIKU_SHELL_JOB_FREE &&
+            job_table[i].next_fire_sec <= now + seconds) {
+            return 1u;
+        }
+    }
+    return 0u;
+}

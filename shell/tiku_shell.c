@@ -953,6 +953,8 @@ static struct {
     struct tiku_timer  timer;       /**< I/O poll timer, re-armed each pass;
                                      *   posts TIKU_EVENT_TIMER to this
                                      *   process. */
+    tiku_clock_time_t  period;      /**< The timer's interval: the poll or
+                                     *   the idle period. */
 } cli;
 
 /* cli.pos and the tab-completion lengths are uint8_t, so a line must index
@@ -1300,6 +1302,101 @@ void tiku_shell_remove_pump(tiku_shell_pump_fn fn)
     }
 }
 
+/**
+ * @brief 1 while a pass every TIKU_SHELL_POLL_TICKS is needed: input that only
+ *        a poll finds, a pump, a job due within a second, a mailbox job, a
+ *        rule on the poll path, or a watch, BASIC or network command running.
+ */
+static uint8_t shell_busy(void)
+{
+    if (!tiku_console_text_wakes() && tiku_console_rx_possible()) {
+        return 1u;
+    }
+    if (shell_pump_count != 0u) {
+        return 1u;
+    }
+#if defined(TIKU_CONSOLE_USB) || TIKU_SHELL_TCP_ENABLE
+    /* A polled USB stack and the TCP shell are serviced on each pass. */
+    return 1u;
+#else
+#if TIKU_SHELL_CMD_JOBS
+    if (tiku_shell_jobs_due_within(1UL)) {
+        return 1u;
+    }
+#endif
+#if TIKU_SHELL_PEER_JOB_RUNNER
+    if (tiku_shell_peer_job_running()) {
+        return 1u;
+    }
+#endif
+#if TIKU_SHELL_CMD_RULES
+    if (tiku_shell_rules_polled()) {
+        return 1u;
+    }
+#endif
+#if TIKU_SHELL_CMD_WATCH
+    if (tiku_shell_cmd_watch_active()) {
+        return 1u;
+    }
+#endif
+#if TIKU_SHELL_CMD_BASIC
+    if (tiku_basic_mode_active()) {
+        return 1u;
+    }
+#endif
+#if TIKU_SHELL_CMD_PING
+    if (tiku_shell_cmd_ping_active()) {
+        return 1u;
+    }
+#endif
+#if TIKU_SHELL_CMD_NTP
+    if (tiku_shell_cmd_ntp_active()) {
+        return 1u;
+    }
+#endif
+#if TIKU_SHELL_CMD_DNS
+    if (tiku_shell_cmd_dns_active()) {
+        return 1u;
+    }
+#endif
+#if TIKU_SHELL_CMD_MQTT
+    if (tiku_shell_cmd_mqtt_active()) {
+        return 1u;
+    }
+#endif
+    return 0u;
+#endif
+}
+
+/**
+ * @brief Re-arm the expired poll timer for the next pass: one poll period on
+ *        while shell_busy(), else the idle period.
+ */
+static void shell_rearm(void)
+{
+    tiku_clock_time_t want = shell_busy()
+                             ? (tiku_clock_time_t)TIKU_SHELL_POLL_TICKS
+                             : (tiku_clock_time_t)TIKU_SHELL_IDLE_TICKS;
+
+    if (want == cli.period) {
+        tiku_timer_reset(&cli.timer);
+    } else {
+        cli.period = want;
+        tiku_timer_set_event(&cli.timer, want);
+    }
+}
+
+/** @brief After an event or a pass: back to the poll period now if the shell
+ *         became busy while the idle period runs. */
+static void shell_hurry(void)
+{
+    if (cli.period != (tiku_clock_time_t)TIKU_SHELL_POLL_TICKS &&
+        shell_busy()) {
+        cli.period = (tiku_clock_time_t)TIKU_SHELL_POLL_TICKS;
+        tiku_timer_set_event(&cli.timer, cli.period);
+    }
+}
+
 /** @brief Run every registered pump once, in registration order. */
 static void shell_run_pumps(void)
 {
@@ -1555,7 +1652,10 @@ TIKU_PROCESS_THREAD(tiku_shell_process, ev, data)
     shell_print_prompt();
 #endif
 
-    tiku_timer_set_event(&cli.timer, TIKU_SHELL_POLL_TICKS);
+    cli.period = (tiku_clock_time_t)TIKU_SHELL_POLL_TICKS;
+    tiku_timer_set_event(&cli.timer, cli.period);
+    /* Typed text the console reports polls this process. */
+    tiku_console_wake_on_text(&tiku_shell_process);
 
     /* ---- Main loop ---- */
     while (1) {
@@ -1564,6 +1664,7 @@ TIKU_PROCESS_THREAD(tiku_shell_process, ev, data)
                                       || ev == TIKU_EVENT_POLL);
         if (ev == TIKU_EVENT_POLL) {
             shell_drain_input();
+            shell_hurry();
             continue;
         }
 
@@ -1599,6 +1700,7 @@ TIKU_PROCESS_THREAD(tiku_shell_process, ev, data)
 #if TIKU_SHELL_CMD_BASIC
             tiku_basic_mode_on_vfs(changed);
 #endif
+            shell_hurry();
             continue;
         }
 #endif
@@ -1656,7 +1758,7 @@ TIKU_PROCESS_THREAD(tiku_shell_process, ev, data)
 
         /* Re-arm poll timer first so commands that inspect
          * /sys/timer/count see it as active during execution. */
-        tiku_timer_reset(&cli.timer);
+        shell_rearm();
 
 #if TIKU_SHELL_TCP_ENABLE && TIKU_SHELL_NET_TEST && TIKU_SHELL_CMD_SLIP
         /* Net-test telnet: while a client is connected the drain below
@@ -1749,6 +1851,7 @@ TIKU_PROCESS_THREAD(tiku_shell_process, ev, data)
 #if TIKU_SHELL_TCP_ENABLE
         tiku_shell_io_tcp_flush();
 #endif
+        shell_hurry();
     }
 
     TIKU_PROCESS_END();

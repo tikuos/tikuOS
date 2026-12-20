@@ -562,6 +562,20 @@ rules_eval_one(tiku_shell_rule_t *r)
     }
 }
 
+uint8_t
+tiku_shell_rules_polled(void)
+{
+    uint8_t i;
+
+    for (i = 0; i < TIKU_SHELL_RULES_MAX; i++) {
+        if (rule_table[i].state == TIKU_SHELL_RULE_ACTIVE &&
+            !rule_table[i].armed) {
+            return 1u;
+        }
+    }
+    return 0u;
+}
+
 void
 tiku_shell_rules_tick(void)
 {

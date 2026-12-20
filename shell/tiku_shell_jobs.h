@@ -135,4 +135,7 @@ int8_t tiku_shell_jobs_schedule_argv(tiku_shell_job_type_t type,
  */
 void tiku_shell_jobs_tick(void);
 
+/** @brief 1 if a job fires within @p seconds (or is already due), else 0. */
+uint8_t tiku_shell_jobs_due_within(unsigned long seconds);
+
 #endif /* TIKU_SHELL_JOBS_H_ */

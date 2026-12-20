@@ -70,6 +70,12 @@
  */
 #define TIKU_SHELL_POLL_TICKS (TIKU_CLOCK_SECOND / 20)
 
+/**
+ * @brief Longest wait between passes, in clock ticks, while no input, job,
+ *        rule, pump or running command needs the poll.
+ */
+#define TIKU_SHELL_IDLE_TICKS (TIKU_CLOCK_SECOND)
+
 /*---------------------------------------------------------------------------*/
 /* TYPES                                                                     */
 /*---------------------------------------------------------------------------*/

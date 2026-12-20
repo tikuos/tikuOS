@@ -50,6 +50,18 @@ chain.  Output for a link goes through a RAM `tiku_shell_io_t` in front of
 the cable's and is flushed by a shell pump (`applications/board/gui/
 tiku_draw_shell.c` is the model).
 
+## The poll
+
+The shell process passes every `TIKU_SHELL_POLL_TICKS` (about 50 ms) while
+`shell_busy()` in `tiku_shell.c` finds a reason: input only a poll finds (a
+console that does not report its text, a line that also carries a channel's
+frames, which the shell's drain serves, or an RTT console with a debugger
+attached), a pump, a job due within a second, a mailbox job, a rule on the
+poll path, or a watch, BASIC or network command running.  Otherwise it passes
+every `TIKU_SHELL_IDLE_TICKS` (1 s), and typed text the console reports polls
+it (`tiku_console_wake_on_text()`).  A command that needs a pass to advance
+names its state in `shell_busy()`, or it advances once a second.
+
 ## Rules, jobs, watch
 
 The namespace is an event bus (`kernel/vfs/AGENTS.md`).  Rules on writable

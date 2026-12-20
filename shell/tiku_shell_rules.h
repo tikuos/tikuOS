@@ -172,6 +172,10 @@ int8_t tiku_shell_rules_add_argv(uint8_t argc, const char *argv[]);
  */
 void tiku_shell_rules_tick(void);
 
+/** @brief 1 if an active rule is on the poll path, which only
+ *         tiku_shell_rules_tick() evaluates, else 0. */
+uint8_t tiku_shell_rules_polled(void);
+
 /**
  * @brief Evaluate every active rule whose cached node is @p node_ptr, as the
  *        poll tick would.

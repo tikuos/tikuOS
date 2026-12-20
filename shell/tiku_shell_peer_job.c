@@ -121,6 +121,12 @@ job_lines(char *text)
     }
 }
 
+uint8_t
+tiku_shell_peer_job_running(void)
+{
+    return (job_name[0] != '\0') ? 1u : 0u;
+}
+
 void
 tiku_shell_peer_job_tick(void)
 {
