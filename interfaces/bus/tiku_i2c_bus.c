@@ -120,6 +120,27 @@ tiku_i2c_write_read(uint8_t addr,
     return tiku_i2c_arch_write_read(addr, tx_buf, tx_len, rx_buf, rx_len);
 }
 
+int
+tiku_i2c_write_write(uint8_t addr, const uint8_t *buf, uint16_t len,
+                     uint8_t addr2, const uint8_t *buf2, uint16_t len2)
+{
+#if defined(TIKU_I2C_ARCH_WRITE_WRITE)
+    if (buf == NULL || len == 0 || (len2 != 0 && buf2 == NULL)) {
+        return TIKU_I2C_ERR_PARAM;
+    }
+
+    return tiku_i2c_arch_write_write(addr, buf, len, addr2, buf2, len2);
+#else
+    (void)addr;
+    (void)buf;
+    (void)len;
+    (void)addr2;
+    (void)buf2;
+    (void)len2;
+    return TIKU_I2C_ERR_PARAM;
+#endif
+}
+
 #else  /* !TIKU_BOARD_I2C_BRW_100K */
 
 /*
@@ -175,6 +196,19 @@ tiku_i2c_write_read(uint8_t addr,
     (void)tx_len;
     (void)rx_buf;
     (void)rx_len;
+    return TIKU_I2C_ERR_PARAM;
+}
+
+int
+tiku_i2c_write_write(uint8_t addr, const uint8_t *buf, uint16_t len,
+                     uint8_t addr2, const uint8_t *buf2, uint16_t len2)
+{
+    (void)addr;
+    (void)buf;
+    (void)len;
+    (void)addr2;
+    (void)buf2;
+    (void)len2;
     return TIKU_I2C_ERR_PARAM;
 }
 

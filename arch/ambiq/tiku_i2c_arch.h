@@ -22,6 +22,9 @@
 /** @brief This port's I2C master offers TIKU_I2C_SPEED_FAST_PLUS. */
 #define TIKU_I2C_ARCH_FAST_PLUS     1
 
+/** @brief This port offers tiku_i2c_write_write(). */
+#define TIKU_I2C_ARCH_WRITE_WRITE   1
+
 /**
  * @brief Power the board's IOM and configure it as an I2C master.
  *
@@ -88,5 +91,15 @@ int  tiku_i2c_arch_probe(uint8_t addr);
 int  tiku_i2c_arch_write_read(uint8_t addr,
                               const uint8_t *tx_buf, uint16_t tx_len,
                               uint8_t *rx_buf,       uint16_t rx_len);
+
+/**
+ * @brief Write @p len bytes to @p addr, then with a repeated START @p len2
+ *        bytes to @p addr2: a command of no bytes sends the address alone.
+ * @return As tiku_i2c_arch_write(); TIKU_I2C_ERR_PARAM also for @p len2
+ *         above 4095 or a NULL @p buf2 with bytes to send.
+ */
+int  tiku_i2c_arch_write_write(uint8_t addr, const uint8_t *buf, uint16_t len,
+                               uint8_t addr2, const uint8_t *buf2,
+                               uint16_t len2);
 
 #endif /* TIKU_AMBIQ_I2C_ARCH_H_ */

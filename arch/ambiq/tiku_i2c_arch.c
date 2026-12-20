@@ -332,6 +332,24 @@ tiku_i2c_arch_write_read(uint8_t addr,
     return i2c_cmd(addr, NULL, rx_buf, rx_len, 0u);
 }
 
+int
+tiku_i2c_arch_write_write(uint8_t addr, const uint8_t *buf, uint16_t len,
+                          uint8_t addr2, const uint8_t *buf2, uint16_t len2)
+{
+    int rc;
+
+    if (!s_inited || buf == NULL || len == 0u || len > I2C_MAX_BYTES ||
+        (len2 != 0u && buf2 == NULL) || len2 > I2C_MAX_BYTES) {
+        return TIKU_I2C_ERR_PARAM;
+    }
+    rc = i2c_cmd(addr, buf, NULL, len, 1u);
+    if (rc != TIKU_I2C_OK) {
+        return rc;
+    }
+    /* A write command of no bytes sends the address alone. */
+    return i2c_cmd(addr2, (len2 != 0u) ? buf2 : buf, NULL, len2, 0u);
+}
+
 #else  /* !TIKU_BOARD_I2C_IOM_MODULE: no I2C wired */
 
 int
@@ -373,6 +391,14 @@ tiku_i2c_arch_write_read(uint8_t addr,
                          uint8_t *rx_buf, uint16_t rx_len)
 {
     (void)addr; (void)tx_buf; (void)tx_len; (void)rx_buf; (void)rx_len;
+    return TIKU_I2C_ERR_PARAM;
+}
+
+int
+tiku_i2c_arch_write_write(uint8_t addr, const uint8_t *buf, uint16_t len,
+                          uint8_t addr2, const uint8_t *buf2, uint16_t len2)
+{
+    (void)addr; (void)buf; (void)len; (void)addr2; (void)buf2; (void)len2;
     return TIKU_I2C_ERR_PARAM;
 }
 

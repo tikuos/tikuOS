@@ -139,6 +139,25 @@ int tiku_i2c_write_read(uint8_t addr,
                          const uint8_t *tx_buf, uint16_t tx_len,
                          uint8_t *rx_buf, uint16_t rx_len);
 
+/**
+ * @brief Two writes joined by a repeated START.
+ *
+ * Performs: START, addr+W, buf, repeated START, addr2+W, buf2, STOP.  A second
+ * write of no bytes sends addr2 alone, or with one 00h after it on the MSP430,
+ * as an FM24V F-RAM's sleep command (F8h, its own address, Sr, 86h) allows.
+ *
+ * @param addr   7-bit address of the first write (unshifted)
+ * @param buf    Data of the first write
+ * @param len    Its length (must be >= 1)
+ * @param addr2  7-bit address of the second write (unshifted)
+ * @param buf2   Data of the second write; NULL when @p len2 is 0
+ * @param len2   Its length, 0 or more
+ * @return TIKU_I2C_OK on success, negative error code on failure;
+ *         TIKU_I2C_ERR_PARAM on a port without TIKU_I2C_ARCH_WRITE_WRITE
+ */
+int tiku_i2c_write_write(uint8_t addr, const uint8_t *buf, uint16_t len,
+                         uint8_t addr2, const uint8_t *buf2, uint16_t len2);
+
 /** @brief Start a shared transaction deadline, in microseconds; zero succeeds.
  * @note Serialized foreground only. The P4 and S31 budget-enabled providers support
  * 1..50000 us; unsupported ports refuse. End the budget after the last operation.

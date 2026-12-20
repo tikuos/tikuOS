@@ -136,6 +136,42 @@ i2c_stop_answer(void)
 }
 
 /**
+ * @brief After a repeated START asked for with no byte to send: one byte
+ *        (00h) after the address, then STOP.
+ *
+ * The eUSCI_B holds SCL after a repeated START's address until a byte is
+ * loaded, and carries out no STOP asked for while it holds.  A part may
+ * refuse the byte, which drops the STOP asked for; it is asked again.
+ *
+ * @return TIKU_I2C_OK once the STOP is out, TIKU_I2C_ERR_NACK when the
+ *         address is refused, or TIKU_I2C_ERR_TIMEOUT
+ */
+static int
+i2c_restart_stop(void)
+{
+    uint16_t timeout = I2C_TIMEOUT;
+    int rc;
+
+    TIKU_I2C_IFG &= (uint16_t)~UCSTPIFG;
+    TIKU_I2C_TXBUF = 0u;
+    rc = i2c_wait_flag(UCTXIFG0);
+    if (rc != TIKU_I2C_OK) {
+        return rc;
+    }
+    TIKU_I2C_CTLW0 |= UCTXSTP;
+    while (!(TIKU_I2C_IFG & UCSTPIFG)) {
+        if (TIKU_I2C_IFG & UCNACKIFG) {
+            TIKU_I2C_IFG &= (uint16_t)~UCNACKIFG;
+            TIKU_I2C_CTLW0 |= UCTXSTP;
+        }
+        if (--timeout == 0u) {
+            return TIKU_I2C_ERR_TIMEOUT;
+        }
+    }
+    return TIKU_I2C_OK;
+}
+
+/**
  * @brief After a START from an idle bus with the write bit and IFG cleared,
  *        and no byte to send: send STOP once the START is on the bus.
  *
@@ -381,6 +417,62 @@ tiku_i2c_arch_write_read(uint8_t addr,
         }
         rx_buf[i] = (uint8_t)TIKU_I2C_RXBUF;
     }
+
+    return i2c_wait_stop();
+}
+
+int
+tiku_i2c_arch_write_write(uint8_t addr, const uint8_t *buf, uint16_t len,
+                          uint8_t addr2, const uint8_t *buf2, uint16_t len2)
+{
+    uint16_t i;
+    int rc;
+
+    /* Clear stale interrupt flags from any previous transaction */
+    TIKU_I2C_IFG = 0;
+
+    /* --- First write ----------------------------------------------------- */
+
+    TIKU_I2C_I2CSA = addr;
+    TIKU_I2C_CTLW0 |= UCTR | UCTXSTT;
+
+    for (i = 0; i < len; i++) {
+        rc = i2c_wait_flag(UCTXIFG0);
+        if (rc != TIKU_I2C_OK) {
+            return rc;
+        }
+        TIKU_I2C_TXBUF = buf[i];
+    }
+
+    /* Wait for the last byte to move into the shifter */
+    rc = i2c_wait_flag(UCTXIFG0);
+    if (rc != TIKU_I2C_OK) {
+        return rc;
+    }
+
+    /* --- Repeated START into the second write, still transmitting ------ */
+
+    TIKU_I2C_I2CSA = addr2;
+    TIKU_I2C_CTLW0 |= UCTXSTT;
+
+    /* A byte loaded now goes out after the repeated START and its address. */
+    if (len2 == 0u) {
+        return i2c_restart_stop();
+    }
+    for (i = 0; i < len2; i++) {
+        if (i != 0u) {
+            rc = i2c_wait_flag(UCTXIFG0);
+            if (rc != TIKU_I2C_OK) {
+                return rc;
+            }
+        }
+        TIKU_I2C_TXBUF = buf2[i];
+    }
+    rc = i2c_wait_flag(UCTXIFG0);
+    if (rc != TIKU_I2C_OK) {
+        return rc;
+    }
+    TIKU_I2C_CTLW0 |= UCTXSTP;
 
     return i2c_wait_stop();
 }

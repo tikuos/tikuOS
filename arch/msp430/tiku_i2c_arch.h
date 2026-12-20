@@ -23,6 +23,9 @@
 
 #include <interfaces/bus/tiku_i2c_bus.h>
 
+/** @brief This port offers tiku_i2c_write_write(). */
+#define TIKU_I2C_ARCH_WRITE_WRITE   1
+
 /*---------------------------------------------------------------------------*/
 /* FUNCTION PROTOTYPES                                                       */
 /*---------------------------------------------------------------------------*/
@@ -100,5 +103,18 @@ int tiku_i2c_arch_probe(uint8_t addr);
 int tiku_i2c_arch_write_read(uint8_t addr,
                               const uint8_t *tx_buf, uint16_t tx_len,
                               uint8_t *rx_buf, uint16_t rx_len);
+
+/**
+ * @brief Architecture-specific pair of writes joined by a repeated START.
+ *
+ * Sends START, @p addr with the write bit and @p len bytes, then a repeated
+ * START, @p addr2 with the write bit, @p len2 bytes (none: one 00h, since the
+ * eUSCI_B ends no transfer at a repeated START's address) and STOP.
+ *
+ * @return TIKU_I2C_OK, TIKU_I2C_ERR_NACK or TIKU_I2C_ERR_TIMEOUT
+ */
+int tiku_i2c_arch_write_write(uint8_t addr, const uint8_t *buf, uint16_t len,
+                              uint8_t addr2, const uint8_t *buf2,
+                              uint16_t len2);
 
 #endif /* TIKU_I2C_ARCH_H_ */
