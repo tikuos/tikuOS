@@ -176,17 +176,17 @@ unsigned char tiku_clock_fault(void);
 /*---------------------------------------------------------------------------*/
 
 /*
- * A port with an always-on free-running time base overrides all three
- * functions; tiku_clock.c's weak defaults never stretch, so the scheduler
- * keeps its per-tick wake-ups.
+ * A port with a tickless backend overrides all three functions;
+ * tiku_clock.c's weak defaults never stretch, so the scheduler keeps its
+ * per-tick wake-ups.
  */
 
 /**
- * @brief Stretch the next tick interrupt up to @p ticks_ahead away.
+ * @brief Let the idle sleep up to @p ticks_ahead ticks, to the next deadline.
  *
- * The scheduler calls it before a tick-woken idle while timers are armed but
- * none due.  The arch may program its compare straight to the next deadline,
- * and counts the elapsed ticks on wake, so the kernel clock stays exact.
+ * Called before a tick-woken idle while timers are armed but none due.  The
+ * arch moves its tick compare there, or lets its tick interrupts count without
+ * ending the idle; either way the kernel clock stays exact.
  *
  * @param ticks_ahead Ticks until the next software-timer deadline (>1)
  * @return Non-zero if the stretch was armed; 0 if it was not (no backend,

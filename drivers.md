@@ -519,7 +519,11 @@ the core sleeps in light mode instead.
 
 A mode that keeps console input is saved in a persist cell and taken again
 at the next boot, after the scheduler starts; a mode set with
-`allow-console-loss` lasts one boot. On the Apollo510, deep retains the core
+`allow-console-loss` lasts one boot. While timers are armed and none is due,
+the scheduler sleeps to the earliest deadline on the Ambiq, Nordic,
+ESP32-C61 and MSP430 ports: the first three move their tick compare there,
+and the MSP430's tick interrupts count the ticks in between without polling
+or ending the sleep. On the Apollo510, deep retains the core
 and its FP/MVE unit and lets the buck drop to low power while no peripheral
 needs it; the setting changes no other rail, retention or power gating.
 

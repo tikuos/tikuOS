@@ -8,7 +8,8 @@
  * tiku_timer_arch.c - MSP430 timer architecture implementation
  *
  * The system clock: Timer A0 from ACLK raises one interrupt per tick, which
- * advances the tick and second counts and polls the timer process.
+ * advances the tick and second counts and polls the timer process; inside a
+ * tickless stretch only the deadline's tick polls.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -22,6 +23,8 @@
 #include <tiku.h>
 #include <hal/tiku_clock_hal.h>
 #include <kernel/timers/tiku_crit.h>
+#include <kernel/timers/tiku_clock.h>
+#include <kernel/process/tiku_process.h>
 #include <hal/tiku_compiler.h>
 #include <stdio.h>
 
@@ -98,6 +101,10 @@ static unsigned char clock_chosen, clock_on_vlo;
 static volatile unsigned long tiku_arch_seconds = 0;
 static volatile tiku_clock_arch_time_t tiku_arch_count = 0;
 static volatile unsigned short tiku_arch_last_tar = 0;
+
+/* Ticks left in a tickless stretch, the deadline's included; 0 while none is
+ * open. */
+static volatile tiku_clock_time_t tiku_arch_stretch_left = 0;
 static unsigned char tiku_arch_clock_fault = TIKU_CLOCK_ARCH_FAULT_NONE;
 
 /*---------------------------------------------------------------------------*/
@@ -254,8 +261,9 @@ static void tiku_configure_aclk_source(void)
 /**
  * @brief Timer A0 CCR0 ISR: one system tick.
  *
- * Advances the tick and second counts, polls the timer process outside a
- * tiku_crit window, and leaves LPM3 on exit.
+ * Advances the tick and second counts; inside a tickless stretch it returns
+ * there until the deadline's tick or a queued event.  Then it polls the timer
+ * process outside a tiku_crit window and leaves LPM3 on exit.
  */
 TIKU_ISR(TIMER0_A0_VECTOR, timer0_a0_isr)
 {
@@ -265,6 +273,13 @@ TIKU_ISR(TIMER0_A0_VECTOR, timer0_a0_isr)
 
     if ((tiku_arch_count % TIKU_CLOCK_ARCH_CONF_SECOND) == 0) {
         ++tiku_arch_seconds;
+    }
+
+    if (tiku_arch_stretch_left != 0u) {
+        if (--tiku_arch_stretch_left != 0u && tiku_process_queue_empty()) {
+            return;
+        }
+        tiku_arch_stretch_left = 0u;
     }
 
     /* During a tiku_crit window, suppress the timer-process poll so
@@ -463,3 +478,29 @@ unsigned char tiku_clock_arch_fault(void)
 }
 
 /*---------------------------------------------------------------------------*/
+
+/*---------------------------------------------------------------------------*/
+/* TICKLESS IDLE                                                             */
+/*---------------------------------------------------------------------------*/
+
+/*
+ * Timer A0 keeps its period, so the UART's gap compare and the fine count
+ * stay within one tick; a stretch only stops the tick interrupts in between
+ * from polling and from ending the sleep.
+ */
+
+int tiku_clock_tickless_begin(tiku_clock_time_t ticks_ahead)
+{
+    tiku_arch_stretch_left = ticks_ahead;
+    return 1;
+}
+
+void tiku_clock_tickless_end(void)
+{
+    tiku_arch_stretch_left = 0u;
+}
+
+int tiku_clock_tickless_available(void)
+{
+    return 1;
+}
