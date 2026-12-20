@@ -915,6 +915,15 @@ uint8_t tiku_ipc_pending(void)
 }
 
 uint16_t tiku_ipc_endpoint_count(void) { return endpoint_count; }
+
+tiku_ipc_err_t tiku_ipc_session(uint16_t e, uint32_t *out)
+{
+    if (!initialized || e >= endpoint_count || out == NULL) return TIKU_IPC_INVALID;
+    tiku_atomic_enter();
+    *out = endpoints[e].session;
+    tiku_atomic_exit();
+    return TIKU_IPC_OK;
+}
 tiku_ipc_err_t tiku_ipc_query(tiku_ipc_endpoint_t endpoint, tiku_ipc_status_t *out)
 {
     int e = endpoint_get(endpoint);

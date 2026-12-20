@@ -137,9 +137,9 @@ static void lose(tiku_ipc_wire_t *c)
     c->control_seen = 0;
     (void)tiku_ipc_peer_reset(c->endpoint);
     {
-        tiku_ipc_status_t status;
-        if (tiku_ipc_status(c->endpoint,&status) == TIKU_IPC_OK)
-            c->local_session = status.session;
+        uint32_t session;
+        if (tiku_ipc_session(c->endpoint,&session) == TIKU_IPC_OK)
+            c->local_session = session;
     }
 }
 /** @brief Negotiate the endpoint name, logical caps and physical frame limit. */
@@ -205,14 +205,14 @@ static int copied(tiku_ipc_wire_t *c, const uint8_t *p)
 {
     uint32_t id = (uint32_t)get(p+24,4);
     uint16_t length = (uint16_t)get(p+32,2);
-    tiku_ipc_status_t status;
+    uint32_t session;
     if ((id & 3u) || !id || length > 64) { c->bad++; return 1; }
     if (id < c->control_seen) { c->stale++; return 1; }
     if (id == c->control_seen) c->duplicate++;
     else {
-        tiku_ipc_err_t result = tiku_ipc_status(c->endpoint, &status);
+        tiku_ipc_err_t result = tiku_ipc_session(c->endpoint, &session);
         if (result == TIKU_IPC_OK)
-            result = tiku_ipc_deliver(c->endpoint, status.session, p+40, length);
+            result = tiku_ipc_deliver(c->endpoint, session, p+40, length);
         if (result == TIKU_IPC_AGAIN) return 0;
         c->control_result = result;
         c->control_seen = id;
@@ -366,16 +366,16 @@ void tiku_ipc_wire_pump(tiku_ipc_wire_t *c, uint16_t budget)
     tiku_clock_time_t now = tiku_clock_time();
     if (!c || !c->initialized || c->retired || !budget) return;
     {
-        tiku_ipc_status_t status;
-        if (tiku_ipc_status(c->endpoint,&status) != TIKU_IPC_OK) return;
-        if (c->local_session && status.session != c->local_session) {
+        uint32_t session;
+        if (tiku_ipc_session(c->endpoint,&session) != TIKU_IPC_OK) return;
+        if (c->local_session && session != c->local_session) {
             if (c->epoch == UINT64_MAX) { c->retired = 1; return; }
             lose(c);
             c->epoch++;
             c->peer_epoch = 0;
             memset(c->inbox,0,sizeof c->inbox);
             c->hello_at = now;
-        } else c->local_session = status.session;
+        } else c->local_session = session;
     }
     tiku_link_pump(c->link);
     if (!c->ready && !TIKU_CLOCK_LT(now,c->hello_at)) {

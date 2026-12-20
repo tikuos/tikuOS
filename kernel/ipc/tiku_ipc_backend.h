@@ -78,6 +78,9 @@ tiku_ipc_err_t tiku_ipc_service_at(uint16_t endpoint, tiku_clock_time_t delay);
 /** @brief Note that what an endpoint's status reports has changed, so the
  *         status observer runs after the next progress; IRQ-safe. */
 void tiku_ipc_status_moved(void);
+/** @brief The endpoint's session into @p out, which tiku_ipc_status() also
+ *         reports, without the rest of the status; INVALID for a bad index. */
+tiku_ipc_err_t tiku_ipc_session(uint16_t endpoint, uint32_t *out);
 /** @brief Remove a backend's poll/retry deadline after it becomes inactive. */
 tiku_ipc_err_t tiku_ipc_service_stop(uint16_t endpoint);
 /** @brief IRQ-safe copied ingress; wrong session or full queue is refused. */
