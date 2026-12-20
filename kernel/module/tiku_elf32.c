@@ -167,6 +167,12 @@ static int dynamic_ok(const layout_t *l, const section_t *s)
     return 0;
 }
 
+/** Nonzero for the form of an identity section: 32 bytes of file data. */
+static int identity_data(const section_t *s)
+{
+    return s->type == 1 && s->size == 32;
+}
+
 static int metadata(layout_t *l, const tiku_elf_contract_t *c)
 {
     section_t strings;
@@ -195,7 +201,7 @@ static int metadata(layout_t *l, const tiku_elf_contract_t *c)
         }
         if (!strcmp(c->identity_section, name)) {
             uint8_t hash[32];
-            if (identity || seg != &l->rx || s.type != 1 || s.size != sizeof hash ||
+            if (identity || seg != &l->rx || !identity_data(&s) ||
                 !fetch(l->r, s.offset, hash, sizeof hash) ||
                 memcmp(hash, c->fingerprint, sizeof hash)) return TIKU_ELF_IDENTITY;
             identity = 1;
@@ -332,6 +338,42 @@ static int copy_segment(const tiku_elf_reader_t *r, const segment_t *s, uint8_t 
     return TIKU_ELF_OK;
 }
 
+/** Read the file header; nonzero for a little-endian ELF32 ET_DYN that
+ * header_machine_ok() accepts, with both header tables inside the file. */
+static int header(layout_t *l)
+{
+    file_header_t *h = &l->h;
+    return fetch(l->r, 0, h, sizeof *h) && !memcmp(h->ident, "\177ELF\1\1\1", 7) &&
+           h->type == 3 && header_machine_ok(h, &l->is_arm) && h->version == 1 &&
+           h->ehsize == sizeof *h && h->phsize == sizeof(segment_t) && h->shsize == sizeof(section_t) &&
+           fits(h->phoff, h->phnum * sizeof(segment_t), l->r->size) &&
+           fits(h->shoff, h->shnum * sizeof(section_t), l->r->size);
+}
+
+int tiku_elf32_identity(const tiku_elf_reader_t *r, const char *name, uint8_t out[32])
+{
+    if (!r || !r->read || !name || !out) return TIKU_ELF_FORMAT;
+    layout_t l = {.r = r};
+    section_t strings;
+    if (!header(&l) || !section(&l, l.h.shstr, &strings) || strings.type != SHT_STRTAB)
+        return TIKU_ELF_FORMAT;
+    /* The identity is the one allocated section of the name, as metadata()
+     * requires of a module it loads. */
+    uint32_t offset = 0, named = 0;
+    int formed = 0;
+    for (uint32_t i = 1; i < l.h.shnum; ++i) {
+        section_t s;
+        char text[128];
+        if (!section(&l, i, &s) || !string_at(&l, &strings, s.name, text)) return TIKU_ELF_FORMAT;
+        if (!(s.flags & SHF_ALLOC) || strcmp(text, name)) continue;
+        ++named;
+        formed = identity_data(&s);
+        offset = s.offset;
+    }
+    if (named != 1 || !formed) return TIKU_ELF_IDENTITY;
+    return fetch(r, offset, out, 32) ? TIKU_ELF_OK : TIKU_ELF_IO;
+}
+
 int tiku_elf32_load(const tiku_elf_reader_t *r, const tiku_elf_contract_t *c,
                     const tiku_elf_target_t *t, tiku_elf_image_t *out)
 {
@@ -339,12 +381,7 @@ int tiku_elf32_load(const tiku_elf_reader_t *r, const tiku_elf_contract_t *c,
         !c->entry_size || !t || !t->reserve || !t->release || !t->resolve || !t->publish ||
         !out || out->write_map) return TIKU_ELF_FORMAT;
     layout_t l = {.r = r};
-    file_header_t *h = &l.h;
-    if (!fetch(r, 0, h, sizeof *h) || memcmp(h->ident, "\177ELF\1\1\1", 7) ||
-        h->type != 3 || !header_machine_ok(h, &l.is_arm) || h->version != 1 ||
-        h->ehsize != sizeof *h || h->phsize != sizeof(segment_t) || h->shsize != sizeof(section_t) ||
-        !fits(h->phoff, h->phnum * sizeof(segment_t), r->size) ||
-        !fits(h->shoff, h->shnum * sizeof(section_t), r->size)) return TIKU_ELF_FORMAT;
+    if (!header(&l)) return TIKU_ELF_FORMAT;
     int status = segments(&l, c->max_image_bytes);
     if (!status) status = metadata(&l, c);
     if (!status) status = exports(&l, c, t);

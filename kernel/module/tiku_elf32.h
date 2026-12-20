@@ -56,6 +56,18 @@ enum {
  * releases its reservation and leaves the image empty. */
 int tiku_elf32_load(const tiku_elf_reader_t *reader, const tiku_elf_contract_t *contract,
                     const tiku_elf_target_t *target, tiku_elf_image_t *image);
+/**
+ * @brief Copy the 32 data bytes of the allocated section named @p name, which
+ *        a load compares with its contract's fingerprint, without a load.
+ * @return TIKU_ELF_OK; TIKU_ELF_FORMAT for a NULL argument or read function, a
+ *         file header a load refuses, section names that are no string table,
+ *         or a section whose header or name cannot be read, whose bytes lie
+ *         outside the file or whose name is no string of under 128 bytes in
+ *         that table; else TIKU_ELF_IDENTITY unless exactly one allocated
+ *         section has the name and it holds 32 data bytes; TIKU_ELF_IO when
+ *         reading them fails
+ */
+int tiku_elf32_identity(const tiku_elf_reader_t *reader, const char *name, uint8_t out[32]);
 /** Release a loaded image once its code and data have no live users. */
 void tiku_elf32_unload(const tiku_elf_target_t *target, tiku_elf_image_t *image);
 #endif
