@@ -17,6 +17,7 @@
 #include <hal/tiku_uart_port_hal.h>
 #include "tiku.h"            /* board pin macros via the device-select router */
 #include "apollo510.h"       /* CMSIS register map (UART / PWRCTRL / GPIO)    */
+#include "tiku_cpu_common.h" /* tiku_ambiq_clock_force()                      */
 
 #if defined(TIKU_BOARD_LINK_UART)
 
@@ -327,6 +328,9 @@ tiku_uart_link_open(void)
     if (link_open != 0u) {
         return &link_io;
     }
+    /* Deep sleep stops an HFRC nothing forces, and the UART with it: a frame
+     * in the FIFO stays there and a byte on RX is not received. */
+    tiku_ambiq_clock_force(TIKU_AMBIQ_CLOCK_LINK, CLKGEN_MISC_FRCHFRC_Msk);
     PWRCTRL->DEVPWREN_b.LINK_PWREN = 1u;
     while (PWRCTRL->DEVPWRSTATUS_b.LINK_PWRST == 0u) {
         /* wait for the power domain */
@@ -359,6 +363,7 @@ tiku_uart_link_close(void)
         LINK->IEC = 0xFFFFFFFFu;
         LINK->CR = 0u;
         PWRCTRL->DEVPWREN_b.LINK_PWREN = 0u;
+        tiku_ambiq_clock_force(TIKU_AMBIQ_CLOCK_LINK, 0u);
         link_open = 0u;
     }
     link_pad(TIKU_BOARD_LINK_TX_PIN, LINK_PAD_PARKED);

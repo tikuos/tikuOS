@@ -70,6 +70,7 @@ typedef enum {
     TIKU_AMBIQ_CLOCK_USB,
     TIKU_AMBIQ_CLOCK_ADC,
     TIKU_AMBIQ_CLOCK_EMMC,
+    TIKU_AMBIQ_CLOCK_LINK,
     TIKU_AMBIQ_CLOCK_USERS
 } tiku_ambiq_clock_owner_t;
 
