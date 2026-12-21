@@ -29,8 +29,8 @@
 /** @brief Core clock in Hz, read from the perf-mode status on each change. */
 static unsigned long s_core_hz = 96000000UL;
 
-/** @brief 1 when the tick start looked for the 32.768 kHz crystal and it
- *         did not count. */
+/** @brief 1 while TIMER0 clocks the system timer of a board that looks
+ *         for its 32.768 kHz crystal. */
 static int s_clock_fault;
 
 /**

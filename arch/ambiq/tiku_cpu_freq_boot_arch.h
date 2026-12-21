@@ -91,19 +91,18 @@ unsigned long tiku_cpu_ambiq_smclk_get_hz(void);
 unsigned long tiku_cpu_ambiq_aclk_get_hz(void);
 
 /**
- * @brief Report a clock fault: on the Apollo510, a 32.768 kHz crystal the
- *        tick start looked for and did not find counting.
+ * @brief Report a clock fault: on the Apollo510, TIMER0 clocking the system
+ *        timer of a board whose 32.768 kHz crystal has not been found.
  *
  * @return 1 for that fault, else 0; 0 on the Apollo4.
  */
 int           tiku_cpu_ambiq_clock_has_fault(void);
 
 /**
- * @brief Record the Apollo510 tick start's crystal check
- *        (tiku_htimer_arch.c).
+ * @brief Record the Apollo510 crystal check's result (tiku_htimer_arch.c).
  *
- * @param missing  Non-zero: the crystal did not count and TIMER0 clocks the
- *                 system timer
+ * @param missing  Non-zero: TIMER0 clocks the system timer, the crystal not
+ *                 found counting
  */
 void          tiku_cpu_ambiq_clock_fault_set(int missing);
 
