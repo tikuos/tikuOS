@@ -48,6 +48,14 @@
  */
 #define TIKU_BOARD_SSRAM_DROP       1
 
+/**
+ * @brief 1: before a deep sleep the SPI's IOM powers down when idle, and the
+ *        link UART when quiet, so the buck can idle (arch/ambiq/
+ *        tiku_spi_arch.c, tiku_uart_link_arch.c).
+ */
+#define TIKU_BOARD_SPI_REST         1
+#define TIKU_BOARD_LINK_REST        1
+
 /*---------------------------------------------------------------------------*/
 /* LED                                                                       */
 /*---------------------------------------------------------------------------*/

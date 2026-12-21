@@ -532,7 +532,14 @@ TikuComputer-Apollo), deep sleep also powers down, for that sleep, each 1 MB
 shared SRAM group that holds no static buffer and no tier reservation; memory
 outside a reservation there, scratch buffers included, does not outlast the
 sleep. Other Apollo510 boards keep every group powered. The setting changes no other
-rail, retention or power gating.
+rail, retention or power gating. A driver may add a call that runs before each
+deep sleep (`tiku_ambiq_deep_rest_add()`), ahead of the buck's choice; a call
+that reports its peripheral busy makes that sleep a plain WFI, as the link
+UART does while bytes go out, because in deep sleep its FIFO stops draining.
+With `TIKU_BOARD_SPI_REST` an open SPI's IOM, idle, powers down with its pads
+parked and powers up at the next transfer; with `TIKU_BOARD_LINK_REST` the
+link UART, quiet for 50 ms at 9600 bits a second or slower, powers down and
+its RX listens for a falling edge. The TikuComputer-Apollo sets both.
 
 On MSP430, `freq` takes 1, 4, 8 or 16 MHz and `/sys/cpu/freq_target`
 saves one of them for the next boot. The DCO runs at that rate and SMCLK

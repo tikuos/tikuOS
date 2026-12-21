@@ -65,6 +65,25 @@ void tiku_cpu_boot_ambiq_power_wfi_enter(void);
 void tiku_cpu_boot_ambiq_power_deep_enter(void);
 
 /**
+ * @brief A driver's call before each deep sleep, with interrupts masked: it
+ *        powers its peripheral down when nothing needs it.
+ * @return 1 while the peripheral is busy and needs its clocks through the
+ *         sleep, else 0
+ */
+typedef int (*tiku_ambiq_deep_rest_t)(void);
+
+/**
+ * @brief Add @p rest to the calls made before each deep sleep.
+ *
+ * Apollo510 only.  Each call runs before the buck's mode is chosen, so a
+ * peripheral it powers down no longer keeps the buck active; a call that
+ * returns 1 makes that sleep a plain WFI.
+ *
+ * @return 0 (also for a call already added), or -1 when the table is full
+ */
+int           tiku_ambiq_deep_rest_add(tiku_ambiq_deep_rest_t rest);
+
+/**
  * @brief Query the current core (MCLK) frequency.
  *
  * Read from the perf-mode status after the last mode change.  Busy delays

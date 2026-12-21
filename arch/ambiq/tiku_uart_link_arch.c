@@ -18,6 +18,10 @@
 #include "tiku.h"            /* board pin macros via the device-select router */
 #include "apollo510.h"       /* CMSIS register map (UART / PWRCTRL / GPIO)    */
 #include "tiku_cpu_common.h" /* tiku_ambiq_clock_force()                      */
+#if (TIKU_BOARD_LINK_REST + 0)
+#include <hal/tiku_cpu.h>              /* tiku_atomic_enter()        */
+#include "tiku_cpu_freq_boot_arch.h"   /* tiku_ambiq_deep_rest_add() */
+#endif
 
 #if defined(TIKU_BOARD_LINK_UART)
 
@@ -63,6 +67,58 @@
 #define NVIC_ICPR ((volatile uint32_t *)0xE000E280UL)
 #endif
 /** @} */
+
+#if (TIKU_BOARD_LINK_REST + 0)
+/**
+ * @name The link at rest (TIKU_BOARD_LINK_REST)
+ * Before a deep sleep a quiet link powers its UART down and listens on RX
+ * for a falling edge, which powers it up again.  The edge's line is GPIO
+ * line 56 + RX pad / 32; the vector table gives lines 57 to 63 to
+ * tiku_ambiq_uart_link_wake_isr().
+ * @{
+ */
+#define LINK_WAKE_GROUP  (TIKU_BOARD_LINK_RX_PIN / 32u)
+#if LINK_WAKE_GROUP == 0u || LINK_WAKE_GROUP > 7u
+#error "TIKU_BOARD_LINK_REST needs the link's RX pad between 32 and 255"
+#endif
+#define LINK_WAKE_BIT    (1UL << (TIKU_BOARD_LINK_RX_PIN % 32u))
+#define LINK_WAKE_IRQ    (56u + LINK_WAKE_GROUP)
+/** @brief The RX pad's group's interrupt enable (0), status (1), clear (2)
+ *         and set (3) registers. */
+#define LINK_WAKE_INT(k) ((&GPIO->MCUN0INT0EN)[LINK_WAKE_GROUP * 4u + (k)])
+/** @brief 1 while the RX pad reads high. */
+#define LINK_RX_HIGH()   (((&GPIO->RD0)[LINK_WAKE_GROUP] & LINK_WAKE_BIT) != 0u)
+/** @brief The RX pad listening: GPIO input with the 50k pull-up. */
+#define LINK_PAD_LISTEN  (3u | GPIO_PINCFG0_INPEN0_Msk |                    \
+                          ((uint32_t)GPIO_PINCFG0_PULLCFG0_PU50K <<          \
+                           GPIO_PINCFG0_PULLCFG0_Pos))
+/** @brief The RX pad at rest: listening, an interrupt on its falling edge. */
+#define LINK_PAD_WAKE    (LINK_PAD_LISTEN |                                  \
+                          ((uint32_t)GPIO_PINCFG0_IRPTEN0_INTFALL <<         \
+                           GPIO_PINCFG0_IRPTEN0_Pos))
+/** @brief The fastest speed the link rests at: a frame's leading END lets
+ *         the receiver start in time only while a character outlasts the
+ *         wake. */
+#ifndef TIKU_BOARD_LINK_REST_BAUD
+#define TIKU_BOARD_LINK_REST_BAUD  9600UL
+#endif
+/** @brief STIMER counts with no byte in or out before the link rests: 50 ms
+ *         at 32,768 Hz. */
+#define LINK_REST_HOLD   1638u
+/** @} */
+
+/** @brief The STIMER's count, triple-read and voted as the timer driver
+ *         reads it. */
+static uint32_t
+link_now(void)
+{
+    uint32_t v0 = STIMER->STTMR;
+    uint32_t v1 = STIMER->STTMR;
+    uint32_t v2 = STIMER->STTMR;
+
+    return (v0 == v1) ? v0 : v2;
+}
+#endif
 
 /** @name DR: one received character with its error bits, or one byte sent
  *  (a host model defines its own)
@@ -135,6 +191,10 @@ static volatile uint8_t  tx_ring[TIKU_UART_LINK_TX_RING];
 static volatile uint16_t tx_head, tx_tail;    /* the feeder writes tail   */
 static volatile uint16_t link_errors;
 static uint8_t           link_open;
+#if (TIKU_BOARD_LINK_REST + 0)
+static volatile uint8_t  link_awake;          /* the UART powered          */
+static volatile uint32_t link_seen;           /* STIMER at the last byte   */
+#endif
 static void            (*volatile link_hook)(void);
 static uint8_t           link_end;
 static uint32_t          link_baud = TIKU_BOARD_LINK_BAUD;
@@ -244,6 +304,9 @@ tiku_ambiq_uart_link_isr(void)
     uint8_t tell = 0u;
 
     LINK->IEC = mis;
+#if (TIKU_BOARD_LINK_REST + 0)
+    link_seen = link_now();
+#endif
     while ((LINK->FR & UART0_FR_RXFE_Msk) == 0u) {
         uint32_t data = LINK_DR_READ();
         uint8_t byte = (uint8_t)(data & 0xFFu);
@@ -264,6 +327,185 @@ tiku_ambiq_uart_link_isr(void)
         hook();
     }
 }
+
+/**
+ * @brief Force the HFRC, power the UART and program it at link_baud with the
+ *        receive interrupts, still off; the pads stay as they are.
+ */
+static void
+link_power_up(void)
+{
+    /* Deep sleep stops an HFRC nothing forces, and the UART with it: a frame
+     * in the FIFO stays there and a byte on RX is not received. */
+    tiku_ambiq_clock_force(TIKU_AMBIQ_CLOCK_LINK, CLKGEN_MISC_FRCHFRC_Msk);
+    PWRCTRL->DEVPWREN_b.LINK_PWREN = 1u;
+    while (PWRCTRL->DEVPWRSTATUS_b.LINK_PWRST == 0u) {
+        /* wait for the power domain */
+    }
+    LINK->CR = LINK_CR_OFF;
+    link_divisors(link_baud);
+    LINK->LCRH = LINK_LCRH;
+    LINK->IFLS = 0u;                             /* both FIFOs at 1/8 */
+    LINK->IEC = 0xFFFFFFFFu;
+    LINK->IER = UART0_IER_RXIM_Msk | UART0_IER_RTIM_Msk;
+}
+
+/**
+ * @brief Turn the UART on between its pads: RX first, so the receiver starts
+ *        on the line as it is, TX once the UART drives it idle-high; then
+ *        clear the line's pending flag.
+ */
+static void
+link_on(void)
+{
+    link_pad(TIKU_BOARD_LINK_RX_PIN, TIKU_BOARD_LINK_FUNCSEL);
+    LINK->CR = LINK_CR_ON;
+    link_pad(TIKU_BOARD_LINK_TX_PIN, TIKU_BOARD_LINK_FUNCSEL);
+    NVIC_ICPR[LINK_IRQ >> 5] = 1UL << (LINK_IRQ & 31u);
+}
+
+/** @brief The UART's interrupts and the UART off, its domain off, the HFRC
+ *         released. */
+static void
+link_power_down(void)
+{
+    LINK->IER = 0u;
+    LINK->IEC = 0xFFFFFFFFu;
+    LINK->CR = 0u;
+    PWRCTRL->DEVPWREN_b.LINK_PWREN = 0u;
+    tiku_ambiq_clock_force(TIKU_AMBIQ_CLOCK_LINK, 0u);
+}
+
+#if (TIKU_BOARD_LINK_REST + 0)
+/** @brief Stop listening for the edge: the pad's interrupt off, its flag and
+ *         its line's pending flag cleared, the line masked. */
+static void
+link_wake_disarm(void)
+{
+    LINK_WAKE_INT(0) &= ~LINK_WAKE_BIT;
+    LINK_WAKE_INT(2) = LINK_WAKE_BIT;
+    NVIC_ICER[LINK_WAKE_IRQ >> 5] = 1UL << (LINK_WAKE_IRQ & 31u);
+    NVIC_ICPR[LINK_WAKE_IRQ >> 5] = 1UL << (LINK_WAKE_IRQ & 31u);
+}
+
+/** @brief STIMER counts in @p quarters quarter-bits at link_baud. */
+static uint32_t
+link_counts(uint32_t quarters)
+{
+    return (uint32_t)((32768UL * quarters + 2UL * link_baud) / (4UL * link_baud));
+}
+
+/**
+ * @brief Power a resting link up; call with interrupts masked.
+ *
+ * A frame's leading END holds RX low for seven bits: after 5.5 or more, and
+ * a rise within two characters, the receiver starts on that high, before the
+ * marker.  Otherwise it waits for a character of high, eight at most.
+ *
+ * @param edge  1 from the edge's interrupt, 0 from thread context
+ */
+static void
+link_wake(uint8_t edge)
+{
+    uint32_t t0, low, high_since, now;
+
+    link_pad(TIKU_BOARD_LINK_RX_PIN, LINK_PAD_LISTEN);
+    link_wake_disarm();
+    link_power_up();
+    t0 = link_now();
+    low = 0u;
+    while (!LINK_RX_HIGH() && low < link_counts(80u)) {
+        low = link_now() - t0;            /* inside a character */
+    }
+    if ((low < link_counts(22u) || !LINK_RX_HIGH()) &&
+        (edge != 0u || low != 0u)) {
+        t0 = link_now();
+        high_since = t0;
+        do {
+            now = link_now();
+            if (!LINK_RX_HIGH()) {
+                high_since = now;
+            }
+        } while ((uint32_t)(now - high_since) < link_counts(40u) &&
+                 (uint32_t)(now - t0) < link_counts(320u));
+    }
+    link_on();
+    link_awake = 1u;
+    link_seen = link_now();
+    link_irq_on();
+}
+
+/**
+ * @brief Before a deep sleep: power the UART down when the link is open and
+ *        has been quiet for LINK_REST_HOLD, at a speed no faster than
+ *        TIKU_BOARD_LINK_REST_BAUD, with nothing to send or receive.
+ *
+ * TX is parked high and RX listens for the next start bit.  A start bit
+ * already under way when RX began listening raises the edge flag here.
+ *
+ * @return 1 while bytes wait to go out or are going out, else 0
+ */
+static int
+link_rest(void)
+{
+    if (link_open == 0u || link_awake == 0u) {
+        return 0;
+    }
+    if (tx_head != tx_tail ||
+        (LINK->FR & (UART0_FR_TXFE_Msk | UART0_FR_BUSY_Msk)) !=
+            UART0_FR_TXFE_Msk) {
+        return 1;
+    }
+    if (link_baud > TIKU_BOARD_LINK_REST_BAUD ||
+        (LINK->FR & UART0_FR_RXFE_Msk) == 0u ||
+        (uint32_t)(link_now() - link_seen) < LINK_REST_HOLD) {
+        return 0;
+    }
+    link_irq_off();
+    LINK->IER = 0u;
+    LINK->IEC = 0xFFFFFFFFu;
+    LINK->CR = 0u;
+    link_pad(TIKU_BOARD_LINK_TX_PIN, LINK_PAD_PARKED);
+    link_pad(TIKU_BOARD_LINK_RX_PIN, LINK_PAD_WAKE);
+    LINK_WAKE_INT(2) = LINK_WAKE_BIT;
+    LINK_WAKE_INT(0) |= LINK_WAKE_BIT;
+    NVIC_ICPR[LINK_WAKE_IRQ >> 5] = 1UL << (LINK_WAKE_IRQ & 31u);
+    NVIC_ISER[LINK_WAKE_IRQ >> 5] = 1UL << (LINK_WAKE_IRQ & 31u);
+    PWRCTRL->DEVPWREN_b.LINK_PWREN = 0u;
+    tiku_ambiq_clock_force(TIKU_AMBIQ_CLOCK_LINK, 0u);
+    link_awake = 0u;
+    if (!LINK_RX_HIGH()) {
+        LINK_WAKE_INT(3) = LINK_WAKE_BIT;
+    }
+    return 0;
+}
+
+/** @brief GPIO lines 57 to 63: the falling edge on a resting link's RX. */
+void
+tiku_ambiq_uart_link_wake_isr(void)
+{
+    LINK_WAKE_INT(2) = LINK_WAKE_BIT;
+    if (link_open != 0u && link_awake == 0u) {
+        link_wake(1u);
+    }
+}
+
+/** @brief Wake a resting link from thread context. */
+static void
+link_wake_now(void)
+{
+    if (link_awake == 0u) {
+        tiku_atomic_enter();
+        if (link_awake == 0u) {
+            link_wake(0u);
+        }
+        tiku_atomic_exit();
+    }
+}
+#define LINK_WAKE_NOW()  link_wake_now()
+#else
+#define LINK_WAKE_NOW()  ((void)0)
+#endif
 
 /** @brief Copy up to @p length received bytes into @p out. */
 static int
@@ -310,6 +552,10 @@ link_write(void *unused, const uint8_t *data, size_t length)
     }
     tx_head = head;
     if (n != 0u) {
+        LINK_WAKE_NOW();
+#if (TIKU_BOARD_LINK_REST + 0)
+        link_seen = link_now();
+#endif
         link_irq_off();
         if ((LINK->IER & UART0_IER_TXIM_Msk) == 0u && tx_fill() != 0u) {
             LINK->IEC = UART0_IEC_TXIC_Msk;
@@ -328,27 +574,16 @@ tiku_uart_link_open(void)
     if (link_open != 0u) {
         return &link_io;
     }
-    /* Deep sleep stops an HFRC nothing forces, and the UART with it: a frame
-     * in the FIFO stays there and a byte on RX is not received. */
-    tiku_ambiq_clock_force(TIKU_AMBIQ_CLOCK_LINK, CLKGEN_MISC_FRCHFRC_Msk);
-    PWRCTRL->DEVPWREN_b.LINK_PWREN = 1u;
-    while (PWRCTRL->DEVPWRSTATUS_b.LINK_PWRST == 0u) {
-        /* wait for the power domain */
-    }
-    LINK->CR = LINK_CR_OFF;
-    link_divisors(link_baud);
-    LINK->LCRH = LINK_LCRH;
-    LINK->IFLS = 0u;                             /* both FIFOs at 1/8 */
     rx_head = rx_tail = 0u;
     tx_head = tx_tail = 0u;
     link_errors = 0u;
-    LINK->IEC = 0xFFFFFFFFu;
-    LINK->IER = UART0_IER_RXIM_Msk | UART0_IER_RTIM_Msk;
-    LINK->CR = LINK_CR_ON;
-    /* The pads go to the UART once it drives TX idle-high. */
-    link_pad(TIKU_BOARD_LINK_TX_PIN, TIKU_BOARD_LINK_FUNCSEL);
-    link_pad(TIKU_BOARD_LINK_RX_PIN, TIKU_BOARD_LINK_FUNCSEL);
-    NVIC_ICPR[LINK_IRQ >> 5] = 1UL << (LINK_IRQ & 31u);
+    link_power_up();
+    link_on();
+#if (TIKU_BOARD_LINK_REST + 0)
+    link_awake = 1u;
+    link_seen = link_now();
+    (void)tiku_ambiq_deep_rest_add(link_rest);
+#endif
     link_open = 1u;
     link_irq_on();
     return &link_io;
@@ -359,11 +594,15 @@ tiku_uart_link_close(void)
 {
     if (link_open != 0u) {
         link_irq_off();
-        LINK->IER = 0u;
-        LINK->IEC = 0xFFFFFFFFu;
-        LINK->CR = 0u;
-        PWRCTRL->DEVPWREN_b.LINK_PWREN = 0u;
-        tiku_ambiq_clock_force(TIKU_AMBIQ_CLOCK_LINK, 0u);
+#if (TIKU_BOARD_LINK_REST + 0)
+        link_wake_disarm();
+        if (link_awake != 0u) {
+            link_power_down();
+        }
+        link_awake = 0u;
+#else
+        link_power_down();
+#endif
         link_open = 0u;
     }
     link_pad(TIKU_BOARD_LINK_TX_PIN, LINK_PAD_PARKED);
@@ -392,6 +631,7 @@ tiku_uart_link_set_baud(uint32_t baud)
         return -1;
     }
     if (link_open != 0u) {
+        LINK_WAKE_NOW();
         if (tx_head != tx_tail ||
             (LINK->FR & (UART0_FR_TXFE_Msk | UART0_FR_BUSY_Msk)) !=
                 UART0_FR_TXFE_Msk) {

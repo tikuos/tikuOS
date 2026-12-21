@@ -361,6 +361,17 @@ as its peer; its board controls assert the Apollo510's reset high, through
 Q1 (`TIKU_BOARD_CTL_RESET_HIGH`).  The Apollo510's link UART interrupt
 requests the first endpoint's service, as the nRF54L's does.
 
+Between deep sleeps the Apollo510's link UART rests (`TIKU_BOARD_LINK_REST`)
+once the link has been quiet for 50 ms at 9600 bits a second or slower: the
+UART and its domain go off and RX listens for a falling edge.  A frame's
+leading END holds RX low for seven bits, long enough for the UART to come
+back and start on END's last three, so the frame arrives whole.  Text the
+MSP430 prints to a resting link arrives damaged; the peer drops it as it
+drops any text between frames.  A write, or a new speed, wakes the link
+first.  While bytes wait or go out the Apollo510 sleeps with its clocks on:
+in deep sleep the UART's FIFO stops draining.  At rest the board idles at
+0.53 mA in place of 0.75 (both probes attached).
+
 Measured on the board (2026-12-15), from the Apollo510's shell: with the
 MSP430's peer on its link UART, `peer speed msp` to 115200, 460800 and
 1000000 bits a second, each followed by a read through `/mnt/msp`; with the

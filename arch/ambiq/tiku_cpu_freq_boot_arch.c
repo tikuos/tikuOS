@@ -621,6 +621,25 @@ void tiku_cpu_boot_ambiq_power_wfi_enter(void) {
                           (2u << PWRMODCTL_CPDLPSTATE_ELPSTATE_Pos) |   \
                           (2u << PWRMODCTL_CPDLPSTATE_CLPSTATE_Pos))
 
+/** @brief Calls made before each deep sleep (tiku_ambiq_deep_rest_add()). */
+#define AMBIQ_DEEP_RESTS 4u
+static tiku_ambiq_deep_rest_t deep_rests[AMBIQ_DEEP_RESTS];
+
+int tiku_ambiq_deep_rest_add(tiku_ambiq_deep_rest_t rest) {
+    uint32_t i;
+
+    for (i = 0u; i < AMBIQ_DEEP_RESTS; i++) {
+        if (deep_rests[i] == rest) {
+            return 0;
+        }
+        if (deep_rests[i] == (tiku_ambiq_deep_rest_t)0) {
+            deep_rests[i] = rest;
+            return 0;
+        }
+    }
+    return -1;
+}
+
 /** @brief The buck and LDO active overrides the buck start-up sets. */
 #define AMBIQ_VR_OVERRIDES (MCUCTRL_VRCTRL_SIMOBUCKOVER_Msk |           \
                             MCUCTRL_VRCTRL_CORELDOOVER_Msk  |           \
@@ -684,13 +703,24 @@ static uint32_t ambiq_ssram_unheld(void) {
 }
 
 void tiku_cpu_boot_ambiq_power_deep_enter(void) {
-    uint32_t cpdlp, ovr = 0u;
+    uint32_t cpdlp, ovr = 0u, i;
+    int busy = 0;
 
     /* AmbiqSuite sleeps deep from LP mode only with the OTP off; 250 MHz
      * mode would also need its power-switch overrides cleared. */
     if (PWRCTRL->MCUPERFREQ_b.MCUPERFSTATUS ==
             PWRCTRL_MCUPERFREQ_MCUPERFSTATUS_HP ||
         PWRCTRL->DEVPWRSTATUS_b.PWRSTOTP != 0u) {
+        __asm__ volatile ("wfi" ::: "memory");
+        return;
+    }
+
+    /* A peripheral mid-transfer sleeps with its clocks: in deep sleep the
+     * link UART's FIFO stops draining. */
+    for (i = 0u; i < AMBIQ_DEEP_RESTS && deep_rests[i] != 0; i++) {
+        busy |= deep_rests[i]();
+    }
+    if (busy != 0) {
         __asm__ volatile ("wfi" ::: "memory");
         return;
     }

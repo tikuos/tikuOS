@@ -111,6 +111,13 @@ void tiku_ambiq_uart0_isr(void)            __attribute__((weak, alias("ambiq_def
  * defines it and enables only its own UART's line.
  */
 void tiku_ambiq_uart_link_isr(void)        __attribute__((weak, alias("ambiq_default_handler")));
+/**
+ * @brief Link wake ISR (GPIO lines 57-63, pads 32-255) — weak alias
+ *
+ * tiku_uart_link_arch.c defines it with TIKU_BOARD_LINK_REST and enables only
+ * the line of its RX pad.
+ */
+void tiku_ambiq_uart_link_wake_isr(void)   __attribute__((weak, alias("ambiq_default_handler")));
 #endif
 /** @brief STIMER Compare0 ISR (htimer source) — weak alias */
 void tiku_ambiq_stimer_cmpr0_isr(void)     __attribute__((weak, alias("ambiq_default_handler")));
@@ -302,6 +309,11 @@ __attribute__((section(".vectors"), used)) = {
     [16 + 29 ... 16 + 31] = ambiq_default_handler,   /* skip IRQ 28 (GPU)   */
 #endif
     [16 + 34 ... 16 + 55] = ambiq_default_handler,
+#if (TIKU_BOARD_HAS_LINK_UART + 0)
+    [16 + 57 ... 16 + 63] = tiku_ambiq_uart_link_wake_isr, /* IRQ 57-63 GPIO */
+    [16 + 64 ... 16 + 66] = ambiq_default_handler,
+#else
     [16 + 57 ... 16 + 66] = ambiq_default_handler,
+#endif
     [16 + 68 ... 16 + 134] = ambiq_default_handler,
 };
