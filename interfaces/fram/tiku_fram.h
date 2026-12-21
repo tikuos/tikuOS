@@ -102,14 +102,14 @@ int tiku_fram_write(const tiku_fram_t *f, uint32_t addr, const uint8_t *buf,
                     uint16_t len);
 
 /**
- * @brief Put an I2C part into its sleep mode until its next access.
+ * @brief Put a part into its sleep mode until its next access.
  *
- * An FM24V draws 5 uA asleep against 90 in standby.  Each call of this file
- * on an I2C part first wakes it, whichever side of a shared bus put it to
- * sleep: the part refuses its address until it is ready, within 400 us.
+ * Each call of this file first wakes an I2C part.  An SPI part is woken by
+ * the first call after a start or after this side's sleep, in 450 us; a side
+ * that gives a shared bus away sends it to sleep first.
  *
- * @return TIKU_FRAM_OK; TIKU_FRAM_ERR_PARAM for an SPI part or on a port
- *         without tiku_i2c_write_write(); TIKU_FRAM_ERR_BUS
+ * @return TIKU_FRAM_OK; TIKU_FRAM_ERR_PARAM for no part, or for an I2C part
+ *         on a port without tiku_i2c_write_write(); TIKU_FRAM_ERR_BUS
  */
 int tiku_fram_sleep(const tiku_fram_t *f);
 

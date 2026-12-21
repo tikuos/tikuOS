@@ -96,11 +96,12 @@ mb_take(void *ctx)
     return (tiku_board_ctl_borrow() == TIKU_BOARD_CTL_OK) ? 0 : -1;
 }
 
-/** @brief Give it back. */
+/** @brief Send the part to sleep, then give the bus back. */
 static void
 mb_give(void *ctx)
 {
     (void)ctx;
+    (void)tiku_fram_sleep(&mb_part);
     tiku_board_ctl_borrow_end();
 }
 
@@ -142,11 +143,12 @@ mb_take(void *ctx)
     }
 }
 
-/** @brief Drop busy. */
+/** @brief Send the part to sleep, then drop busy. */
 static void
 mb_give(void *ctx)
 {
     (void)ctx;
+    (void)tiku_fram_sleep(&mb_part);
     (void)tiku_gpio_clear(TIKU_BOARD_SHARE_BUSY_PORT,
                           TIKU_BOARD_SHARE_BUSY_PIN);
 }

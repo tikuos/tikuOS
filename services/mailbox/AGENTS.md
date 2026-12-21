@@ -119,14 +119,22 @@ with the mailbox.  While the MSP430 boots, the switch pull-downs give it the
 bus, and the nRF's operations answer `ENOTSUP`.  The MSP430's `fram` command
 borrows the bus for each operation in the same way and closes its I2C bus
 before giving it back; the coprocessor's `fram` command takes no part in the
-handshake.  The I2C F-RAM (an FM24V02A) is asleep between uses:
-`tiku_fram_sleep()` sends it to sleep after each `fram` operation on it, and
-the MSP430 sends it to sleep when it switches the rail on, while it still
-holds the bus.  Each access wakes it first, by addressing it until it answers
-(the part needs up to 400 µs).  The sleep needs the I2C driver's
+handshake.
+
+Both F-RAMs are asleep between uses.  `tiku_fram_sleep()` sends the
+mailbox's SPI part (an FM25V10) to sleep at the end of each mailbox
+operation, before the bus is given back, and after each `fram` operation on
+it; the MSP430 also sends it to sleep when it switches the rail on, while it
+still holds the bus.  The first access of the next operation wakes it: a
+status read drops its chip select, and the part gets 450 µs (it needs up to
+400).  Both processors run this, so both images change together: a side that
+does not wake the part reads nothing from one the other side left asleep.
+The I2C F-RAM (an FM24V02A) sleeps after each `fram` operation on it and at
+rail on.  Each access wakes it first, by addressing it until it answers (the
+part needs up to 400 µs).  Its sleep needs the I2C driver's
 `tiku_i2c_write_write()`, which the MSP430 and Apollo510 drivers offer and
-the nRF54L10's does not, so a part an nRF access woke stays awake until the
-MSP430 next uses it or switches the rail on.
+the nRF54L10's does not, so an I2C part an nRF access woke stays awake until
+the MSP430 next uses it or switches the rail on.
 
 Measured on the board (2026-11-27): the nRF writes and reads back a 64-byte
 file in about 10 ms alone; with the MSP430 writing at the same time, 2000

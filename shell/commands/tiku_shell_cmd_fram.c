@@ -146,7 +146,7 @@ fram_take(void)
 }
 
 /**
- * @brief After an operation on @p f: an I2C part back to sleep, then the bus
+ * @brief After an operation on @p f: the part back to sleep, then the bus
  *        given back after fram_take().  The I2C bus closes first, so the next
  *        operation opens it on the bus: left open while its pins are switched
  *        away, it fails every transfer after the first.
@@ -154,9 +154,7 @@ fram_take(void)
 static void
 fram_give(const tiku_fram_t *f)
 {
-    if (f->bus == TIKU_FRAM_BUS_I2C) {
-        (void)tiku_fram_sleep(f);
-    }
+    (void)tiku_fram_sleep(f);
 #if defined(TIKU_BOARD_HAS_BOARD_CTL) && TIKU_BOARD_HAS_BOARD_CTL
 #if defined(TIKU_BOARD_HAS_FRAM_I2C) && TIKU_BOARD_HAS_FRAM_I2C
     tiku_i2c_close();

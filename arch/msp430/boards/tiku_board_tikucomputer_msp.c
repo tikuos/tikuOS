@@ -16,8 +16,9 @@
 
 #include <interfaces/board/tiku_board_ctl.h>
 #include <interfaces/gpio/tiku_gpio_owner.h>
-#if (TIKU_BOARD_HAS_FRAM_I2C + 0)
+#if (TIKU_BOARD_HAS_FRAM_I2C + 0) || (TIKU_BOARD_HAS_FRAM_SPI + 0)
 #include <interfaces/bus/tiku_i2c_bus.h>
+#include <interfaces/bus/tiku_spi_bus.h>
 #include <interfaces/fram/tiku_fram.h>
 #endif
 #include "tiku.h"
@@ -157,26 +158,39 @@ ctl_i2c_pins(void)
 }
 
 /**
- * @brief While this side holds the bus, send the rail's I2C F-RAM to sleep:
- *        it powers up in standby.  An I2C bus this opened is closed again.
+ * @brief While this side holds the bus, send the rail's F-RAMs to sleep:
+ *        they power up in standby.  A bus this opened is closed again.
  */
 static void
 ctl_fram_sleep(void)
 {
-#if (TIKU_BOARD_HAS_FRAM_I2C + 0)
+#if (TIKU_BOARD_HAS_FRAM_I2C + 0) || (TIKU_BOARD_HAS_FRAM_SPI + 0)
     uint8_t was_open;
 
     if (ctl_bus_now() != TIKU_BOARD_BUS_HOST) {
         return;
     }
-    /* The bus's pull-ups and the part come up with the rail. */
+    /* The bus's pull-ups and the parts come up with the rail. */
     tiku_cpu_msp430_delay_us(CTL_RAIL_READY_US);
+#if (TIKU_BOARD_HAS_FRAM_I2C + 0)
     was_open = (tiku_i2c_get_config() != (const tiku_i2c_config_t *)0)
                ? 1u : 0u;
     (void)tiku_fram_sleep(&tiku_fram_board_i2c);
     if (was_open == 0u) {
         tiku_i2c_close();
     }
+#endif
+#if (TIKU_BOARD_HAS_FRAM_SPI + 0)
+    was_open = (tiku_spi_get_config() != (const tiku_spi_config_t *)0)
+               ? 1u : 0u;
+    (void)tiku_fram_sleep(&tiku_fram_board_spi);
+    if (was_open == 0u) {
+        /* Its pins back to the outputs, driven low, they were. */
+        tiku_spi_close();
+        P5SEL0 &= (uint8_t)~CTL_SPI;
+        P5SEL1 &= (uint8_t)~CTL_SPI;
+    }
+#endif
 #endif
 }
 

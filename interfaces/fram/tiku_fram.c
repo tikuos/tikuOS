@@ -58,6 +58,12 @@
 #define FRAM_OP_READ   0x03u
 #define FRAM_OP_WRITE  0x02u
 #define FRAM_OP_RDID   0x9Fu
+#define FRAM_OP_RDSR   0x05u
+#define FRAM_OP_SLEEP  0xB9u
+
+/** @brief Microseconds an FM25V asleep is given after its select falls: it
+ *         answers no opcode until tREC, 400 us at most, has passed. */
+#define FRAM_SPI_WAKE_US  450u
 
 /** @brief Reserved 7-bit address of the I2C device-ID read (0xF8 >> 1). */
 #define FRAM_I2C_ID_ADDR  0x7Cu
@@ -86,6 +92,10 @@ const tiku_fram_t tiku_fram_board_i2c = {
 /*---------------------------------------------------------------------------*/
 /* HELPERS                                                                   */
 /*---------------------------------------------------------------------------*/
+
+/** @brief The SPI part known awake: the one this side last woke and has not
+ *         sent to sleep since; NULL after a start and after a sleep. */
+static const tiku_fram_t *fram_spi_awake;
 
 /** @brief Store the low @p n bytes of @p addr in @p out, most significant first. */
 static void
@@ -116,8 +126,34 @@ fram_check(const tiku_fram_t *f, uint32_t addr, const void *buf, uint16_t len)
 }
 
 /**
- * @brief Open the SPI bus if it is closed or in a mode the FM25V lacks, and
- *        drive the chip select high as an output.
+ * @brief One SPI command: the select low, @p hdr out, then @p out written or
+ *        @p in read (one of them non-NULL), the select high.
+ * @return TIKU_FRAM_OK or TIKU_FRAM_ERR_BUS
+ */
+static int
+fram_spi_cmd(const tiku_fram_t *f, const uint8_t *hdr, uint16_t hdr_len,
+             const uint8_t *out, uint8_t *in, uint16_t len)
+{
+    int rc;
+
+    (void)tiku_gpio_clear(f->cs_port, f->cs_pin);
+    rc = tiku_spi_write(hdr, hdr_len);
+    if (rc == TIKU_SPI_OK && len != 0u) {
+        rc = (out != (const uint8_t *)0) ? tiku_spi_write(out, len)
+                                         : tiku_spi_read(in, len);
+    }
+    (void)tiku_gpio_set(f->cs_port, f->cs_pin);
+    return (rc == TIKU_SPI_OK) ? TIKU_FRAM_OK : TIKU_FRAM_ERR_BUS;
+}
+
+/**
+ * @brief Open the SPI bus if it is closed or in a mode the FM25V lacks, drive
+ *        the chip select high as an output, and wake a part not known awake.
+ *
+ * The part may be asleep after a start or a tiku_fram_sleep() on either side
+ * of a shared bus.  A status read drops its select, which starts the wake;
+ * the part is then given FRAM_SPI_WAKE_US.
+ *
  * @return TIKU_FRAM_OK or TIKU_FRAM_ERR_BUS
  */
 static int
@@ -141,28 +177,18 @@ fram_spi_begin(const tiku_fram_t *f)
         tiku_gpio_dir_out(f->cs_port, f->cs_pin) != 0) {
         return TIKU_FRAM_ERR_BUS;
     }
-    return TIKU_FRAM_OK;
-}
+    if (fram_spi_awake != f) {
+        static const uint8_t op = FRAM_OP_RDSR;
+        uint8_t status;
 
-/**
- * @brief One SPI command: the select low, @p hdr out, then @p out written or
- *        @p in read (one of them non-NULL), the select high.
- * @return TIKU_FRAM_OK or TIKU_FRAM_ERR_BUS
- */
-static int
-fram_spi_cmd(const tiku_fram_t *f, const uint8_t *hdr, uint16_t hdr_len,
-             const uint8_t *out, uint8_t *in, uint16_t len)
-{
-    int rc;
-
-    (void)tiku_gpio_clear(f->cs_port, f->cs_pin);
-    rc = tiku_spi_write(hdr, hdr_len);
-    if (rc == TIKU_SPI_OK && len != 0u) {
-        rc = (out != (const uint8_t *)0) ? tiku_spi_write(out, len)
-                                         : tiku_spi_read(in, len);
+        if (fram_spi_cmd(f, &op, 1u, (const uint8_t *)0, &status, 1u) !=
+            TIKU_FRAM_OK) {
+            return TIKU_FRAM_ERR_BUS;
+        }
+        tiku_common_delay_us(FRAM_SPI_WAKE_US);
+        fram_spi_awake = f;
     }
-    (void)tiku_gpio_set(f->cs_port, f->cs_pin);
-    return (rc == TIKU_SPI_OK) ? TIKU_FRAM_OK : TIKU_FRAM_ERR_BUS;
+    return TIKU_FRAM_OK;
 }
 
 /** @brief Open the I2C bus at FRAM_I2C_SPEED if it is closed, then probe
@@ -325,7 +351,22 @@ tiku_fram_sleep(const tiku_fram_t *f)
     uint8_t dev;
     int rc;
 
-    if (f == (const tiku_fram_t *)0 || f->bus != TIKU_FRAM_BUS_I2C) {
+    if (f == (const tiku_fram_t *)0) {
+        return TIKU_FRAM_ERR_PARAM;
+    }
+    if (f->bus == TIKU_FRAM_BUS_SPI) {
+        static const uint8_t op = FRAM_OP_SLEEP;
+
+        /* Awake first: a part asleep takes the select's fall as its wake
+         * and may miss the opcode. */
+        rc = fram_spi_begin(f);
+        if (rc != TIKU_FRAM_OK) {
+            return rc;
+        }
+        fram_spi_awake = (const tiku_fram_t *)0;
+        return fram_spi_cmd(f, &op, 1u, (const uint8_t *)0, (uint8_t *)0, 0u);
+    }
+    if (f->bus != TIKU_FRAM_BUS_I2C) {
         return TIKU_FRAM_ERR_PARAM;
     }
     /* Awake first: a sleeping part does not answer F8h. */
