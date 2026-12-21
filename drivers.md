@@ -539,9 +539,11 @@ deep sleep (`tiku_ambiq_deep_rest_add()`), ahead of the buck's choice; a call
 that reports its peripheral busy makes that sleep a plain WFI, as the link
 UART does while bytes go out, because in deep sleep its FIFO stops draining.
 With `TIKU_BOARD_SPI_REST` an open SPI's IOM, idle, powers down with its pads
-parked and powers up at the next transfer; with `TIKU_BOARD_LINK_REST` the
-link UART, quiet for 50 ms at 9600 bits a second or slower, powers down and
-its RX listens for a falling edge. The TikuComputer-Apollo sets both.
+parked and powers up at the next transfer; with `TIKU_BOARD_I2C_REST` an open
+I2C's IOM does the same, SCL and SDA released to the bus's pull-ups; with
+`TIKU_BOARD_LINK_REST` the link UART, quiet for 50 ms at 9600 bits a second
+or slower, powers down and its RX listens for a falling edge. The
+TikuComputer-Apollo sets all three.
 
 On MSP430, `freq` takes 1, 4, 8 or 16 MHz and `/sys/cpu/freq_target`
 saves one of them for the next boot. The DCO runs at that rate and SMCLK

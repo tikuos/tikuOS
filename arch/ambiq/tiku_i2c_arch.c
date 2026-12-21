@@ -22,6 +22,9 @@
 #include "apollo510.h"       /* CMSIS register map (IOM / PWRCTRL / GPIO) */
 #include "tiku_cpu_common.h" /* tiku_cpu_ambiq_delay_us() */
 #include <stddef.h>
+#if (TIKU_BOARD_I2C_REST + 0)
+#include "tiku_cpu_freq_boot_arch.h"   /* tiku_ambiq_deep_rest_add() */
+#endif
 
 /**
  * @name The board's IOM instance and its PWRCTRL field names
@@ -90,6 +93,9 @@ static uint32_t s_clkcfg;      /* CLKCFG of the last successful init */
 static uint32_t s_smod_en;     /* SUBMODCTRL value that enables the I2C master */
 static uint32_t s_reset_us;    /* FIFORSTN low time: 12 SCL periods */
 static uint8_t  s_inited;
+#if (TIKU_BOARD_I2C_REST + 0)
+static uint8_t  s_powered;     /* the IOM powered and programmed */
+#endif
 
 /*---------------------------------------------------------------------------*/
 /* HELPERS                                                                   */
@@ -141,6 +147,87 @@ i2c_recover(void)
 }
 
 /**
+ * @brief Power the IOM, route its pads and program it from s_clkcfg: the I2C
+ *        master, polled, its FIFOs reset.
+ *
+ * IOM4 and IOM5 share a power domain: with IOM4 powered, IOM5 keeps its
+ * registers and its status bit while its enable is clear, so every register
+ * is written here whatever the domain held.
+ */
+static void
+i2c_configure(void)
+{
+    PWRCTRL->DEVPWREN_b.I2C_PWREN = 1u;
+    while (PWRCTRL->DEVPWRSTATUS_b.I2C_PWRST == 0u) {
+        /* wait for the power domain */
+    }
+    i2c_pad(TIKU_BOARD_I2C_SCL_PIN, I2C_PAD(TIKU_BOARD_I2C_SCL_FUNCSEL));
+    i2c_pad(TIKU_BOARD_I2C_SDA_PIN, I2C_PAD(TIKU_BOARD_I2C_SDA_FUNCSEL));
+
+    I2C_IOM->SUBMODCTRL = 0u;
+    I2C_IOM->MI2CCFG = I2C_MI2CCFG;
+    I2C_IOM->CLKCFG = s_clkcfg;
+    s_smod_en = (I2C_IOM->SUBMODCTRL_b.SMOD0TYPE ==
+                 IOM0_SUBMODCTRL_SMOD0TYPE_MI2C)
+                    ? (1u << IOM0_SUBMODCTRL_SMOD0EN_Pos)
+                    : (1u << IOM0_SUBMODCTRL_SMOD1EN_Pos);
+    I2C_IOM->INTEN = 0u;
+    I2C_IOM->DMACFG_b.DMAEN = 0u;
+    i2c_recover();
+#if (TIKU_BOARD_I2C_REST + 0)
+    s_powered = 1u;
+#endif
+}
+
+#if (TIKU_BOARD_I2C_REST + 0)
+/** @brief A pad parked: GPIO, input and output off, no pull; the bus's own
+ *         pull-ups hold SCL and SDA high. */
+#define I2C_PAD_PARKED  3u
+
+/** @brief Park SCL and SDA released. */
+static void
+i2c_pads_park(void)
+{
+    i2c_pad(TIKU_BOARD_I2C_SCL_PIN, I2C_PAD_PARKED);
+    i2c_pad(TIKU_BOARD_I2C_SDA_PIN, I2C_PAD_PARKED);
+}
+
+/**
+ * @brief Before a deep sleep: power an open, idle IOM down with its pads
+ *        parked; the next command powers it again (i2c_wake()).
+ * @return 1 while a command is under way, else 0
+ */
+static int
+i2c_rest(void)
+{
+    if (!s_inited || !s_powered) {
+        return 0;
+    }
+    if ((I2C_IOM->STATUS & (IOM0_STATUS_IDLEST_Msk | IOM0_STATUS_CMDACT_Msk)) !=
+        IOM0_STATUS_IDLEST_Msk) {
+        return 1;
+    }
+    i2c_pads_park();
+    I2C_IOM->SUBMODCTRL = 0u;
+    PWRCTRL->DEVPWREN_b.I2C_PWREN = 0u;
+    s_powered = 0u;
+    return 0;
+}
+
+/** @brief Power and program a rested IOM again. */
+static void
+i2c_wake(void)
+{
+    if (!s_powered) {
+        i2c_configure();
+    }
+}
+#define I2C_WAKE()  i2c_wake()
+#else
+#define I2C_WAKE()  ((void)0)
+#endif
+
+/**
  * @brief One IOM command to @p addr: write @p len bytes from @p tx, or read
  *        @p len bytes into @p rx when @p tx is NULL.
  *
@@ -158,6 +245,7 @@ i2c_cmd(uint8_t addr, const uint8_t *tx, uint8_t *rx, uint16_t len,
     uint32_t guard = 0;
     uint32_t st;
 
+    I2C_WAKE();
     if (i2c_wait_idle() != 0) {
         i2c_recover();
         return TIKU_I2C_ERR_BUSY;
@@ -247,25 +335,12 @@ tiku_i2c_arch_init(const tiku_i2c_config_t *config)
         return TIKU_I2C_ERR_PARAM;
     }
 
-    PWRCTRL->DEVPWREN_b.I2C_PWREN = 1u;
-    while (PWRCTRL->DEVPWRSTATUS_b.I2C_PWRST == 0u) {
-        /* wait for the power domain */
-    }
-    i2c_pad(TIKU_BOARD_I2C_SCL_PIN, I2C_PAD(TIKU_BOARD_I2C_SCL_FUNCSEL));
-    i2c_pad(TIKU_BOARD_I2C_SDA_PIN, I2C_PAD(TIKU_BOARD_I2C_SDA_FUNCSEL));
-
-    I2C_IOM->SUBMODCTRL = 0u;
-    I2C_IOM->MI2CCFG = I2C_MI2CCFG;
-    I2C_IOM->CLKCFG = s_clkcfg;
-    s_smod_en = (I2C_IOM->SUBMODCTRL_b.SMOD0TYPE ==
-                 IOM0_SUBMODCTRL_SMOD0TYPE_MI2C)
-                    ? (1u << IOM0_SUBMODCTRL_SMOD0EN_Pos)
-                    : (1u << IOM0_SUBMODCTRL_SMOD1EN_Pos);
-    I2C_IOM->INTEN = 0u;
-    I2C_IOM->DMACFG_b.DMAEN = 0u;
-    i2c_recover();
+    i2c_configure();
 
     s_inited = 1u;
+#if (TIKU_BOARD_I2C_REST + 0)
+    (void)tiku_ambiq_deep_rest_add(i2c_rest);
+#endif
     if (i2c_wait_idle() != 0) {
         tiku_i2c_arch_close();
         return TIKU_I2C_ERR_BUSY;
@@ -279,9 +354,19 @@ tiku_i2c_arch_close(void)
     if (!s_inited) {
         return;
     }
+#if (TIKU_BOARD_I2C_REST + 0)
+    if (s_powered) {
+        I2C_IOM->SUBMODCTRL = 0u;
+        I2C_IOM->CLKCFG = 0u;
+        PWRCTRL->DEVPWREN_b.I2C_PWREN = 0u;
+        s_powered = 0u;
+    }
+    i2c_pads_park();
+#else
     I2C_IOM->SUBMODCTRL = 0u;
     I2C_IOM->CLKCFG = 0u;
     PWRCTRL->DEVPWREN_b.I2C_PWREN = 0u;
+#endif
     s_inited = 0u;
 }
 
