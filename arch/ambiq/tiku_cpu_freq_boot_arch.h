@@ -91,11 +91,21 @@ unsigned long tiku_cpu_ambiq_smclk_get_hz(void);
 unsigned long tiku_cpu_ambiq_aclk_get_hz(void);
 
 /**
- * @brief Report a clock fault; this port does no oscillator-fault detection.
+ * @brief Report a clock fault: on the Apollo510, a 32.768 kHz crystal the
+ *        tick start looked for and did not find counting.
  *
- * @return 0.
+ * @return 1 for that fault, else 0; 0 on the Apollo4.
  */
 int           tiku_cpu_ambiq_clock_has_fault(void);
+
+/**
+ * @brief Record the Apollo510 tick start's crystal check
+ *        (tiku_htimer_arch.c).
+ *
+ * @param missing  Non-zero: the crystal did not count and TIMER0 clocks the
+ *                 system timer
+ */
+void          tiku_cpu_ambiq_clock_fault_set(int missing);
 
 /**
  * @brief Write cached data in [addr, addr+len) back to memory.

@@ -35,20 +35,30 @@
 #define STIMER_CLKSEL_XTAL_32KHZ  3u
 #define STIMER_CLKSEL_TIMER0      7u
 
-/** @brief 1 when the board has the 32.768 kHz crystal; a board header says
- *         0 (TIKU_BOARD_STIMER_XTAL) when it is not fitted. */
+/** @brief 1 when every board of the kind has the 32.768 kHz crystal.  A
+ *         board header says 0 (TIKU_BOARD_STIMER_XTAL) when not every board
+ *         has it; the tick start then looks for it. */
 #ifndef TIKU_BOARD_STIMER_XTAL
 #define TIKU_BOARD_STIMER_XTAL    1
 #endif
 
-/** @brief The STIMER's clock while the core is awake. */
 #if TIKU_BOARD_STIMER_XTAL
+/** @brief The STIMER's clock while the core is awake. */
 #define STIMER_CLKSEL_AWAKE       STIMER_CLKSEL_XTAL_32KHZ
 #else
-#define STIMER_CLKSEL_AWAKE       STIMER_CLKSEL_TIMER0
+/** @brief The STIMER's clock while the core is awake: TIMER0's output, or
+ *         the crystal once the tick start has found it counting. */
+static uint32_t s_clksel_awake = STIMER_CLKSEL_TIMER0;
+#define STIMER_CLKSEL_AWAKE       s_clksel_awake
 /** @brief TIMER0 counts of the HFRC's 6 MHz tap per STIMER count: 6 MHz /
  *         183 = 32,786.9 Hz, 0.06 % above the crystal's rate. */
 #define STIMER_HFRC_DIVIDE        183u
+/** @brief The crystal check: STIMER counts let pass after the crystal is
+ *         selected, counts then timed, and how far the TIMER0 periods across
+ *         the timed counts may differ from their number. */
+#define STIMER_XTAL_SETTLE        32u
+#define STIMER_XTAL_TIMED         128u
+#define STIMER_XTAL_SLACK         8u
 #endif
 #define STIMER_COMPAREAEN         (1u << 8)
 #define STIMER_COMPAREBEN         (1u << 9)
@@ -84,6 +94,11 @@ static uint32_t s_tick_rate_hz = 128u;
 
 /** @brief Core clock in Hz, for the LFRC calibration. */
 extern unsigned long tiku_cpu_ambiq_clock_get_hz(void);
+#if !TIKU_BOARD_STIMER_XTAL
+/** @brief Record a crystal that does not count as the clock fault; in
+ *         tiku_cpu_freq_boot_arch.c. */
+extern void tiku_cpu_ambiq_clock_fault_set(int missing);
+#endif
 
 /** @brief Advance the kernel tick by one; in tiku_timer_arch.c. */
 extern void tiku_ambiq_tick_advance(void);
@@ -113,13 +128,23 @@ static uint32_t stimer_counter(void) {
  * the oscillator core and comparator, routes through (not bypasses) the
  * comparator, and asserts the software-override enable bit.
  */
-#if TIKU_BOARD_STIMER_XTAL
-static void stimer_awake_clock_enable(void) {
+static void stimer_xtal_enable(void) {
     MCUCTRL->XTALCTRL_b.XTALPDNB       = 1u;  /* power up XTAL core       */
     MCUCTRL->XTALCTRL_b.XTALCOMPPDNB   = 1u;  /* power up the comparator  */
     MCUCTRL->XTALCTRL_b.XTALCOMPBYPASS = 0u;  /* use the comparator       */
     MCUCTRL->XTALCTRL_b.XTALCOREDISFB  = 0u;  /* enable comparator feedbk */
     MCUCTRL->XTALCTRL_b.XTALSWE        = 1u;  /* software override enable */
+}
+
+#if TIKU_BOARD_STIMER_XTAL
+/** @brief Bring up the STIMER's awake clock: the crystal. */
+static void stimer_awake_clock_enable(void) {
+    stimer_xtal_enable();
+}
+
+/** @brief Choose the STIMER's awake clock: the crystal. */
+static void stimer_awake_clock_find(void) {
+    stimer_xtal_enable();
 }
 #else
 /**
@@ -129,7 +154,7 @@ static void stimer_awake_clock_enable(void) {
  * again; the STIMER counts once per period.  A TIMER0 that already runs this
  * way is left alone, so its count does not restart.
  */
-static void stimer_awake_clock_enable(void) {
+static void stimer_timer0_start(void) {
     uint32_t run = ((uint32_t)TIMER_CTRL0_TMR0CLK_HFRC_DIV16 << TIMER_CTRL0_TMR0CLK_Pos) |
                    ((uint32_t)TIMER_CTRL0_TMR0FN_UPCOUNT << TIMER_CTRL0_TMR0FN_Pos) |
                    TIMER_CTRL0_TMR0EN_Msk;
@@ -144,6 +169,73 @@ static void stimer_awake_clock_enable(void) {
     TIMER->CTRL0    = (run & ~TIMER_CTRL0_TMR0EN_Msk) | TIMER_CTRL0_TMR0CLR_Msk;
     TIMER->CTRL0    = run;
     TIMER->GLOBEN  |= TIMER_GLOBEN_ENB0_Msk;
+}
+
+/**
+ * @brief Count TIMER0's periods while the STIMER advances @p counts.
+ *
+ * @param counts  STIMER counts to wait for
+ * @param most    Periods after which the wait ends early
+ * @return The periods counted; above @p most when the STIMER did not advance
+ *         @p counts within them
+ */
+static uint32_t stimer_timer0_periods(uint32_t counts, uint32_t most) {
+    uint32_t c0 = stimer_counter();
+    uint32_t prev = TIMER->TIMER0;
+    uint32_t now, periods = 0u, spin = 4000000u;
+
+    while ((uint32_t)(stimer_counter() - c0) < counts) {
+        now = TIMER->TIMER0;
+        if (now < prev) {
+            periods++;
+        }
+        prev = now;
+        if (periods > most || --spin == 0u) {
+            return most + 1u;
+        }
+    }
+    return periods;
+}
+
+/**
+ * @brief Choose the STIMER's awake clock: the crystal when it counts at
+ *        TIMER0's rate, TIMER0 otherwise.
+ *
+ * Runs TIMER0, selects the crystal with both compares off, lets
+ * STIMER_XTAL_SETTLE counts pass and times STIMER_XTAL_TIMED against TIMER0's
+ * periods.  A crystal chosen stops TIMER0; one refused is the clock fault.
+ */
+static void stimer_awake_clock_find(void) {
+    uint32_t xtalctrl = MCUCTRL->XTALCTRL;
+    uint32_t most = 2u * STIMER_XTAL_TIMED;
+    uint32_t periods;
+
+    s_clksel_awake = STIMER_CLKSEL_TIMER0;
+    stimer_timer0_start();
+    stimer_xtal_enable();
+    STIMER->STCFG = STIMER_CLKSEL_XTAL_32KHZ;
+    if (stimer_timer0_periods(STIMER_XTAL_SETTLE, most) <= most) {
+        periods = stimer_timer0_periods(STIMER_XTAL_TIMED, most);
+        if (periods >= STIMER_XTAL_TIMED - STIMER_XTAL_SLACK &&
+            periods <= STIMER_XTAL_TIMED + STIMER_XTAL_SLACK) {
+            s_clksel_awake = STIMER_CLKSEL_XTAL_32KHZ;
+        }
+    }
+    if (s_clksel_awake == STIMER_CLKSEL_XTAL_32KHZ) {
+        TIMER->CTRL0 = 0u;
+    } else {
+        MCUCTRL->XTALCTRL = xtalctrl;   /* as the board booted with it */
+    }
+    tiku_cpu_ambiq_clock_fault_set(s_clksel_awake != STIMER_CLKSEL_XTAL_32KHZ);
+}
+
+/** @brief Bring up the clock the tick start chose. */
+static void stimer_awake_clock_enable(void) {
+    if (s_clksel_awake == STIMER_CLKSEL_XTAL_32KHZ) {
+        stimer_xtal_enable();
+    } else {
+        stimer_timer0_start();
+    }
 }
 #endif
 
@@ -217,8 +309,8 @@ static void stimer_tick_rearm_boundary(void) {
 }
 
 void tiku_htimer_arch_init(void) {
-    /* The STIMER runs from the 32.768 kHz crystal.  COMPAREBEN stays set:
-     * tiku_clock_arch_init() runs first and armed the kernel tick on
+    /* The STIMER keeps the clock the tick start chose.  COMPAREBEN stays
+     * set: tiku_clock_arch_init() runs first and armed the kernel tick on
      * compare B. */
     stimer_awake_clock_enable();
 
@@ -296,7 +388,7 @@ void tiku_ambiq_stimer_cmpr0_isr(void) {
  * @brief Start the always-on periodic kernel tick on STIMER compare-B (IRQ 33).
  *
  * Called once from tiku_clock_arch_init(), which runs before the htimer init,
- * so it does the full STIMER bring-up: crystal, free-running counter,
+ * so it does the full STIMER bring-up: awake clock chosen and running,
  * compare-B armed one period ahead, COMPAREB unmasked, NVIC IRQ 33 enabled.
  *
  * @param period_counts  STIMER counts per kernel tick (32768 / tick rate)
@@ -306,7 +398,7 @@ void tiku_ambiq_stimer_tick_start(uint32_t period_counts) {
     s_tick_rate_hz = 32768u / s_tick_period;      /* tick_start runs on XTAL */
     if (s_tick_rate_hz == 0u) { s_tick_rate_hz = 1u; }
 
-    stimer_awake_clock_enable();
+    stimer_awake_clock_find();
     STIMER->STCFG     = STIMER_CLKSEL_AWAKE |
                         STIMER_COMPAREAEN | STIMER_COMPAREBEN;
     STIMER->STMINTCLR = STIMER_INT_COMPAREA | STIMER_INT_COMPAREB;

@@ -31,8 +31,9 @@
 /*---------------------------------------------------------------------------*/
 
 /**
- * @brief 0: no 32.768 kHz crystal.  The system timer counts the internal
- *        oscillator, divided to 32,787 Hz (arch/ambiq/tiku_htimer_arch.c).
+ * @brief 0: the 32.768 kHz crystal Y2 is not on every board.  The system
+ *        timer counts it where it runs, and otherwise the internal
+ *        oscillator divided to 32,787 Hz (arch/ambiq/tiku_htimer_arch.c).
  */
 #define TIKU_BOARD_STIMER_XTAL      0
 

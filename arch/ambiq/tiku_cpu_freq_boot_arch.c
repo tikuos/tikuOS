@@ -29,6 +29,10 @@
 /** @brief Core clock in Hz, read from the perf-mode status on each change. */
 static unsigned long s_core_hz = 96000000UL;
 
+/** @brief 1 when the tick start looked for the 32.768 kHz crystal and it
+ *         did not count. */
+static int s_clock_fault;
+
 /**
  * @brief Enable the M55 I/D caches and the prefetch unit.
  *
@@ -853,7 +857,11 @@ unsigned long tiku_cpu_ambiq_smclk_get_hz(void) { return s_core_hz; }
 
 unsigned long tiku_cpu_ambiq_aclk_get_hz(void)  { return 32768UL; }
 
-int           tiku_cpu_ambiq_clock_has_fault(void) { return 0; }
+int           tiku_cpu_ambiq_clock_has_fault(void) { return s_clock_fault; }
+
+void tiku_cpu_ambiq_clock_fault_set(int missing) {
+    s_clock_fault = missing ? 1 : 0;
+}
 
 void tiku_cpu_ambiq_dcache_clean(const void *addr, unsigned long len) {
     SCB_CleanDCache_by_Addr((void *)(uintptr_t)addr, (int32_t)len);
