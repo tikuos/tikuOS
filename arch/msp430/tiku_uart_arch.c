@@ -20,6 +20,9 @@
 
 #include "tiku_uart_arch.h"
 #include "tiku_uart_dma_arch.h"
+#include "tiku_uart_baud_arch.h"
+#include "tiku_cpu_freq_boot_arch.h"
+#include "tiku_cpu_common.h"
 #include "tiku.h"
 #include "hal/tiku_compiler.h"
 #include <stdarg.h>
@@ -197,6 +200,8 @@ TIKU_ISR(TIMER0_A1_VECTOR, tiku_uart_gap_isr)
 void
 tiku_uart_init(void)
 {
+    uint16_t baud_brw, baud_mctlw;
+
     /* Keep the UART quiescent while retargeting pins and clearing state. */
     TIKU_UART_IE = 0;
     TIKU_UART_CTLW0 = UCSWRST;
@@ -207,9 +212,15 @@ tiku_uart_init(void)
     /* Board-specific clock source */
     TIKU_UART_CTLW0 |= TIKU_BOARD_UART_CLK_SEL;
 
-    /* Board-specific baud-rate registers (TIKU_BOARD_UART_BAUD) */
-    TIKU_UART_BRW = TIKU_BOARD_UART_BRW;
-    TIKU_UART_MCTLW = TIKU_BOARD_UART_MCTLW;
+    /* Baud-rate registers for TIKU_BOARD_UART_BAUD from SMCLK as it runs;
+     * the board's 8 MHz values before the clocks are set up. */
+    if (!tiku_uart_msp430_baud(tiku_cpu_msp430_smclk_get_hz(),
+                               TIKU_BOARD_UART_BAUD, &baud_brw, &baud_mctlw)) {
+        baud_brw = TIKU_BOARD_UART_BRW;
+        baud_mctlw = TIKU_BOARD_UART_MCTLW;
+    }
+    TIKU_UART_BRW = baud_brw;
+    TIKU_UART_MCTLW = baud_mctlw;
 
     /* Clear status left from boot or flash-tool traffic. */
     TIKU_UART_STATW = 0;
@@ -424,6 +435,44 @@ tiku_uart_rx_hook(void (*fn)(void))
     if (fn != (void (*)(void))0) {
         TIKU_UART_IE |= UCSTTIE;
     }
+}
+
+/** @brief Microseconds a character takes: 11 bit times, rounded up. */
+#define UART_CHAR_US  ((11UL * 1000000UL + TIKU_BOARD_UART_BAUD - 1UL) / \
+                       TIKU_BOARD_UART_BAUD)
+
+int
+tiku_uart_arch_smclk_ready(unsigned long smclk_hz)
+{
+    uint16_t baud_brw, baud_mctlw;
+
+    if (!tiku_uart_msp430_baud(smclk_hz, TIKU_BOARD_UART_BAUD, &baud_brw,
+                               &baud_mctlw)) {
+        return 0;
+    }
+    /* The character in the shift register finishes at the old rate. */
+    while (!(TIKU_UART_IFG & UCTXIFG)) {
+    }
+    tiku_cpu_msp430_delay_us((unsigned int)UART_CHAR_US);
+    return 1;
+}
+
+void
+tiku_uart_arch_smclk_set(void)
+{
+    uint16_t baud_brw, baud_mctlw, enables = TIKU_UART_IE;
+
+    if (!tiku_uart_msp430_baud(tiku_cpu_msp430_smclk_get_hz(),
+                               TIKU_BOARD_UART_BAUD, &baud_brw, &baud_mctlw)) {
+        return;
+    }
+    /* The reset clears the receive flag and the enables; the DMA channel
+     * keeps its place in the ring and moves the next byte that arrives. */
+    TIKU_UART_CTLW0 |= UCSWRST;
+    TIKU_UART_BRW = baud_brw;
+    TIKU_UART_MCTLW = baud_mctlw;
+    TIKU_UART_CTLW0 &= (uint16_t)~UCSWRST;
+    TIKU_UART_IE = enables;
 }
 
 uint16_t

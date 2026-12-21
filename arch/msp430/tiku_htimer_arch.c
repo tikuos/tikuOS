@@ -23,6 +23,8 @@
 #include <hal/tiku_compiler.h>
 #include <msp430.h>
 #include <stdio.h>
+#include "tiku_cpu_freq_boot_arch.h"     /* SMCLK's rate and its users */
+#include <kernel/timers/tiku_htimer.h>   /* tiku_htimer_is_scheduled() */
 
 /*---------------------------------------------------------------------------*/
 /* INTERRUPT HANDLER                                                         */
@@ -41,6 +43,61 @@ TIKU_ISR(TIMER1_A0_VECTOR, tiku_htimer_isr)
 /* PUBLIC API                                                                */
 /*---------------------------------------------------------------------------*/
 
+#if TIKU_HTIMER_CLOCK_SOURCE == TIKU_HTIMER_SOURCE_SMCLK
+/**
+ * @brief ID and TAIDEX values that divide an SMCLK of @p smclk_hz to the rate
+ *        the preset's dividers give from TIKU_HTIMER_SMCLK_HZ.
+ * @return 1, or 0 when no pair of dividers gives that rate
+ */
+static int htimer_dividers(unsigned long smclk_hz, uint16_t *id, uint16_t *idex)
+{
+    unsigned long div = (unsigned long)TIKU_HTIMER_DIV_VALUE *
+                        (unsigned long)TIKU_HTIMER_EXDIV_VALUE;
+    unsigned long total;
+    unsigned int d, e;
+
+    if (smclk_hz == 0UL || (div * smclk_hz) % TIKU_HTIMER_SMCLK_HZ != 0UL) {
+        return 0;
+    }
+    total = div * smclk_hz / TIKU_HTIMER_SMCLK_HZ;
+    /* ID from /8 down, so an 8 MHz SMCLK keeps the preset's own pair. */
+    for (d = 4u; d-- > 0u; ) {               /* ID: /8, /4, /2, /1 */
+        for (e = 1u; e <= 8u; e++) {         /* TAIDEX: /1 to /8 */
+            if ((1UL << d) * e == total) {
+                *id = (uint16_t)(d << 6);
+                *idex = (uint16_t)(e - 1u);
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+int tiku_htimer_arch_smclk_ready(unsigned long smclk_hz)
+{
+    uint16_t id, idex;
+
+    /* A compare set at the old rate would come early or late. */
+    return htimer_dividers(smclk_hz, &id, &idex) && !tiku_htimer_is_scheduled();
+}
+
+void tiku_htimer_arch_smclk_set(void)
+{
+    uint16_t id, idex, count;
+
+    if (!htimer_dividers(tiku_cpu_msp430_smclk_get_hz(), &id, &idex)) {
+        return;
+    }
+    /* TACLR resets the divider logic and the count; the count goes back. */
+    count = TA1R;
+    TA1CTL = (uint16_t)((TA1CTL & ~(ID__8 | MC__UPDOWN)) | id);
+    TA1EX0 = idex;
+    TA1CTL |= TACLR;
+    TA1R = count;
+    TA1CTL |= MC__CONTINUOUS;
+}
+#endif
+
 void tiku_htimer_arch_init(void)
 {
     /* Timer A1 counts in continuous mode from the tiku_htimer_config.h
@@ -53,12 +110,16 @@ void tiku_htimer_arch_init(void)
 
     TA1CTL = 0;
 
-    TA1CTL = TIKU_HTIMER_TASSEL_VALUE |
-             TIKU_HTIMER_ID_VALUE |
-             MC__CONTINUOUS |
-             TACLR;
+    {
+        uint16_t id = TIKU_HTIMER_ID_VALUE, idex = TIKU_HTIMER_TAIDEX_VALUE;
 
-    TA1EX0 = TIKU_HTIMER_TAIDEX_VALUE;
+#if TIKU_HTIMER_CLOCK_SOURCE == TIKU_HTIMER_SOURCE_SMCLK
+        /* Before clock setup SMCLK reads 0 and the preset's dividers stay. */
+        (void)htimer_dividers(tiku_cpu_msp430_smclk_get_hz(), &id, &idex);
+#endif
+        TA1CTL = TIKU_HTIMER_TASSEL_VALUE | id | MC__CONTINUOUS | TACLR;
+        TA1EX0 = idex;
+    }
 
     TA1CCTL0 = CCIE;
 
@@ -81,6 +142,12 @@ void tiku_htimer_arch_configure_aclk(void)
 
 tiku_htimer_clock_t tiku_htimer_arch_now(void)
 {
+#if TIKU_HTIMER_CLOCK_SOURCE == TIKU_HTIMER_SOURCE_SMCLK
+    /* SMCLK and MCLK both come from the DCO, so TA1R changes on an MCLK edge
+     * and one read is whole.  In the 1 MHz mode TA1R counts every MCLK
+     * cycle and two reads never match. */
+    return TA1R;
+#else
     tiku_htimer_clock_t t1, t2;
 
     /* With the timer clock asynchronous to MCLK one read of TA1R can catch
@@ -91,6 +158,7 @@ tiku_htimer_clock_t tiku_htimer_arch_now(void)
     } while (t1 != t2);
 
     return t1;
+#endif
 }
 
 /*---------------------------------------------------------------------------*/

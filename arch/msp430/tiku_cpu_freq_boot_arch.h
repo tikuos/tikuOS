@@ -20,14 +20,31 @@
 #include <stdbool.h>
 
 /**
- * @brief Divide MCLK alone to 8, 4, 2 or 1 MHz, at boot or at run time.
+ * @brief Run MCLK from the DCO at 1, 4, 8 or 16 MHz, at boot or at run time.
  *
- * SMCLK and ACLK keep their rates.  Any other rate, or an SMCLK other than
- * 8 MHz, leaves the clocks unchanged.
+ * SMCLK follows MCLK up to 8 MHz and is 8 MHz at 16 MHz, which takes one
+ * FRAM wait state.  Every SMCLK user is asked first and set again after.
  *
  * @param hz  Target MCLK in Hz
+ * @return 0 when MCLK runs at @p hz; -1 for another rate; 1 when an SMCLK
+ *         user refused the change (an htimer scheduled, a UART with no row
+ *         or still sending), the clocks unchanged
  */
-void tiku_cpu_msp430_boot_divide(unsigned long hz);
+int tiku_cpu_msp430_clock_set(unsigned long hz);
+
+/*
+ * SMCLK's users, asked before a clock change (1: they can run at the new
+ * rate) and set again after it.  A driver that clocks from SMCLK defines its
+ * own; the weak defaults accept and do nothing.  An open SPI bus has no
+ * hook: its prescaler divides SMCLK, which is at most 8 MHz in every mode.
+ */
+int  tiku_uart_arch_smclk_ready(unsigned long smclk_hz);
+void tiku_uart_arch_smclk_set(void);
+int  tiku_uart_link_arch_smclk_ready(unsigned long smclk_hz);
+void tiku_uart_link_arch_smclk_set(void);
+int  tiku_htimer_arch_smclk_ready(unsigned long smclk_hz);
+void tiku_htimer_arch_smclk_set(void);
+void tiku_i2c_arch_smclk_set(void);
 
 /*---------------------------------------------------------------------------*/
 /* TYPE DEFINITIONS                                                         */

@@ -19,6 +19,7 @@
 /*---------------------------------------------------------------------------*/
 
 #include "tiku_i2c_arch.h"
+#include "tiku_cpu_freq_boot_arch.h"
 #include "tiku.h"
 
 #ifdef TIKU_BOARD_I2C_BRW_100K  /* Board supports I2C */
@@ -61,6 +62,9 @@
 
 /** Busy-wait iteration limit. */
 #define I2C_TIMEOUT     10000U
+
+/** The board's prescaler at 8 MHz for the speed the bus was opened at. */
+static uint16_t i2c_brw_8mhz;
 
 /*---------------------------------------------------------------------------*/
 /* PRIVATE HELPERS                                                           */
@@ -198,6 +202,37 @@ i2c_address_stop(void)
 /* PUBLIC FUNCTIONS                                                          */
 /*---------------------------------------------------------------------------*/
 
+/**
+ * @brief The prescaler for SMCLK as it runs (8 MHz before clock setup),
+ *        from the board's for 8 MHz: rounded up, so the bus is never faster
+ *        than asked, and at least 4, as SLAU367's I2C clock generation gives
+ *        SMCLK / 4 as a single master's fastest bit clock.
+ */
+static uint16_t
+i2c_brw(unsigned long brw_8mhz)
+{
+    unsigned long smclk = tiku_cpu_msp430_smclk_get_hz();
+    unsigned long brw;
+
+    if (smclk == 0UL) {
+        smclk = 8000000UL;
+    }
+    brw = (brw_8mhz * smclk + 7999999UL) / 8000000UL;
+    return (uint16_t)((brw < 4UL) ? 4UL : brw);
+}
+
+void
+tiku_i2c_arch_smclk_set(void)
+{
+    if ((TIKU_I2C_CTLW0 & UCSWRST) != 0u) {
+        return;
+    }
+    /* Between transfers: the module takes a prescaler only in reset. */
+    TIKU_I2C_CTLW0 |= UCSWRST;
+    TIKU_I2C_BRW = i2c_brw(i2c_brw_8mhz);
+    TIKU_I2C_CTLW0 &= ~UCSWRST;
+}
+
 int
 tiku_i2c_arch_init(const tiku_i2c_config_t *config)
 {
@@ -211,11 +246,9 @@ tiku_i2c_arch_init(const tiku_i2c_config_t *config)
     TIKU_I2C_CTLW0 |= UCMODE_3 | UCMST | UCSSEL__SMCLK | UCSYNC;
 
     /* Set clock prescaler for requested speed */
-    if (config->speed == TIKU_I2C_SPEED_FAST) {
-        TIKU_I2C_BRW = TIKU_BOARD_I2C_BRW_400K;
-    } else {
-        TIKU_I2C_BRW = TIKU_BOARD_I2C_BRW_100K;
-    }
+    i2c_brw_8mhz = (config->speed == TIKU_I2C_SPEED_FAST) ?
+                   TIKU_BOARD_I2C_BRW_400K : TIKU_BOARD_I2C_BRW_100K;
+    TIKU_I2C_BRW = i2c_brw(i2c_brw_8mhz);
 
     /* UCASTP_0: no automatic STOP; the driver sends STOP itself */
     TIKU_I2C_CTLW1 = UCASTP_0;

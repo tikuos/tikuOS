@@ -23,6 +23,10 @@
 /* TIMER CLOCK SOURCE OPTIONS                                                */
 /*---------------------------------------------------------------------------*/
 
+/** @brief The SMCLK rate the SMCLK presets' dividers are for.  At a slower
+ *         SMCLK the driver divides less, so the timer's rate stays. */
+#define TIKU_HTIMER_SMCLK_HZ         8000000UL
+
 /** @name Clock sources for Timer A
  * @{ */
 #define TIKU_HTIMER_SOURCE_SMCLK     0  /**< SMCLK: fine, higher power */
@@ -85,7 +89,7 @@
 #define TIKU_HTIMER_CLOCK_SOURCE     TIKU_HTIMER_SOURCE_SMCLK
 #define TIKU_HTIMER_DIVIDER          TIKU_HTIMER_DIV_8
 #define TIKU_HTIMER_EX_DIVIDER       TIKU_HTIMER_EXDIV_1
-#define TIKU_HTIMER_BASE_FREQ        TIKU_MAIN_CPU_HZ  /* SMCLK = MCLK */
+#define TIKU_HTIMER_BASE_FREQ        TIKU_HTIMER_SMCLK_HZ
 #define TIKU_ACLK_CONFIG_SOURCE      TIKU_ACLK_SOURCE_VLOCLK  /* Not used */
 
 #elif defined(TIKU_HTIMER_CONFIG_BALANCED)
@@ -93,7 +97,7 @@
 #define TIKU_HTIMER_CLOCK_SOURCE     TIKU_HTIMER_SOURCE_SMCLK
 #define TIKU_HTIMER_DIVIDER          TIKU_HTIMER_DIV_8
 #define TIKU_HTIMER_EX_DIVIDER       TIKU_HTIMER_EXDIV_8
-#define TIKU_HTIMER_BASE_FREQ        TIKU_MAIN_CPU_HZ  /* SMCLK = MCLK */
+#define TIKU_HTIMER_BASE_FREQ        TIKU_HTIMER_SMCLK_HZ
 #define TIKU_ACLK_CONFIG_SOURCE      TIKU_ACLK_SOURCE_VLOCLK  /* Not used */
 
 #elif defined(TIKU_HTIMER_CONFIG_LOW_POWER)
@@ -136,7 +140,7 @@
 #define TIKU_HTIMER_CLOCK_SOURCE     TIKU_HTIMER_SOURCE_SMCLK
 #define TIKU_HTIMER_DIVIDER          TIKU_HTIMER_DIV_8
 #define TIKU_HTIMER_EX_DIVIDER       TIKU_HTIMER_EXDIV_1
-#define TIKU_HTIMER_BASE_FREQ        TIKU_MAIN_CPU_HZ  /* SMCLK = MCLK */
+#define TIKU_HTIMER_BASE_FREQ        TIKU_HTIMER_SMCLK_HZ
 #define TIKU_ACLK_CONFIG_SOURCE      TIKU_ACLK_SOURCE_VLOCLK
 #endif
 

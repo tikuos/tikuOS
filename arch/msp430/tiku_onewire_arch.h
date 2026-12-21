@@ -57,8 +57,9 @@ void tiku_onewire_arch_close(void);
  * answers by pulling it low.
  *
  * @return TIKU_OW_OK if a presence pulse was seen,
- *         TIKU_OW_ERR_NO_DEVICE if no device responded or the line
- *         never returned high (missing pull-up / stuck bus)
+ *         TIKU_OW_ERR_NO_DEVICE if no device responded, the line never
+ *         returned high (missing pull-up / stuck bus), or MCLK runs below
+ *         8 MHz, too slow for the slots' timing
  */
 int tiku_onewire_arch_reset(void);
 

@@ -18,6 +18,8 @@
 #include <hal/tiku_uart_port_hal.h>
 #include "hal/tiku_compiler.h"
 #include "tiku_uart_dma_arch.h"
+#include "tiku_uart_baud_arch.h"
+#include "tiku_cpu_freq_boot_arch.h"
 
 #if defined(TIKU_BOARD_LINK_UART_MODULE)
 
@@ -162,20 +164,29 @@ link_write(void *unused, const uint8_t *data, size_t length)
 
 static const tiku_uart_port_io_t link_io = { link_read, link_write, 0 };
 
-/** @brief Find @p baud's register values in the board's rows.
- *  @return 1, or 0 when it has none */
+/** @brief @p baud's register values from an SMCLK of @p smclk_hz, when the
+ *         board offers @p baud.
+ *  @return 1, or 0 when the board or the baud table has no row */
 static int
-link_rate(uint32_t baud, uint16_t *brw, uint16_t *mctlw)
+link_rate_at(unsigned long smclk_hz, uint32_t baud, uint16_t *brw,
+             uint16_t *mctlw)
 {
 #define LINK_RATE_ROW(b, r, m)                                                 \
     if (baud == (b)) {                                                         \
-        *brw = (uint16_t)(r);                                                  \
-        *mctlw = (uint16_t)(m);                                                \
-        return 1;                                                              \
+        return tiku_uart_msp430_baud(smclk_hz, baud, brw, mctlw);              \
     }
     TIKU_BOARD_LINK_UART_RATES(LINK_RATE_ROW)
 #undef LINK_RATE_ROW
     return 0;
+}
+
+/** @brief link_rate_at() for SMCLK as it runs, 8 MHz before clock setup. */
+static int
+link_rate(uint32_t baud, uint16_t *brw, uint16_t *mctlw)
+{
+    unsigned long smclk = tiku_cpu_msp430_smclk_get_hz();
+
+    return link_rate_at(smclk ? smclk : 8000000UL, baud, brw, mctlw);
 }
 
 /*---------------------------------------------------------------------------*/
@@ -193,17 +204,20 @@ tiku_uart_link_open(void)
         return (const tiku_uart_port_io_t *)0;
     }
 #endif
-    LINK_IE = 0;
-    LINK_CTLW0 = UCSWRST;
-    TIKU_BOARD_LINK_UART_PINS_INIT();
-    /* A character with an error, or a break, still reaches the ring: from a
-     * peer at a slower speed nothing else does, and the frames' checks drop
-     * it. */
-    LINK_CTLW0 |= UCSSEL__SMCLK | UCRXEIE | UCBRKIE;
     {
         uint16_t brw = 0u, mctlw = 0u;
 
-        (void)link_rate(link_baud, &brw, &mctlw);
+        /* A rate with no row at this SMCLK leaves the link closed. */
+        if (!link_rate(link_baud, &brw, &mctlw)) {
+            return (const tiku_uart_port_io_t *)0;
+        }
+        LINK_IE = 0;
+        LINK_CTLW0 = UCSWRST;
+        TIKU_BOARD_LINK_UART_PINS_INIT();
+        /* A character with an error, or a break, still reaches the ring:
+         * from a peer at a slower speed nothing else does, and the frames'
+         * checks drop it. */
+        LINK_CTLW0 |= UCSSEL__SMCLK | UCRXEIE | UCBRKIE;
         LINK_BRW   = brw;
         LINK_MCTLW = mctlw;
     }
@@ -279,6 +293,33 @@ uint32_t
 tiku_uart_link_baud(void)
 {
     return link_baud;
+}
+
+int
+tiku_uart_link_arch_smclk_ready(unsigned long smclk_hz)
+{
+    uint16_t brw, mctlw;
+
+    if (link_open == 0u) {
+        return 1;
+    }
+    /* The module is busy while it sends or receives a byte. */
+    return link_rate_at(smclk_hz, link_baud, &brw, &mctlw) &&
+           tx_head == tx_tail && (LINK_STATW & UCBUSY) == 0u;
+}
+
+void
+tiku_uart_link_arch_smclk_set(void)
+{
+    uint16_t brw, mctlw;
+
+    if (link_open == 0u || !link_rate(link_baud, &brw, &mctlw)) {
+        return;
+    }
+    LINK_CTLW0 |= UCSWRST;
+    LINK_BRW   = brw;
+    LINK_MCTLW = mctlw;
+    LINK_CTLW0 &= (uint16_t)~UCSWRST;
 }
 
 #else /* no link UART on this board, or the console holds it */

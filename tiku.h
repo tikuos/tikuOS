@@ -135,8 +135,8 @@
 /**
  * @brief Boot CPU frequency, passed to tiku_cpu_full_init().
  *
- * On MSP430 an index into the DCO presets (1 = 1 MHz .. 7 = 8 MHz; 8, for
- * 16 MHz, is clamped to 8 MHz); on the other ports the boot rate in MHz.
+ * On MSP430 an index into the DCO presets (1 = 1 MHz .. 7 = 8 MHz, 8 = 16 MHz
+ * with SMCLK at 8 MHz); on the other ports the boot rate in MHz.
  */
 #if defined(PLATFORM_RP2350)
 /* RP2350 PLL_SYS target in MHz. Supported values (see
@@ -199,7 +199,9 @@
 #define MAIN_CPU_FREQ 160
 #endif
 #else
-#define MAIN_CPU_FREQ 7    /* MSP430: 8 MHz (maximum supported) */
+#ifndef MAIN_CPU_FREQ
+#define MAIN_CPU_FREQ 7    /* MSP430: 8 MHz */
+#endif
 #endif
 
 /**
@@ -227,8 +229,7 @@
 #elif MAIN_CPU_FREQ == 7
 #define TIKU_MAIN_CPU_HZ  8000000UL
 #elif MAIN_CPU_FREQ == 8
-/* The clock code clamps the 16 MHz preset to 8 MHz, so the rate is 8 MHz. */
-#define TIKU_MAIN_CPU_HZ  8000000UL
+#define TIKU_MAIN_CPU_HZ  16000000UL
 #else
 #error "Unknown MAIN_CPU_FREQ value"
 #endif

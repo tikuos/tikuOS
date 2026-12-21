@@ -18,8 +18,10 @@
 /*---------------------------------------------------------------------------*/
 
 #include "tiku_cpu_common.h"
+#include "tiku_cpu_freq_boot_arch.h"
 #include <string.h>
 #include <hal/tiku_cpu.h>
+#include <hal/tiku_compiler.h>
 
 /*---------------------------------------------------------------------------*/
 /* PRIVATE CONSTANTS                                                        */
@@ -58,6 +60,17 @@ static unsigned long delay_hz(void)
 
 /*---------------------------------------------------------------------------*/
 /* PUBLIC FUNCTIONS                                                         */
+/*---------------------------------------------------------------------------*/
+
+/* SMCLK users for builds without their drivers: accept a clock change and
+ * do nothing after it (tiku_cpu_msp430_clock_set()). */
+TIKU_WEAK int  tiku_uart_arch_smclk_ready(unsigned long hz) { (void)hz; return 1; }
+TIKU_WEAK void tiku_uart_arch_smclk_set(void) { }
+TIKU_WEAK int  tiku_uart_link_arch_smclk_ready(unsigned long hz) { (void)hz; return 1; }
+TIKU_WEAK void tiku_uart_link_arch_smclk_set(void) { }
+TIKU_WEAK int  tiku_htimer_arch_smclk_ready(unsigned long hz) { (void)hz; return 1; }
+TIKU_WEAK void tiku_htimer_arch_smclk_set(void) { }
+TIKU_WEAK void tiku_i2c_arch_smclk_set(void) { }
 /*---------------------------------------------------------------------------*/
 
 void tiku_cpu_msp430_delay_ms(unsigned int ms)

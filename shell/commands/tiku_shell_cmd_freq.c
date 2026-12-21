@@ -352,8 +352,8 @@ tiku_shell_cmd_freq(uint8_t argc, const char *argv[])
         SHELL_PRINTF("  <mhz>: 80, 160 or 320 (the 320 MHz CPLL), or 40 (crystal) "
                      "with PSRAM at 40 MHz or less.\n");
 #elif defined(PLATFORM_MSP430)
-        SHELL_PRINTF("  no arg: show the core clock; <mhz>: 8, 4, 2 or 1 "
-                     "(MCLK divided from the 8 MHz DCO).\n");
+        SHELL_PRINTF("  no arg: show the core clock; <mhz>: 1, 4, 8 or 16 "
+                     "(the DCO; SMCLK follows, at most 8 MHz).\n");
 #else
         SHELL_PRINTF("  no arg: show the core clock; <mhz>: request a frequency "
                      "(96, or turbo: 192 on Apollo4, 250 on Apollo510).\n");
@@ -362,11 +362,10 @@ tiku_shell_cmd_freq(uint8_t argc, const char *argv[])
     }
 
 #if defined(PLATFORM_MSP430)
-    /* tiku_cpu_freq_init() takes a DCO preset index here, and moving the DCO
-     * moves SMCLK and the console's baud rate with it.  The MCLK divider
-     * changes the core alone. */
-    if (req <= 8u) {
-        tiku_cpu_msp430_boot_divide(req * 1000000UL);
+    /* The DCO moves, SMCLK with it; the console, the link UART and the
+     * htimer are set again for the new SMCLK, or the change is refused. */
+    if (req <= 16u) {
+        (void)tiku_cpu_msp430_clock_set(req * 1000000UL);
     }
 #else
     tiku_cpu_freq_init((unsigned int)req);

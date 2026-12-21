@@ -534,6 +534,18 @@ outside a reservation there, scratch buffers included, does not outlast the
 sleep. Other Apollo510 boards keep every group powered. The setting changes no other
 rail, retention or power gating.
 
+On MSP430, `freq` takes 1, 4, 8 or 16 MHz and `/sys/cpu/freq_target`
+saves one of them for the next boot. The DCO runs at that rate and SMCLK
+follows it, at most 8 MHz: at 16 MHz MCLK takes one FRAM wait state and
+SMCLK is the DCO halved. The console and link UARTs, the htimer and an
+open I2C bus are set again for the new SMCLK; an open SPI bus keeps its
+prescaler, which divides SMCLK. A change is refused while an htimer is
+scheduled, a UART is still sending, or a UART's baud has no setting at
+the new SMCLK; at 1 MHz the settings cover 9600, 19200, 57600 and 115200
+baud. 1-Wire needs MCLK at 8 MHz or more. Measured on the
+TikuComputer-Apollo's MSP430, the same work takes about 37 % of the
+8 MHz charge at 1 MHz, and about the same charge at 8 and 16 MHz.
+
 ### Testing the device controls
 
 ```sh

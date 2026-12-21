@@ -244,12 +244,11 @@ unsigned long tiku_cpu_freq_available(unsigned int index) {
     index += first;
     return index < sizeof rates / sizeof rates[0] ? rates[index] : 0UL;
 #elif defined(PLATFORM_MSP430)
-    /* With SMCLK at 8 MHz, MCLK is the 8 MHz DCO divided by 1, 2, 4 or 8
-     * and SMCLK stays at 8 MHz; any other SMCLK offers only the current
-     * rate. */
-    if (tiku_cpu_smclk_hz() != 8000000UL)
-        return index == 0 ? tiku_cpu_mclk_hz() : 0UL;
-    return index < 4 ? (1000000UL << index) : 0UL;
+    /* The DCO modes tiku_cpu_msp430_clock_set() takes. */
+    static const unsigned long rates[] = {
+        1000000UL, 4000000UL, 8000000UL, 16000000UL
+    };
+    return index < sizeof rates / sizeof rates[0] ? rates[index] : 0UL;
 #elif defined(PLATFORM_STM32N6)
     static const unsigned long rates[] = {
         100000000UL, 150000000UL, 200000000UL, 300000000UL,
@@ -292,7 +291,7 @@ void tiku_cpu_freq_boot_apply(void) {
 
 void tiku_cpu_freq_boot_set(unsigned long hz) {
 #if defined(PLATFORM_MSP430)
-    tiku_cpu_msp430_boot_divide(hz);
+    (void)tiku_cpu_msp430_clock_set(hz);
 #elif defined(PLATFORM_STM32N6)
     tiku_cpu_stm32n6_boot_divide(hz);
 #elif !defined(PLATFORM_NORDIC)

@@ -33,6 +33,9 @@
 #define TIKU_CS_LOCK()      do { } while(0)
 #endif
 
+/** @brief CSCTL3's ACLK divider bits, which a clock change keeps. */
+#define CS_DIVA_MASK  (DIVA0 | DIVA1 | DIVA2)
+
 /* Clock settings as last applied, returned by the getters below. */
 static struct {
     tiku_clk_freq_t    freq;
@@ -331,17 +334,17 @@ static bool wait_for_all_fault_clear(unsigned long timeout)
          aclk_source = TIKU_ACLK_LFMODCLK;
      }
      /* Validate input parameters */
-     if (freq < CPU_FREQ_MIN_MHZ || freq > CPU_FREQ_8MHZ) {
+     if (freq < CPU_FREQ_MIN_MHZ || freq > CPU_FREQ_16MHZ) {
          freq = CPU_FREQ_8MHZ;  /* Default/clamp to 8MHz */
      }
 
-     /* FRAM wait states are set before the clocks change.  Up to 8 MHz, the
-      * only range this function selects, FRAM needs none.
+     /* FRAM wait states are set before the clocks change: none up to 8 MHz,
+      * one at 16 MHz.
       */
      CPU_FREQ_PRINTF("Configuring FRAM wait states for %s MHz\n", tiku_cpu_freq_to_mhz_str(freq));
 
      /* FRCTLPW (0xA500) unlocks FRCTL0. */
-     FRCTL0 = FRCTLPW | NWAITS_0;
+     FRCTL0 = FRCTLPW | ((freq == CPU_FREQ_16MHZ) ? NWAITS_1 : NWAITS_0);
 
      /* Small delay for FRAM controller to apply new wait state setting */
      __delay_cycles(100);
@@ -350,6 +353,10 @@ static bool wait_for_all_fault_clear(unsigned long timeout)
 
      /* Unlock CS registers for clock configuration */
      TIKU_CS_UNLOCK();
+
+     /* MCLK and SMCLK at a quarter of the DCO while it moves (TI's sequence
+      * for the 16 MHz step); the dividers below set the final rates. */
+     CSCTL3 = (CSCTL3 & CS_DIVA_MASK) | DIVS__4 | DIVM__4;
 
      /*-----------------------------------------------------------------------*/
      /* DCO FREQUENCY CONFIGURATION                                          */
@@ -387,6 +394,10 @@ static bool wait_for_all_fault_clear(unsigned long timeout)
         case TIKU_CLK_FREQ_8MHZ:
             CSCTL1 = DCORSEL | DCOFSEL_3;
             clk.freq = TIKU_CLK_FREQ_8MHZ;
+            break;
+        case TIKU_CLK_FREQ_16MHZ:
+            CSCTL1 = DCORSEL | DCOFSEL_4;
+            clk.freq = TIKU_CLK_FREQ_16MHZ;
             break;
         default:
             CSCTL1 = DCORSEL | DCOFSEL_3;
@@ -467,6 +478,7 @@ static bool wait_for_all_fault_clear(unsigned long timeout)
          case TIKU_CLK_FREQ_5_33MHZ:   g_mclk_hz = 5330000UL; break;
          case TIKU_CLK_FREQ_7MHZ:      g_mclk_hz = 7000000UL; break;
          case TIKU_CLK_FREQ_8MHZ:      g_mclk_hz = 8000000UL; break;
+         case TIKU_CLK_FREQ_16MHZ:     g_mclk_hz = 16000000UL; break;
          default:                       g_mclk_hz = 8000000UL; break;
      }
      g_smclk_hz = g_mclk_hz / clk.smclk_div;
@@ -897,24 +909,85 @@ void tiku_cpu_boot_msp430_setup(void)
 
 void tiku_cpu_freq_msp430_init(unsigned int freq_mhz)
 {
-    cpu_freq_msp430_init(freq_mhz, TIKU_CLK_DIV_1, false, false);
+    /* SMCLK stays at 8 MHz or below, the rate its users are set up for. */
+    cpu_freq_msp430_init(freq_mhz, (freq_mhz == CPU_FREQ_16MHZ) ?
+                         TIKU_CLK_DIV_2 : TIKU_CLK_DIV_1, false, false);
 }
 
-void tiku_cpu_msp430_boot_divide(unsigned long hz)
+/*---------------------------------------------------------------------------*/
+/* RUN-TIME CLOCK MODES                                                      */
+/*---------------------------------------------------------------------------*/
+
+/* The modes tiku_cpu_msp430_clock_set() takes: the DCO setting (CSCTL1), the
+ * FRAM wait states, and the SMCLK divider that keeps SMCLK at 8 MHz or
+ * below. */
+static const struct {
+    unsigned long   hz;
+    uint16_t        dco;
+    uint16_t        nwaits;
+    uint16_t        divs;
+    tiku_clk_freq_t code;
+} clock_modes[] = {
+    {  1000000UL, DCOFSEL_0,           NWAITS_0, DIVS__1, TIKU_CLK_FREQ_1MHZ  },
+    {  4000000UL, DCOFSEL_3,           NWAITS_0, DIVS__1, TIKU_CLK_FREQ_4MHZ  },
+    {  8000000UL, DCORSEL | DCOFSEL_3, NWAITS_0, DIVS__1, TIKU_CLK_FREQ_8MHZ  },
+    { 16000000UL, DCORSEL | DCOFSEL_4, NWAITS_1, DIVS__2, TIKU_CLK_FREQ_16MHZ },
+};
+
+/*
+ * A watchdog clocked from SMCLK keeps its divider, so below 8 MHz it times
+ * out later by the same factor.  The steps follow TI's: wait states raised
+ * before a faster MCLK and dropped after a slower one, MCLK and SMCLK at a
+ * quarter of the DCO while it moves.
+ */
+int tiku_cpu_msp430_clock_set(unsigned long hz)
 {
-    unsigned int div;
-    if (g_smclk_hz != 8000000UL) return;
-    switch (hz) {
-    case 8000000UL: div = 0; break;
-    case 4000000UL: div = 1; break;
-    case 2000000UL: div = 2; break;
-    case 1000000UL: div = 3; break;
-    default: return;
+    unsigned int i, st;
+    unsigned long smclk;
+
+    for (i = 0u; i < sizeof clock_modes / sizeof clock_modes[0]; i++) {
+        if (clock_modes[i].hz == hz) {
+            break;
+        }
+    }
+    if (i == sizeof clock_modes / sizeof clock_modes[0]) {
+        return -1;
+    }
+    if (hz == g_mclk_hz) {
+        return 0;
+    }
+    smclk = (clock_modes[i].divs == DIVS__2) ? hz / 2UL : hz;
+    if (!tiku_uart_arch_smclk_ready(smclk) ||
+        !tiku_uart_link_arch_smclk_ready(smclk) ||
+        !tiku_htimer_arch_smclk_ready(smclk)) {
+        return 1;
+    }
+
+    st = __get_interrupt_state();
+    __disable_interrupt();
+    if (clock_modes[i].nwaits != NWAITS_0) {
+        FRCTL0 = FRCTLPW | clock_modes[i].nwaits;
     }
     TIKU_CS_UNLOCK();
-    CSCTL3 = (CSCTL3 & ~0x0007U) | div;
+    CSCTL3 = (CSCTL3 & CS_DIVA_MASK) | DIVS__4 | DIVM__4;
+    CSCTL1 = clock_modes[i].dco;
+    __delay_cycles(60);
+    CSCTL3 = (CSCTL3 & CS_DIVA_MASK) | clock_modes[i].divs | DIVM__1;
     TIKU_CS_LOCK();
+    if (clock_modes[i].nwaits == NWAITS_0) {
+        FRCTL0 = FRCTLPW | NWAITS_0;
+    }
     g_mclk_hz = hz;
+    g_smclk_hz = smclk;
+    clk.freq = clock_modes[i].code;
+    clk.smclk_div = (clock_modes[i].divs == DIVS__2) ? TIKU_CLK_DIV_2
+                                                     : TIKU_CLK_DIV_1;
+    tiku_uart_arch_smclk_set();
+    tiku_uart_link_arch_smclk_set();
+    tiku_htimer_arch_smclk_set();
+    tiku_i2c_arch_smclk_set();
+    __set_interrupt_state(st);
+    return 0;
 }
 
 unsigned long tiku_cpu_msp430_clock_get_hz(void)

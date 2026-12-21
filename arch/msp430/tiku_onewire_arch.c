@@ -19,6 +19,7 @@
 /*---------------------------------------------------------------------------*/
 
 #include "tiku_onewire_arch.h"
+#include "tiku_cpu_freq_boot_arch.h"
 #include "tiku.h"
 
 #ifdef TIKU_BOARD_OW_AVAILABLE  /* Board supports 1-Wire */
@@ -27,11 +28,22 @@
 /* TIMING MACROS                                                             */
 /*---------------------------------------------------------------------------*/
 
+/* 1 while MCLK runs at 16 MHz, else 0 (8 MHz); set by each reset, which
+ * starts every transaction. */
+static uint8_t ow_fast;
+
 /**
- * Microsecond delay at an 8 MHz MCLK (8 cycles a microsecond), through the
- * __delay_cycles() intrinsic of the TI and GCC MSP430 toolchains.
+ * Microsecond delay at a 16 or 8 MHz MCLK, through the __delay_cycles()
+ * intrinsic of the TI and GCC MSP430 toolchains, which takes a constant.
  */
-#define OW_DELAY_US(us)  __delay_cycles((unsigned long)(us) * 8UL)
+#define OW_DELAY_US(us)                                                        \
+    do {                                                                       \
+        if (ow_fast) {                                                         \
+            __delay_cycles((unsigned long)(us) * 16UL);                        \
+        } else {                                                               \
+            __delay_cycles((unsigned long)(us) * 8UL);                         \
+        }                                                                      \
+    } while (0)
 
 /*---------------------------------------------------------------------------*/
 /* GPIO HELPERS                                                              */
@@ -90,6 +102,12 @@ tiku_onewire_arch_reset(void)
     uint8_t line_high;
     uint8_t presence;
     uint16_t sr;
+
+    /* The slots' microsecond steps need MCLK at 8 MHz or more. */
+    if (tiku_cpu_msp430_clock_get_hz() < 8000000UL) {
+        return TIKU_OW_ERR_NO_DEVICE;
+    }
+    ow_fast = (tiku_cpu_msp430_clock_get_hz() >= 16000000UL) ? 1u : 0u;
 
     /* Save and disable interrupts for timing-critical section */
     sr = __get_SR_register() & GIE;
