@@ -71,6 +71,9 @@ TIKU_WEAK void tiku_uart_link_arch_smclk_set(void) { }
 TIKU_WEAK int  tiku_htimer_arch_smclk_ready(unsigned long hz) { (void)hz; return 1; }
 TIKU_WEAK void tiku_htimer_arch_smclk_set(void) { }
 TIKU_WEAK void tiku_i2c_arch_smclk_set(void) { }
+/* An htimer that leaves its timer running through LPM3 and LPM4. */
+TIKU_WEAK int  tiku_htimer_arch_sleep_begin(void) { return 0; }
+TIKU_WEAK void tiku_htimer_arch_sleep_end(void) { }
 /*---------------------------------------------------------------------------*/
 
 void tiku_cpu_msp430_delay_ms(unsigned int ms)

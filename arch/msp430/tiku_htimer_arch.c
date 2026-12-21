@@ -7,9 +7,9 @@
  *
  * tiku_htimer_arch.c - MSP430 hardware timer architecture implementation
  *
- * Timer A1-based single-shot compare-match timer for the htimer
- * subsystem.  Runs in continuous mode; the CCR0 compare interrupt runs
- * the next htimer through tiku_htimer_run_next().
+ * Timer A1-based single-shot compare-match timer for the htimer subsystem,
+ * in continuous mode; on SMCLK it stops for LPM3 and LPM4 while no htimer is
+ * pending.  The CCR0 compare interrupt runs the next htimer.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -96,6 +96,34 @@ void tiku_htimer_arch_smclk_set(void)
     TA1R = count;
     TA1CTL |= MC__CONTINUOUS;
 }
+
+/** Set while an LPM3 or LPM4 entry has Timer A1 stopped. */
+static volatile uint8_t htimer_slept;
+
+int tiku_htimer_arch_sleep_begin(void)
+{
+    unsigned int sr = __get_interrupt_state();
+    int stopped = 0;
+
+    /* With interrupts masked an interrupt cannot schedule an htimer between
+     * the check and the stop. */
+    __disable_interrupt();
+    if ((TA1CTL & MC__UPDOWN) != 0u && !tiku_htimer_is_scheduled()) {
+        TA1CTL &= (uint16_t)~MC__UPDOWN;
+        htimer_slept = 1u;
+        stopped = 1;
+    }
+    __set_interrupt_state(sr);
+    return stopped;
+}
+
+void tiku_htimer_arch_sleep_end(void)
+{
+    if (htimer_slept) {
+        htimer_slept = 0u;
+        TA1CTL |= MC__CONTINUOUS;
+    }
+}
 #endif
 
 void tiku_htimer_arch_init(void)
@@ -175,6 +203,12 @@ void tiku_htimer_arch_schedule(tiku_htimer_clock_t t)
     TA1CCTL0 &= ~CCIFG;
 
     TA1CCTL0 |= CCIE;
+
+#if TIKU_HTIMER_CLOCK_SOURCE == TIKU_HTIMER_SOURCE_SMCLK
+    /* An htimer set in an interrupt taken in LPM3 or LPM4 finds Timer A1
+     * stopped. */
+    tiku_htimer_arch_sleep_end();
+#endif
 }
 
 /*---------------------------------------------------------------------------*/

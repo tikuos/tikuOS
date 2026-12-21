@@ -146,22 +146,26 @@ static void cpu_freq_msp430_init(unsigned int freq_mhz, unsigned int sfreq_div, 
 
 }
 
- void tiku_cpu_boot_msp430_power_lpm3_enter(void)
- {
+void tiku_cpu_boot_msp430_power_lpm3_enter(void)
+{
+    int stopped = tiku_htimer_arch_sleep_begin();
 
-     __bis_SR_register(LPM3_bits | GIE);
-
-     __no_operation();
-
+    __bis_SR_register(LPM3_bits | GIE);
+    __no_operation();
+    if (stopped) {
+        tiku_htimer_arch_sleep_end();
     }
+}
 
- void tiku_cpu_boot_msp430_power_lpm4_enter(void)
- {
+void tiku_cpu_boot_msp430_power_lpm4_enter(void)
+{
+    int stopped = tiku_htimer_arch_sleep_begin();
 
-     __bis_SR_register(LPM4_bits | GIE);
-
-     __no_operation();
-
+    __bis_SR_register(LPM4_bits | GIE);
+    __no_operation();
+    if (stopped) {
+        tiku_htimer_arch_sleep_end();
+    }
 }
 
 /*---------------------------------------------------------------------------*/

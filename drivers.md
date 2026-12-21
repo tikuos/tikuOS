@@ -509,8 +509,10 @@ A mode that stops console input needs the acknowledgement
 and LPM3 on a console faster than 9600 baud, so there a plain `sleep lpm4` is
 refused and an init entry holding it leaves the board in LPM0. At 9600 baud
 and below LPM3 keeps console input: the eUSCI's start bit brings up SMCLK for
-the byte and the DMA moves it. The ESP32-C61's light sleep keeps console
-input and needs no acknowledgement.
+the byte and the DMA moves it. LPM3 and LPM4 stop the htimer's Timer A1
+while no htimer is pending, so the htimer clock holds through the sleep; a
+pending htimer keeps it, SMCLK and the DCO running. The ESP32-C61's light
+sleep keeps console input and needs no acknowledgement.
 
 A port offers a deeper mode only when its HAL entry differs from the
 shallower one: MSP430 offers all four, the ESP32-C61 and the Apollo510 offer

@@ -46,6 +46,16 @@ int  tiku_htimer_arch_smclk_ready(unsigned long smclk_hz);
 void tiku_htimer_arch_smclk_set(void);
 void tiku_i2c_arch_smclk_set(void);
 
+/*
+ * The htimer around LPM3 and LPM4.  A timer counting on SMCLK requests SMCLK,
+ * which keeps SMCLK and the DCO running through both modes.  sleep_begin
+ * stops the htimer's timer when no htimer is pending and returns 1; the count
+ * holds, so the htimer clock does not advance across the sleep.  sleep_end
+ * starts it again.  The weak defaults return 0 and do nothing.
+ */
+int  tiku_htimer_arch_sleep_begin(void);
+void tiku_htimer_arch_sleep_end(void);
+
 /*---------------------------------------------------------------------------*/
 /* TYPE DEFINITIONS                                                         */
 /*---------------------------------------------------------------------------*/
@@ -525,14 +535,16 @@ void tiku_cpu_boot_msp430_power_lpm0_enter(void);
 /**
  * @brief Enter LPM3 with interrupts enabled (GIE is set).
  *
- * The CPU, MCLK, SMCLK and the DCO stop; ACLK keeps running.
+ * The CPU, MCLK, SMCLK and the DCO stop; ACLK keeps running.  The htimer's
+ * timer stops for the sleep and counts again after it, unless an htimer is
+ * pending (tiku_htimer_arch_sleep_begin()).
  */
 void tiku_cpu_boot_msp430_power_lpm3_enter(void);
 
 /**
  * @brief Enter LPM4 with interrupts enabled (GIE is set).
  *
- * The CPU and every clock stop.
+ * The CPU and every clock stop.  The htimer's timer stops as in LPM3.
  */
 void tiku_cpu_boot_msp430_power_lpm4_enter(void);
 
