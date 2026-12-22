@@ -182,7 +182,9 @@ table has no factory application at `0x10000`. The board's bootloader must be
 the backup's, as it is or with its header naming 16 MiB, and its partition
 table the backup's or the TikuOS layout's. It installs only an image whose
 descriptor names the project `tikuos`, in the application partition of the
-image's layout. On a board already in that layout it writes and verifies the
+image's layout. A TikuOS-layout image may fill that partition, `0x10000` to
+`0x400000`; a factory-layout image is held to 2 MiB and to code that ends at or
+below `0x40120000`. On a board already in that layout it writes and verifies the
 image at `0x10000`, leaves `/data` as it is, resets the board and requires the
 boot to reach the shell prompt.
 

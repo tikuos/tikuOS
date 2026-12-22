@@ -225,7 +225,10 @@ def main(argv=None):
     image = b""
     if args.image:
         image = args.image.read_bytes()
-        flash.validate_image(LoadFirmwareImage("esp32s31", image), image, firmware=True)
+        # A tikuos-layout image is bounded by the layout's application
+        # partition, a factory-layout one by the firmware profile.
+        flash.validate_image(LoadFirmwareImage("esp32s31", image), image, firmware=True,
+                             partition=layout.STORAGE - layout.APP if args.partition_table else 0)
         named = image[80:112].split(b"\0", 1)[0]
         if named != args.project.encode():
             raise ValueError(f"the image names project {named.decode(errors='replace')}, not "
