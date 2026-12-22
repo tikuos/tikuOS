@@ -339,9 +339,11 @@ int tiku_thread_unlock(tiku_thread_lock_t *l);
 int tiku_thread_call(int (*fn)(void *arg), void *arg);
 
 /**
- * @brief Run every queued worker call, oldest first, and wake the workers
- *        that made them.  The scheduler's dispatch and tiku_thread_join()
- *        call it.
+ * @brief Run the worker calls queued at entry, oldest first, and wake the
+ *        workers that made them.  A call queued while they run stays for
+ *        the next service.  The scheduler's dispatch calls it once before
+ *        each process it dispatches; tiku_thread_join() calls it until
+ *        none is queued.
  * @return 1 when a call ran, 0 when none was queued
  * @note Kernel thread only.
  */

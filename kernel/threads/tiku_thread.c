@@ -471,10 +471,11 @@ int tiku_thread_join(tiku_thread_t *t)
     /* Kernel-context wait: repeatedly hand the CPU to the workers.
      * The tick wakes the kernel every tick (tiku_sched_notify()), so
      * this loop re-checks at tick granularity.  A worker waiting on a
-     * call is served here: the scheduler's dispatch does not run until
-     * this returns. */
+     * call is served here, the calls queued during a service too: the
+     * scheduler's dispatch does not run until this returns. */
     while (state_of(t) != TIKU_THREAD_DONE) {
-        (void)tiku_thread_call_service();
+        while (tiku_thread_call_service() != 0u) {
+        }
         tiku_atomic_enter();
         if (tiku_thread_worker_ready()) {
             tiku_thread_kernel_block();
@@ -914,19 +915,23 @@ int tiku_thread_call(int (*fn)(void *arg), void *arg)
 
 uint8_t tiku_thread_call_service(void)
 {
-    thread_call_t *call;
+    thread_call_t *call, *queued;
     uint8_t ran = 0u;
 
+    /* The calls queued at entry are run.  One queued while they run waits
+     * for the next service: workers on another core that call again as
+     * soon as their calls return do not keep the caller here, and the
+     * scheduler dispatches a process between two services. */
+    tiku_atomic_enter();
+    queued = s_calls;
+    s_calls = (thread_call_t *)0;
+    tiku_atomic_exit();
     for (;;) {
-        tiku_atomic_enter();
-        call = s_calls;
-        if (call != (thread_call_t *)0) {
-            s_calls = call->next;
-        }
-        tiku_atomic_exit();
+        call = queued;
         if (call == (thread_call_t *)0) {
             return ran;
         }
+        queued = call->next;
         call->result = call->fn(call->arg);
         /* The record lives on the worker's stack: nothing touches it after
          * done is set. */
