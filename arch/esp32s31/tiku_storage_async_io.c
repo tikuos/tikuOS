@@ -22,6 +22,9 @@
 #define REG(off) TIKU_S31_FLASH_REG(SPI1 + (off))
 static tiku_s31_flash_t *active_flash;
 static unsigned profile_valid;
+/* The most a progress deadline counts of the time between two polls of an
+ * operation, in microseconds. */
+#define POLL_COUNTED_US 1000u
 /* The core's instruction- and data-bus timeout controls (HP_SYSTEM). */
 #define CORE_IBUS_TIMEOUT 0x20586124u
 #define CORE_DBUS_TIMEOUT 0x20586128u
@@ -140,7 +143,14 @@ static int slice(tiku_s31_flash_t *op,unsigned operation,uint32_t address,
         !buffer || !length || length>64 || ((ptr|address|length)&3u) || (address&255u)+length>256)) return -1;
     if(resume) {
         if(op!=active_flash || op->operation!=operation || op->address!=address)return -1;
-        if((uint32_t)(flash_time()-op->started)>(operation==1 ? 5000000u : 100000u))
+        /* The deadline is for a flash that stays busy under an owner that
+         * polls it.  The time the owner is away between two polls is not
+         * counted past POLL_COUNTED_US: an operation that ended or was
+         * suspended in that time is not late. */
+        uint32_t now=flash_time(),since=now-op->polled;
+        if(since>POLL_COUNTED_US)op->started+=since-POLL_COUNTED_US;
+        op->polled=now;
+        if((uint32_t)(now-op->started)>(operation==1 ? 5000000u : 100000u))
             tiku_s31_fatal("flash progress timeout");
         if(REG(0xa4)&1u) {REG(0x9c)|=1u;return 1;}
         if(REG(0))return 1;
@@ -163,7 +173,7 @@ static int slice(tiku_s31_flash_t *op,unsigned operation,uint32_t address,
     if((sr&0x7cu) || (sr2&0x40u) || flash_configure(operation))return flash_retire(op,-1);
     command(6,0,0,0,NULL,0,0);
     if(!(command(5,0,0,0,NULL,0,1)&2u))return flash_retire(op,-1);
-    op->operation=operation;op->address=address;op->started=flash_time();
+    op->operation=operation;op->address=address;op->started=op->polled=flash_time();
     tiku_nvm_mark_t mark=tiku_nvm_meter_begin();
     command(operation==1 ? 0x20 : 2,address,24,0,buffer,(unsigned)length,0);
     tiku_nvm_meter_end(mark,operation==2 ? length : 0,operation==2,operation==1);

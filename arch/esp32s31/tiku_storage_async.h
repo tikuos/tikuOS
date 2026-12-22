@@ -17,9 +17,10 @@
 /** @brief Enable the polled S31 storage implementation. */
 #define TIKU_S31_STORAGE_ASYNC_ENABLE 0
 #endif
-/** @brief Controller configuration retained in PSRAM until an automatic flash operation retires. */
+/** @brief Controller configuration retained in PSRAM until an automatic flash operation retires,
+ * with the times its progress deadline runs from and it was last polled. */
 typedef struct {
-    uint32_t saved[17], address, started;
+    uint32_t saved[17], address, started, polled;
     unsigned operation;
 } tiku_s31_flash_t;
 /** @brief Caller-owned region transaction; retain it and immutable input until poll retires it. */
@@ -48,7 +49,8 @@ int tiku_s31_storage_io_busy(void);
  * @note The caller retains zero-initialized controller state until completion. Operation 1
  * erases an aligned sector; operation 2 programs 4..64 aligned bytes within one page.
  * Caches remain enabled; hardware suspend/resume protects mapped reads outside the sector.
- * Resume must name the accepted state, operation and address. A progress timeout halts.
+ * Resume must name the accepted state, operation and address. A progress timeout halts:
+ * 100 ms for a program and 5 s for an erase, counting at most 1 ms between two polls.
  */
 int tiku_s31_storage_slice(tiku_s31_flash_t *, unsigned operation, uint32_t address,
                             void *buffer, size_t length, int resume);

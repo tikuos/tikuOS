@@ -1134,7 +1134,10 @@ CPU1 (`tiku_cpu_cores_pause()`) while it reads and writes the controller's
 registers and sends its commands; between slices CPU1 runs, and its cached
 reads suspend the operation as CPU0's do.
 Short command and
-progress deadlines halt on failure. Cached reads must stay outside the region
+progress deadlines halt on failure. A progress deadline is 100 ms for a
+program and 5 s for an erase and counts at most 1 ms of the time between two
+polls of the operation, so the time the storage owner spends elsewhere is not
+counted against the flash. Cached reads must stay outside the region
 being programmed or erased; DMA reads from flash during these operations are
 not part of this contract. Product code, constants and transaction state may
 remain in mapped memory. The synchronous storage busy check remains resident. Both general-storage and
