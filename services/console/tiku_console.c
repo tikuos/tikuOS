@@ -29,8 +29,8 @@
 #include <arch/arm-rp2350/tiku_usb_cdc_arch.h>
 #endif
 #endif
-#if !TIKU_SHELL_ENABLE || CONSOLE_CARRIER
 #include <kernel/process/tiku_process.h>
+#if !TIKU_SHELL_ENABLE || CONSOLE_CARRIER
 #include <kernel/timers/tiku_timer.h>
 #endif
 
