@@ -87,7 +87,8 @@ core 0 inside an atomic section. The ports pause around:
 - P4: the MSPI flash session (`tiku_p4_mspi_flash_begin()`/`_end()`), memory
   map changes, clock switches (with the PSRAM timing that follows them), light
   sleep and deep sleep;
-- S31: storage and settings flash access (their cache-suspend brackets) and
+- S31: storage and settings flash access (their cache-suspend brackets), each
+  slice of a polled flash operation (`tiku_s31_storage_slice()`) and
   `tiku_s31_clock_set()`.
 
 P4 light idle stays in WFI while `tiku_thread_core_busy(1)`: a worker runs or

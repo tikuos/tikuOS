@@ -1129,7 +1129,10 @@ erase resume and 51.2 us after suspend; slower clocks lengthen these delays. A
 cached read waits for the suspend, which the resume interval may hold off,
 up to 562 us; the core's instruction- and data-bus timeouts of 65,535 cycles
 are shorter above 116 MHz, so they are off while an operation owns the
-controller and restored when it retires.
+controller and restored when it retires. In a two-core image each slice holds
+CPU1 (`tiku_cpu_cores_pause()`) while it reads and writes the controller's
+registers and sends its commands; between slices CPU1 runs, and its cached
+reads suspend the operation as CPU0's do.
 Short command and
 progress deadlines halt on failure. Cached reads must stay outside the region
 being programmed or erased; DMA reads from flash during these operations are

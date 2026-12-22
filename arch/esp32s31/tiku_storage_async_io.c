@@ -13,6 +13,7 @@
 #include "tiku_runtime_arch.h"
 #include <kernel/memory/tiku_nvm_meter.h>
 #include <kernel/cpu/tiku_watchdog.h>
+#include <hal/tiku_cpu_cores.h>
 #if TIKU_S31_STORAGE_ASYNC_ENABLE
 #define SPI1 0x20501000u
 #ifndef TIKU_S31_FLASH_REG
@@ -112,8 +113,24 @@ static int flash_configure(unsigned operation)
     return 0;
 }
 int tiku_s31_storage_io_busy(void) { return active_flash!=NULL; }
+static int slice(tiku_s31_flash_t *op,unsigned operation,uint32_t address,
+                 void *buffer,size_t length,int resume);
 int tiku_s31_storage_slice(tiku_s31_flash_t *op,unsigned operation,uint32_t address,
                             void *buffer,size_t length,int resume)
+{
+    if(!tiku_s31_storage_context())return -1;
+    /* The other cores hold still while this core reads and writes the
+     * controller's registers and sends its commands: a fetch of theirs from
+     * flash during that sequence can return all ones.  Between slices, with
+     * the operation in flight, their cached reads suspend it. */
+    tiku_cpu_cores_pause();
+    int rc=slice(op,operation,address,buffer,length,resume);
+    tiku_cpu_cores_resume();
+    return rc;
+}
+/** @brief Start an erase or a program, or poll the one @p op holds. */
+static int slice(tiku_s31_flash_t *op,unsigned operation,uint32_t address,
+                 void *buffer,size_t length,int resume)
 {
     uintptr_t ptr=(uintptr_t)buffer;
     if(!op || !tiku_s31_storage_context() || operation<1 || operation>2 ||
