@@ -110,4 +110,19 @@ int  tiku_i2c_arch_write_read(uint8_t addr,
                               const uint8_t *tx_buf, uint16_t tx_len,
                               uint8_t *rx_buf, uint16_t rx_len);
 
+/** @brief This port offers tiku_i2c_write_write(). */
+#define TIKU_I2C_ARCH_WRITE_WRITE   1
+
+/**
+ * @brief Two writes joined by a repeated START, the second of 0 or more
+ *        bytes, bit-banged on the TWIM's pins at 100 kHz with the TWIM off.
+ *
+ * @return TIKU_I2C_OK, TIKU_I2C_ERR_NACK on an address or data NACK, or
+ *         TIKU_I2C_ERR_PARAM if uninitialised
+ * @note A device that stretches SCL is not waited for.
+ */
+int  tiku_i2c_arch_write_write(uint8_t addr, const uint8_t *buf, uint16_t len,
+                               uint8_t addr2, const uint8_t *buf2,
+                               uint16_t len2);
+
 #endif /* TIKU_NORDIC_I2C_ARCH_H_ */

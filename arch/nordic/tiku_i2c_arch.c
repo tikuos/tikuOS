@@ -17,6 +17,8 @@
 #include <stddef.h>
 #include <arch/nordic/tiku_i2c_arch.h>
 #include <arch/nordic/tiku_device_select.h>  /* board pins, MDK TWIM/GPIO */
+#include <arch/nordic/tiku_gpio_arch.h>      /* the lines as GPIO          */
+#include <arch/nordic/tiku_cpu_common.h>     /* tiku_cpu_nordic_delay_us() */
 
 /*---------------------------------------------------------------------------*/
 /* Instance + pin selection (board-overridable)                              */
@@ -121,6 +123,19 @@ static uint8_t twim_probe_byte;
 /* Pin configuration                                                         */
 /*---------------------------------------------------------------------------*/
 
+/** @brief The GPIO block of physical port @p port, or NULL. */
+static NRF_GPIO_Type *twim_port(uint8_t port)
+{
+    switch (port) {
+    case 0u:  return NRF_P0_S;
+    case 1u:  return NRF_P1_S;
+#if TIKU_DEVICE_HAS_PORT3
+    case 2u:  return NRF_P2_S;
+#endif
+    default:  return (NRF_GPIO_Type *)0;
+    }
+}
+
 /**
  * @brief Configure one SDA/SCL pin as open-drain input-with-pull-up.
  *
@@ -133,22 +148,20 @@ static uint8_t twim_probe_byte;
  *       recommended, the internal one being weak.
  * @param port  Physical port (0 = P0, 1 = P1, 2 = P2 on devices that have it).
  * @param pin   Pin number within the port (0..31).
+ * @param out   1: an output the GPIO OUT bit drives, for the bit-banged
+ *              transfer; 0: an input, for the TWIM
  */
-static void twim_cfg_pin(uint8_t port, uint8_t pin)
+static void twim_cfg_pin(uint8_t port, uint8_t pin, uint8_t out)
 {
-    NRF_GPIO_Type *g;
+    NRF_GPIO_Type *g = twim_port(port);
 
-    switch (port) {
-    case 0u:  g = NRF_P0_S; break;
-    case 1u:  g = NRF_P1_S; break;
-#if TIKU_DEVICE_HAS_PORT3
-    case 2u:  g = NRF_P2_S; break;
-#endif
-    default:  return;
+    if (g == (NRF_GPIO_Type *)0) {
+        return;
     }
 
     g->PIN_CNF[pin & 0x1Fu] =
-        ((uint32_t)GPIO_PIN_CNF_DIR_Input     << GPIO_PIN_CNF_DIR_Pos)    |
+        ((uint32_t)(out ? GPIO_PIN_CNF_DIR_Output : GPIO_PIN_CNF_DIR_Input)
+                                              << GPIO_PIN_CNF_DIR_Pos)    |
         ((uint32_t)GPIO_PIN_CNF_INPUT_Connect << GPIO_PIN_CNF_INPUT_Pos)  |
         ((uint32_t)GPIO_PIN_CNF_PULL_Pullup   << GPIO_PIN_CNF_PULL_Pos)   |
         ((uint32_t)GPIO_PIN_CNF_DRIVE0_S0     << GPIO_PIN_CNF_DRIVE0_Pos) |
@@ -290,8 +303,8 @@ int tiku_i2c_arch_init(const tiku_i2c_config_t *config)
     TIKU_TWIM->ENABLE = TIKU_TWIM_ENABLE_OFF;
 
     /* Electrical setup of the pins before the peripheral takes them. */
-    twim_cfg_pin(TIKU_BOARD_I2C0_SCL_PORT, TIKU_BOARD_I2C0_SCL_PIN);
-    twim_cfg_pin(TIKU_BOARD_I2C0_SDA_PORT, TIKU_BOARD_I2C0_SDA_PIN);
+    twim_cfg_pin(TIKU_BOARD_I2C0_SCL_PORT, TIKU_BOARD_I2C0_SCL_PIN, 0u);
+    twim_cfg_pin(TIKU_BOARD_I2C0_SDA_PORT, TIKU_BOARD_I2C0_SDA_PIN, 0u);
 
     TIKU_TWIM->PSEL.SCL = TIKU_PSEL(TIKU_BOARD_I2C0_SCL_PORT,
                                     TIKU_BOARD_I2C0_SCL_PIN);
@@ -420,4 +433,97 @@ int tiku_i2c_arch_write_read(uint8_t addr,
         return TIKU_I2C_ERR_NACK;
     }
     return TIKU_I2C_OK;
+}
+
+/*---------------------------------------------------------------------------*/
+/* Two writes joined by a repeated START                                     */
+/*---------------------------------------------------------------------------*/
+
+/** @brief Half an SCL period of the bit-banged transfer, in us: 100 kHz. */
+#define TWIM_BB_HALF_US  5u
+
+/** @brief Drive SCL (@p scl = 1) or SDA low, or release it for its pull-up. */
+static void twim_bb_line(uint8_t scl, uint8_t high)
+{
+    if (scl != 0u) {
+        tiku_nordic_gpio_set(TIKU_BOARD_I2C0_SCL_PORT,
+                             TIKU_BOARD_I2C0_SCL_PIN, high);
+    } else {
+        tiku_nordic_gpio_set(TIKU_BOARD_I2C0_SDA_PORT,
+                             TIKU_BOARD_I2C0_SDA_PIN, high);
+    }
+    tiku_cpu_nordic_delay_us(TWIM_BB_HALF_US);
+}
+
+/** @brief A START, or with SCL low a repeated START; SCL is left low. */
+static void twim_bb_start(void)
+{
+    twim_bb_line(0u, 1u);
+    twim_bb_line(1u, 1u);
+    twim_bb_line(0u, 0u);
+    twim_bb_line(1u, 0u);
+}
+
+/** @brief Clock @p byte out, MSB first; 1 when the ninth bit is an ACK. */
+static int twim_bb_byte(uint8_t byte)
+{
+    uint8_t i;
+    int ack;
+
+    for (i = 0u; i < 8u; i++) {
+        twim_bb_line(0u, (uint8_t)((byte & 0x80u) != 0u));
+        twim_bb_line(1u, 1u);
+        twim_bb_line(1u, 0u);
+        byte = (uint8_t)(byte << 1);
+    }
+    twim_bb_line(0u, 1u);
+    twim_bb_line(1u, 1u);
+    /* The pin's level, not the OUT bit tiku_nordic_gpio_read() gives for an
+     * output. */
+    ack = ((twim_port(TIKU_BOARD_I2C0_SDA_PORT)->IN >>
+            TIKU_BOARD_I2C0_SDA_PIN) & 1UL) == 0UL;
+    twim_bb_line(1u, 0u);
+    return ack;
+}
+
+int tiku_i2c_arch_write_write(uint8_t addr, const uint8_t *buf, uint16_t len,
+                              uint8_t addr2, const uint8_t *buf2,
+                              uint16_t len2)
+{
+    uint16_t i;
+    int ok;
+
+    if (i2c_initialised == 0u) {
+        return TIKU_I2C_ERR_PARAM;
+    }
+    /* With the TWIM off the pins are GPIO: open-drain outputs, released. */
+    TIKU_TWIM->ENABLE = TIKU_TWIM_ENABLE_OFF;
+    tiku_nordic_gpio_set(TIKU_BOARD_I2C0_SCL_PORT, TIKU_BOARD_I2C0_SCL_PIN,
+                         1u);
+    tiku_nordic_gpio_set(TIKU_BOARD_I2C0_SDA_PORT, TIKU_BOARD_I2C0_SDA_PIN,
+                         1u);
+    twim_cfg_pin(TIKU_BOARD_I2C0_SCL_PORT, TIKU_BOARD_I2C0_SCL_PIN, 1u);
+    twim_cfg_pin(TIKU_BOARD_I2C0_SDA_PORT, TIKU_BOARD_I2C0_SDA_PIN, 1u);
+
+    twim_bb_start();
+    ok = twim_bb_byte((uint8_t)(addr << 1));
+    for (i = 0u; ok && i < len; i++) {
+        ok = twim_bb_byte(buf[i]);
+    }
+    if (ok) {
+        twim_bb_start();
+        ok = twim_bb_byte((uint8_t)(addr2 << 1));
+        for (i = 0u; ok && i < len2; i++) {
+            ok = twim_bb_byte(buf2[i]);
+        }
+    }
+    /* STOP: SDA rises while SCL is high. */
+    twim_bb_line(0u, 0u);
+    twim_bb_line(1u, 1u);
+    twim_bb_line(0u, 1u);
+
+    twim_cfg_pin(TIKU_BOARD_I2C0_SCL_PORT, TIKU_BOARD_I2C0_SCL_PIN, 0u);
+    twim_cfg_pin(TIKU_BOARD_I2C0_SDA_PORT, TIKU_BOARD_I2C0_SDA_PIN, 0u);
+    TIKU_TWIM->ENABLE = TIKU_TWIM_ENABLE_ON;
+    return ok ? TIKU_I2C_OK : TIKU_I2C_ERR_NACK;
 }
