@@ -372,6 +372,12 @@ first.  While bytes wait or go out the Apollo510 sleeps with its clocks on:
 in deep sleep the UART's FIFO stops draining.  At rest the board idles at
 0.53 mA in place of 0.75 (both probes attached).
 
+The nRF54L10's link UART rests the same way between deep idles
+(`TIKU_BOARD_LINK_REST` on the TikuComputer-nRF): its UARTE, which holds the
+HF clock while it listens, is disabled, and a GPIO edge interrupt on RX
+enables it again.  A transfer going out keeps that sleep a plain WFI.  At
+rest the board idles at 0.34 mA in place of 0.68 (both probes attached).
+
 Measured on the board (2026-12-15), from the Apollo510's shell: with the
 MSP430's peer on its link UART, `peer speed msp` to 115200, 460800 and
 1000000 bits a second, each followed by a read through `/mnt/msp`; with the

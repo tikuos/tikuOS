@@ -83,4 +83,19 @@ void tiku_cpu_boot_nordic_power_wfi_enter(void);
  */
 void (*tiku_cpu_nordic_deep_hook(void))(void);
 
+/**
+ * @brief A driver's call before each deep idle, with interrupts masked: it
+ *        disables its peripheral when nothing needs it.
+ * @return 1 while the peripheral is busy and needs its clock through the
+ *         sleep, else 0
+ */
+typedef int (*tiku_nordic_deep_rest_t)(void);
+
+/**
+ * @brief Add @p rest to the calls made before each deep idle; a call that
+ *        returns 1 makes that sleep a plain WFI.
+ * @return 0 (also for a call already added), or -1 when the table is full
+ */
+int tiku_nordic_deep_rest_add(tiku_nordic_deep_rest_t rest);
+
 #endif /* TIKU_NORDIC_CPU_FREQ_BOOT_ARCH_H_ */

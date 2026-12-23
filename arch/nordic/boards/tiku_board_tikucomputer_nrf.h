@@ -82,6 +82,13 @@
 /** @brief LFCLK started at boot: the module's 32.768 kHz crystal (LFXO). */
 #define TIKU_BOARD_LFCLK_SRC        1UL
 
+/**
+ * @brief 1: the link UART, quiet for 50 ms, is disabled before a deep idle
+ *        and a falling edge on its RX enables it again
+ *        (arch/nordic/tiku_uart_link_arch.c).
+ */
+#define TIKU_BOARD_LINK_REST        1
+
 /*---------------------------------------------------------------------------*/
 /* WAKE LINE                                                                 */
 /*---------------------------------------------------------------------------*/

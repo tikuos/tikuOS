@@ -16,6 +16,7 @@
 
 #include <hal/tiku_gpio_irq_hal.h>
 #include <arch/nordic/tiku_device_select.h>   /* MDK types, NRF_GPIOTExx_S */
+#include <arch/nordic/tiku_power_arch.h>      /* tiku_nordic_uart_link_wake() */
 #include <arch/nordic/tiku_nordic_core.h>     /* NVIC helpers              */
 #include <arch/nordic/tiku_gpio_arch.h>       /* gpio_init_input_* helpers */
 #include <kernel/process/tiku_process.h>      /* tiku_process_post, events */
@@ -257,6 +258,11 @@ static void gpiote_isr(gpiote_ctx_t *c)
                                       & TIKU_GPIOTE_CFG_PSEL_Msk);
             uint8_t  phys = (uint8_t)((cfg >> TIKU_GPIOTE_CFG_PORT_Pos)
                                       & TIKU_GPIOTE_CFG_PORT_Msk);
+#if (TIKU_BOARD_LINK_REST + 0)
+            if (tiku_nordic_uart_link_wake(phys, pin)) {
+                continue;                     /* the resting link's edge */
+            }
+#endif
             /* Report the 1-based virtual port the caller armed with. */
             tiku_event_data_t data = (tiku_event_data_t)
                 TIKU_GPIO_IRQ_PACK((uint8_t)(phys + 1u), pin);

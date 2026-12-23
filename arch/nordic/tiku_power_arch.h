@@ -257,4 +257,12 @@ int tiku_nordic_htimer_rest(void);
 /** @brief Start TIMER20 again after tiku_nordic_htimer_rest() returned 1. */
 void tiku_nordic_htimer_resume(void);
 
+/**
+ * @brief A falling edge on P@p port.@p pin, from the GPIO edge interrupt:
+ *        wake the link UART when it rests and the pin is its RX.
+ * @return 1 when the edge was the resting link's, else 0
+ * @note Defined on a board with TIKU_BOARD_LINK_REST.
+ */
+int tiku_nordic_uart_link_wake(uint8_t port, uint8_t pin);
+
 #endif /* TIKU_NORDIC_POWER_ARCH_H_ */

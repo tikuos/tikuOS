@@ -197,11 +197,32 @@ void tiku_cpu_boot_nordic_power_wfi_enter(void)
     __asm__ volatile ("wfi" ::: "memory");
 }
 
+/** @brief Calls made before each deep idle (tiku_nordic_deep_rest_add()). */
+#define NORDIC_DEEP_RESTS 4u
+static tiku_nordic_deep_rest_t nordic_deep_rests[NORDIC_DEEP_RESTS];
+
+int tiku_nordic_deep_rest_add(tiku_nordic_deep_rest_t rest)
+{
+    uint32_t i;
+
+    for (i = 0u; i < NORDIC_DEEP_RESTS; i++) {
+        if (nordic_deep_rests[i] == rest) {
+            return 0;
+        }
+        if (nordic_deep_rests[i] == (tiku_nordic_deep_rest_t)0) {
+            nordic_deep_rests[i] = rest;
+            return 0;
+        }
+    }
+    return -1;
+}
+
 #if (TIKU_BOARD_DEEP_IDLE + 0)
 /** @brief The deep idle tiku_cpu_nordic_deep_hook() describes. */
 static void nordic_deep_enter(void)
 {
-    int timer;
+    uint32_t i;
+    int timer, busy = 0;
 
     /* A configured radio needs the crystal between its bursts. */
     if (NRF_RADIO_S->PCNF0 != 0U || NRF_RADIO_S->PCNF1 != 0U) {
@@ -212,6 +233,15 @@ static void nordic_deep_enter(void)
         NRF_CLOCK_S->TASKS_XOSTOP  = 1U;
         NRF_CLOCK_S->TASKS_PLLSTOP = 1U;
         nordic_hf_released = 1u;
+    }
+    /* A peripheral mid-transfer keeps its clock through a plain WFI. */
+    for (i = 0u; i < NORDIC_DEEP_RESTS && nordic_deep_rests[i] != 0; i++) {
+        busy |= nordic_deep_rests[i]();
+    }
+    if (busy != 0) {
+        __asm__ volatile ("dsb 0xF" ::: "memory");
+        __asm__ volatile ("wfi" ::: "memory");
+        return;
     }
     timer = tiku_nordic_htimer_rest();
     /* SLEEPDEEP drops the core's own HCLK request for this sleep. */
