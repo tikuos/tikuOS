@@ -191,7 +191,7 @@ static void tiku_configure_aclk_source(void)
             clock_aclk_hz = clock_vlo_measure();
             clock_on_vlo = 1u;
         } else {
-            CSCTL4 = (CSCTL4 & ~LFXTDRIVE_3) | LFXTDRIVE_0;
+            CSCTL4 = (CSCTL4 & ~LFXTDRIVE_3) | TIKU_BOARD_LFXT_DRIVE;
             CSCTL2 = SELA__LFXTCLK | SELS__DCOCLK | SELM__DCOCLK;
             TIKU_CS_LOCK();
             clock_aclk_hz = XT1_FREQ_32KHZ;
@@ -239,7 +239,7 @@ static void tiku_configure_aclk_source(void)
         }
     } while (CSCTL5 & LFXTOFFG);
 
-    CSCTL4 = (CSCTL4 & ~LFXTDRIVE_3) | LFXTDRIVE_0; /* Low drive once stable */
+    CSCTL4 = (CSCTL4 & ~LFXTDRIVE_3) | TIKU_BOARD_LFXT_DRIVE; /* once stable */
 
     CSCTL2 = SELA__LFXTCLK | SELS__DCOCLK | SELM__DCOCLK;
     g_aclk_hz = XT1_FREQ_32KHZ;

@@ -43,6 +43,17 @@
 /** @} */
 
 /*---------------------------------------------------------------------------*/
+/* CRYSTAL                                                                   */
+/*---------------------------------------------------------------------------*/
+
+/**
+ * @brief Y1 is a 9 pF crystal (Epson FC-135): LFXTDRIVE_2, the level TI
+ *        characterises at 9 pF.  LFXTDRIVE_0 and LFXTDRIVE_1 do not sustain
+ *        it: LFXTOFFG sets and ACLK runs 16 % fast.
+ */
+#define TIKU_BOARD_LFXT_DRIVE       LFXTDRIVE_2
+
+/*---------------------------------------------------------------------------*/
 /* CONSOLE UART                                                              */
 /*---------------------------------------------------------------------------*/
 

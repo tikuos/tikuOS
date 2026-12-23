@@ -589,8 +589,8 @@ static bool wait_for_all_fault_clear(unsigned long timeout)
          }
      } while (SFRIFG1 & OFIFG);
 
-     /* Lowest drive once stable: less supply current. */
-     CSCTL4 = (CSCTL4 & ~LFXTDRIVE_3) | LFXTDRIVE_0;
+     /* The board's drive once stable. */
+     CSCTL4 = (CSCTL4 & ~LFXTDRIVE_3) | TIKU_BOARD_LFXT_DRIVE;
 
      TIKU_CS_LOCK();
 

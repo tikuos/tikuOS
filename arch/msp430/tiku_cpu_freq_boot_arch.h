@@ -201,6 +201,15 @@ typedef enum {
 /** Polls before crystal start-up or a crystal fault wait gives up. */
 #define CLOCK_FAULT_TIMEOUT 50000UL
 
+/**
+ * @brief LFXT drive strength once the crystal runs: a CSCTL4 LFXTDRIVE_x
+ *        value.  Start-up uses LFXTDRIVE_3.  A board names the level TI
+ *        characterises at its crystal's load capacitance.
+ */
+#ifndef TIKU_BOARD_LFXT_DRIVE
+#define TIKU_BOARD_LFXT_DRIVE   LFXTDRIVE_0
+#endif
+
 /*---------------------------------------------------------------------------*/
 /* MSP430 HARDWARE REGISTER DEFINITIONS                                     */
 /*---------------------------------------------------------------------------*/
