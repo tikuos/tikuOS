@@ -17,6 +17,7 @@
 #include <kernel/timers/tiku_htimer.h>
 #include <arch/nordic/tiku_device_select.h>   /* MDK types, NRF_TIMER20_S */
 #include <arch/nordic/tiku_nordic_core.h>     /* NVIC helpers             */
+#include <arch/nordic/tiku_power_arch.h>      /* htimer rest for deep idle */
 #include <stdint.h>
 
 /*---------------------------------------------------------------------------*/
@@ -79,6 +80,20 @@ void tiku_htimer_arch_schedule(htimer_t t)
     TIKU_HTIMER_TIMER->EVENTS_COMPARE[TIKU_HTIMER_CC_FIRE] = 0UL;
     (void)TIKU_HTIMER_TIMER->EVENTS_COMPARE[TIKU_HTIMER_CC_FIRE];
     TIKU_HTIMER_TIMER->INTENSET = TIKU_HTIMER_INTEN_FIRE;
+}
+
+int tiku_nordic_htimer_rest(void)
+{
+    if ((TIKU_HTIMER_TIMER->INTENSET & TIKU_HTIMER_INTEN_FIRE) != 0UL) {
+        return 0;
+    }
+    TIKU_HTIMER_TIMER->TASKS_STOP = 1UL;
+    return 1;
+}
+
+void tiku_nordic_htimer_resume(void)
+{
+    TIKU_HTIMER_TIMER->TASKS_START = 1UL;
 }
 
 /*---------------------------------------------------------------------------*/

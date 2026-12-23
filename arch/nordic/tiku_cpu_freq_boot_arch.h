@@ -29,7 +29,7 @@ void tiku_cpu_boot_nordic_init(void);
 /** @brief Peripheral clock in Hz: 16 MHz (PCLK16M), whatever the core rate. */
 unsigned long tiku_cpu_nordic_smclk_get_hz(void);
 
-/** @brief Non-zero if a clock source failed to start during boot. */
+/** @brief Non-zero if a clock source failed to start. */
 int tiku_cpu_nordic_clock_has_fault(void);
 
 /** @brief No-op: the core frequency is set at boot only. */
@@ -61,7 +61,26 @@ int tiku_cpu_nordic_target_set(unsigned long hz);
 /** @brief Auxiliary clock (ACLK) in Hz == 32.768 kHz LFCLK. */
 unsigned long tiku_cpu_nordic_aclk_get_hz(void);
 
-/** @brief Idle-mode hook: enter wait-for-interrupt (WFI). */
+/**
+ * @brief Idle-mode hook: enter wait-for-interrupt (WFI).
+ *
+ * On a board with TIKU_BOARD_DEEP_IDLE it first requests the crystal and the
+ * PLL again when a deep idle released them, and waits for both.
+ */
 void tiku_cpu_boot_nordic_power_wfi_enter(void);
+
+/**
+ * @brief The idle hook of `sleep deep`.
+ *
+ * With TIKU_BOARD_DEEP_IDLE: a sleep with the 32 MHz crystal and the PLL
+ * released from its first call on and an unarmed htimer stopped, or the WFI
+ * hook while the radio is configured (RADIO PCNF0 or PCNF1 written).
+ *
+ * @note Released, the core, the UARTs and the htimer run from the internal
+ *       oscillator, about 2 % off.
+ * @return That hook, or tiku_cpu_boot_nordic_power_wfi_enter on a board
+ *         without TIKU_BOARD_DEEP_IDLE
+ */
+void (*tiku_cpu_nordic_deep_hook(void))(void);
 
 #endif /* TIKU_NORDIC_CPU_FREQ_BOOT_ARCH_H_ */

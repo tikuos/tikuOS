@@ -244,4 +244,17 @@ int tiku_nordic_dcdc_enabled(void);
  */
 int tiku_nordic_dcdc_set(int on);
 
+/**
+ * @brief Stop the htimer's TIMER20 for a sleep when no deadline is armed: a
+ *        running timer keeps PCLK16M requested.
+ * @return 1 when stopped (tiku_nordic_htimer_resume() restarts it), 0 when a
+ *         deadline is armed and the timer runs on
+ * @note The count holds while stopped, so tiku_htimer_arch_now() does not
+ *       span the sleep.
+ */
+int tiku_nordic_htimer_rest(void);
+
+/** @brief Start TIMER20 again after tiku_nordic_htimer_rest() returned 1. */
+void tiku_nordic_htimer_resume(void);
+
 #endif /* TIKU_NORDIC_POWER_ARCH_H_ */

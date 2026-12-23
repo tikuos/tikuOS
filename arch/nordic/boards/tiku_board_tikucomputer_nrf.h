@@ -70,6 +70,19 @@
 #define TIKU_BOARD_BTN_COUNT        0
 
 /*---------------------------------------------------------------------------*/
+/* IDLE                                                                      */
+/*---------------------------------------------------------------------------*/
+
+/**
+ * @brief 1: `sleep deep` is tiku_cpu_boot_nordic_power_deep_enter(), which
+ *        releases the 32 MHz crystal and the PLL.
+ */
+#define TIKU_BOARD_DEEP_IDLE        1
+
+/** @brief LFCLK started at boot: the module's 32.768 kHz crystal (LFXO). */
+#define TIKU_BOARD_LFCLK_SRC        1UL
+
+/*---------------------------------------------------------------------------*/
 /* WAKE LINE                                                                 */
 /*---------------------------------------------------------------------------*/
 

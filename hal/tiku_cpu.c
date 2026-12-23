@@ -494,11 +494,14 @@ tiku_cpu_idle_enter_t tiku_cpu_idle_hook(tiku_cpu_idle_mode_t mode) {
 #elif defined(PLATFORM_NORDIC)
     switch (mode) {
         case TIKU_CPU_IDLE_LIGHT:
-        case TIKU_CPU_IDLE_DEEP:
-        case TIKU_CPU_IDLE_DEEPEST:
             /* Plain WFI: the GRTC tick (TIMER10 when selected) or any
              * enabled IRQ wakes the core. */
             return tiku_cpu_boot_nordic_power_wfi_enter;
+        case TIKU_CPU_IDLE_DEEP:
+        case TIKU_CPU_IDLE_DEEPEST:
+            /* The board's deep idle, which the same interrupts wake, or the
+             * WFI above. */
+            return tiku_cpu_nordic_deep_hook();
         case TIKU_CPU_IDLE_OFF:
         default:
             return NULL;
@@ -645,6 +648,16 @@ const char *tiku_cpu_idle_mode_name(tiku_cpu_idle_mode_t mode) {
         case TIKU_CPU_IDLE_OFF:
         default:                    return "off";
     }
+#elif defined(PLATFORM_NORDIC)
+    switch (mode) {
+        case TIKU_CPU_IDLE_LIGHT:   return "WFI";
+        case TIKU_CPU_IDLE_DEEP:
+        case TIKU_CPU_IDLE_DEEPEST:
+            return tiku_cpu_nordic_deep_hook() ==
+                   tiku_cpu_boot_nordic_power_wfi_enter ? "WFI" : "deep idle";
+        case TIKU_CPU_IDLE_OFF:
+        default:                    return "off";
+    }
 #elif defined(PLATFORM_RP2350) || defined(PLATFORM_AMBIQ) || \
       defined(PLATFORM_NORDIC) || defined(PLATFORM_STM32N6) || \
       defined(PLATFORM_RA8P1)
@@ -714,9 +727,14 @@ const char *tiku_cpu_idle_mode_desc(tiku_cpu_idle_mode_t mode) {
     }
 #elif defined(PLATFORM_NORDIC)
     switch (mode) {
-        case TIKU_CPU_IDLE_LIGHT:
         case TIKU_CPU_IDLE_DEEP:
         case TIKU_CPU_IDLE_DEEPEST:
+            if (tiku_cpu_nordic_deep_hook() !=
+                tiku_cpu_boot_nordic_power_wfi_enter) {
+                return "deep idle (crystal and PLL released)";
+            }
+            /* fall through */
+        case TIKU_CPU_IDLE_LIGHT:
             return "WFI (Cortex-M33 wait-for-interrupt)";
         case TIKU_CPU_IDLE_OFF:
         default:

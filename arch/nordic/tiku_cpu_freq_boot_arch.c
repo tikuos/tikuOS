@@ -18,6 +18,8 @@
 #include <arch/nordic/tiku_cpu_common.h>
 #include <arch/nordic/tiku_nordic_mdk.h>
 #include <arch/nordic/tiku_power_arch.h>
+#include <arch/nordic/tiku_nordic_core.h>   /* TIKU_SCB */
+#include <arch/nordic/tiku_device_select.h> /* TIKU_BOARD_DEEP_IDLE */
 
 #define TIKU_NORDIC_XOSTART_SPIN 1000000UL   /* ~loop bound, not wall-clock */
 #define TIKU_PLL_CK128M          0x1UL       /* OSCILLATORS_PLL_FREQ_CK128M */
@@ -29,41 +31,17 @@
  * PCLK16M, PCLK1M) feed peripherals only, and there is no core divider, so
  * 64 MHz is the floor (datasheet table 16, section 5.5.3).
  */
-/** @brief Set when a clock source fails to start at boot. */
+/** @brief Set when a clock source fails to start. */
 static volatile int tiku_nordic_clock_fault;
 
-void tiku_cpu_boot_nordic_init(void)
+/**
+ * @brief Request the PLL, then the 32 MHz crystal, and wait for each.
+ *
+ * The waits are bounded; a source that does not report sets the clock fault.
+ */
+static void nordic_hf_request(void)
 {
     uint32_t spin;
-    uint32_t want = tiku_cpu_nordic_target_hz() == 64000000UL
-                        ? TIKU_PLL_CK64M : TIKU_PLL_CK128M;
-
-    /* SysTick-based delays need no setup; the call is a no-op. */
-    tiku_nordic_dwt_init();
-
-    /*
-     * The frequency may be set only here.  Datasheet 5.5.3: "The device
-     * starts at 64 MHz.  For 128 MHz, it must be configured when the CPU
-     * starts and before any peripherals that use the high-frequency clock are
-     * enabled.  Changing the frequency on a running system or to an
-     * unsupported value causes undefined system behavior and the device can
-     * malfunction."  tiku_boot_init_cpu() runs this stage before memory,
-     * peripherals and services, so no HF clock request precedes the write.
-     *
-     * The value is written even when it equals the reset default: an
-     * attached debug session can leave the PLL at 128 MHz across a reset.
-     * The wait for the switch is bounded; a timeout latches the clock fault,
-     * and delays still time correctly because they read CURRENTFREQ.
-     */
-    NRF_OSCILLATORS_S->PLL.FREQ = want;
-    spin = TIKU_NORDIC_XOSTART_SPIN;
-    while ((NRF_OSCILLATORS_S->PLL.CURRENTFREQ & 0x3UL) != want &&
-           spin != 0U) {
-        spin--;
-    }
-    if ((NRF_OSCILLATORS_S->PLL.CURRENTFREQ & 0x3UL) != want) {
-        tiku_nordic_clock_fault = 1;
-    }
 
     /*
      * Erratum 39 ("device can behave erratically after XOSTART"): if XOSTART
@@ -109,6 +87,49 @@ void tiku_cpu_boot_nordic_init(void)
     if (NRF_CLOCK_S->EVENTS_XOTUNED == 0U) {
         tiku_nordic_clock_fault = 1;
     }
+}
+
+void tiku_cpu_boot_nordic_init(void)
+{
+    uint32_t spin;
+    uint32_t want = tiku_cpu_nordic_target_hz() == 64000000UL
+                        ? TIKU_PLL_CK64M : TIKU_PLL_CK128M;
+
+    /* SysTick-based delays need no setup; the call is a no-op. */
+    tiku_nordic_dwt_init();
+
+    /*
+     * The frequency may be set only here.  Datasheet 5.5.3: "The device
+     * starts at 64 MHz.  For 128 MHz, it must be configured when the CPU
+     * starts and before any peripherals that use the high-frequency clock are
+     * enabled.  Changing the frequency on a running system or to an
+     * unsupported value causes undefined system behavior and the device can
+     * malfunction."  tiku_boot_init_cpu() runs this stage before memory,
+     * peripherals and services, so no HF clock request precedes the write.
+     *
+     * The value is written even when it equals the reset default: an
+     * attached debug session can leave the PLL at 128 MHz across a reset.
+     * The wait for the switch is bounded; a timeout latches the clock fault,
+     * and delays still time correctly because they read CURRENTFREQ.
+     */
+    NRF_OSCILLATORS_S->PLL.FREQ = want;
+    spin = TIKU_NORDIC_XOSTART_SPIN;
+    while ((NRF_OSCILLATORS_S->PLL.CURRENTFREQ & 0x3UL) != want &&
+           spin != 0U) {
+        spin--;
+    }
+    if ((NRF_OSCILLATORS_S->PLL.CURRENTFREQ & 0x3UL) != want) {
+        tiku_nordic_clock_fault = 1;
+    }
+
+    nordic_hf_request();
+
+#if defined(TIKU_BOARD_LFCLK_SRC)
+    /* The GRTC's low-frequency timer counts LFCLK while every CPU sleeps.
+     * The start is not waited for. */
+    NRF_CLOCK_S->LFCLK.SRC        = TIKU_BOARD_LFCLK_SRC;
+    NRF_CLOCK_S->TASKS_LFCLKSTART = 1U;
+#endif
 
     /* Cache and DC/DC come last, after the frequency write.  Neither
      * requests the HF clock; anything this stage enables goes after the
@@ -159,8 +180,56 @@ unsigned long tiku_cpu_nordic_aclk_get_hz(void)
     return 32768UL;                 /* ACLK == 32.768 kHz LFCLK */
 }
 
+#if (TIKU_BOARD_DEEP_IDLE + 0)
+/** @brief 1 while deep idle has released the crystal and the PLL. */
+static uint8_t nordic_hf_released;
+#endif
+
 void tiku_cpu_boot_nordic_power_wfi_enter(void)
 {
+#if (TIKU_BOARD_DEEP_IDLE + 0)
+    if (nordic_hf_released != 0u) {
+        nordic_hf_request();
+        nordic_hf_released = 0u;
+    }
+#endif
     __asm__ volatile ("dsb 0xF" ::: "memory");
     __asm__ volatile ("wfi" ::: "memory");
+}
+
+#if (TIKU_BOARD_DEEP_IDLE + 0)
+/** @brief The deep idle tiku_cpu_nordic_deep_hook() describes. */
+static void nordic_deep_enter(void)
+{
+    int timer;
+
+    /* A configured radio needs the crystal between its bursts. */
+    if (NRF_RADIO_S->PCNF0 != 0U || NRF_RADIO_S->PCNF1 != 0U) {
+        tiku_cpu_boot_nordic_power_wfi_enter();
+        return;
+    }
+    if (nordic_hf_released == 0u) {
+        NRF_CLOCK_S->TASKS_XOSTOP  = 1U;
+        NRF_CLOCK_S->TASKS_PLLSTOP = 1U;
+        nordic_hf_released = 1u;
+    }
+    timer = tiku_nordic_htimer_rest();
+    /* SLEEPDEEP drops the core's own HCLK request for this sleep. */
+    TIKU_SCB->SCR |= (1UL << 2);
+    __asm__ volatile ("dsb 0xF" ::: "memory");
+    __asm__ volatile ("wfi" ::: "memory");
+    TIKU_SCB->SCR &= ~(1UL << 2);
+    if (timer != 0) {
+        tiku_nordic_htimer_resume();
+    }
+}
+#endif
+
+void (*tiku_cpu_nordic_deep_hook(void))(void)
+{
+#if (TIKU_BOARD_DEEP_IDLE + 0)
+    return nordic_deep_enter;
+#else
+    return tiku_cpu_boot_nordic_power_wfi_enter;
+#endif
 }
