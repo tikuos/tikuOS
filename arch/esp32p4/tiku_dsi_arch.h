@@ -29,11 +29,13 @@ int tiku_p4_dsi_pattern(void);
 int tiku_p4_dsi_valid_frame(const uint16_t *pixels);
 /** @brief Start continuous RGB565 scanout. CPU0 owns the display channel. */
 int tiku_p4_dsi_start(const uint16_t *pixels);
-/** @brief Queue a cache-clean, disjoint frame for the next DMA completion. */
+/** @brief Queue a cache-clean, disjoint frame: the channel reads it from
+ *         the first ring item it loads after the call. */
 int tiku_p4_dsi_queue(const uint16_t *pixels);
 /** @brief Return the bridge's latched FIFO underrun indication. */
 int tiku_p4_dsi_underrun(void);
-/** @brief Return one after the switch, zero while waiting, negative on fault. */
+/** @brief Return one once the channel reads the frame, zero while it reads
+ *         another, negative on fault. */
 int tiku_p4_dsi_showing(const uint16_t *pixels);
 /** @brief Disable DPI and abort the display channel. */
 void tiku_p4_dsi_stop(void);

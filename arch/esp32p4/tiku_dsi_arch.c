@@ -183,7 +183,6 @@ static struct tiku_p4_dwgdma_lli scan_ring[SCAN_RING_LEN]
     __attribute__((aligned(64)));
 static uint32_t scan_ctl1_valid;
 static unsigned scan_head;
-static unsigned flip_wait_idx;
 static const uint16_t *volatile front;
 static const uint16_t *volatile queued;
 static volatile uint32_t completions;
@@ -195,9 +194,29 @@ int tiku_p4_dsi_valid_frame(const uint16_t *pixels)
            tiku_p4_dwgdma_reachable(pixels, FRAME_BYTES);
 }
 
+/**
+ * @brief Take the queued buffer as the one on show once the channel reads it.
+ * @note The channel loads a ring item one block before it runs it, so an
+ * item patched by tiku_p4_dsi_queue() can run a refresh after the item
+ * before it completes. The channel's source address says which buffer it
+ * reads. The first byte of the queued buffer does not count: it is also the
+ * address after the last byte of a buffer that lies below it.
+ */
+static void scan_switch(void)
+{
+    if (!queued) return;
+    uint32_t at = tiku_p4_dwgdma_chan_sar(DISPLAY_DMA_CHANNEL) -
+                  (uint32_t)(uintptr_t)queued;
+    if (at != 0u && at < FRAME_BYTES) {
+        front = queued;
+        queued = 0;
+    }
+}
+
 /** @brief Replenish completed LLI items whose LLI_VALID bit hardware cleared. */
 static void scan_reap(void)
 {
+    scan_switch();
     const uint16_t *target = queued ? queued : front;
     for (unsigned i = 0; i < SCAN_RING_LEN; ++i) {
         struct tiku_p4_dwgdma_lli *lli = &scan_ring[scan_head];
@@ -206,11 +225,6 @@ static void scan_reap(void)
             break;
         }
         ++completions;
-        if (queued && scan_head == flip_wait_idx) {
-            front = queued;
-            queued = 0;
-            target = front;
-        }
         lli->sar0 = (uint32_t)(uintptr_t)target;
         lli->status0 = 0u;
         lli->status1 = 0u;
@@ -261,7 +275,6 @@ int tiku_p4_dsi_start(const uint16_t *pixels)
     completions = 0;
     scan_error = 0;
     scan_head = 0;
-    flip_wait_idx = 0;
     scan_block.src = pixels;
     for (unsigned i = 0; i < SCAN_RING_LEN; ++i) {
         const struct tiku_p4_dwgdma_lli *next =
@@ -296,24 +309,11 @@ int tiku_p4_dsi_queue(const uint16_t *pixels)
         uintptr_t a = (uintptr_t)pixels, b = (uintptr_t)front;
         if ((a >= b ? a - b : b - a) >= FRAME_BYTES) {
             scan_reap();
-            unsigned next_idx = (scan_head + 1u) & SCAN_RING_MASK;
             uint32_t sar = (uint32_t)(uintptr_t)pixels;
-            /* Patch the immediate successor first, then confirm scan_head has
-             * not finished and LLP still points to next_idx before committing
-             * a single-frame switch. */
-            scan_ring[next_idx].sar0 = sar;
-            tiku_cpu_dcache_invalidate(&scan_ring[next_idx],
-                                       sizeof scan_ring[next_idx]);
-            tiku_cpu_dcache_invalidate(&scan_ring[scan_head],
-                                       sizeof scan_ring[scan_head]);
-            uint32_t want_llp = (uint32_t)(uintptr_t)&scan_ring[next_idx];
-            if ((scan_ring[scan_head].ctl1 & TIKU_P4_DWGDMA_LLI_VALID) &&
-                tiku_p4_dwgdma_chan_llp(DISPLAY_DMA_CHANNEL) == want_llp) {
-                flip_wait_idx = scan_head;
-            } else {
-                flip_wait_idx = next_idx;
-            }
-            for (unsigned j = 2u; j < SCAN_RING_LEN; ++j) {
+            /* The item at scan_head runs and the channel may hold the
+             * one after it. Each item reads the new buffer from the next
+             * time the channel loads it. */
+            for (unsigned j = 1u; j < SCAN_RING_LEN; ++j) {
                 unsigned idx = (scan_head + j) & SCAN_RING_MASK;
                 scan_ring[idx].sar0 = sar;
                 tiku_cpu_dcache_invalidate(&scan_ring[idx],
@@ -335,7 +335,11 @@ int tiku_p4_dsi_underrun(void)
 int tiku_p4_dsi_showing(const uint16_t *pixels)
 {
     if (scan_error || !front || !pixels) return -1;
-    return front == pixels;
+    uint32_t irq = TIKU_P4_IRQ_SAVE();
+    scan_switch();
+    int shown = front == pixels;
+    TIKU_P4_IRQ_RESTORE(irq);
+    return shown;
 }
 
 void tiku_p4_dsi_stop(void)
@@ -347,7 +351,6 @@ void tiku_p4_dsi_stop(void)
     front = 0;
     queued = 0;
     scan_head = 0;
-    flip_wait_idx = 0;
     TIKU_P4_IRQ_RESTORE(irq);
 }
 

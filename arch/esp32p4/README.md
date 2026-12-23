@@ -57,7 +57,11 @@ lane-byte clocks. The panel refreshes at about 45 Hz.
 white border marks the four edges. Both checks report DMA completions,
 VSYNCs and the number of intervals with a bridge FIFO or DSI host payload
 underrun. `--flip-test`
-alternates two buffers after frame DMA completes. `--display-test` exercises
+alternates two buffers and reads the scanout channel's source address after
+each switch is reported: a switch reported more than 2 ms before the channel
+reads the new buffer fails the check. The channel holds the ring item after
+the running one, so it reads a queued buffer between one and two refreshes
+after the request. `--display-test` exercises
 30 submissions through the kernel display API, checks stale tokens and draws
 through the last pixel of the back buffer.
 `--worker-test` starts a kernel worker on a PSRAM stack. The worker reads
