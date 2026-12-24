@@ -74,10 +74,11 @@ tiku_shell_cmd_console(uint8_t argc, const char *argv[])
                          (unsigned long)st->frames[slot]);
         }
     }
-    SHELL_PRINTF("stray=%lu oversize=%lu phantom=%lu\n",
+    SHELL_PRINTF("stray=%lu oversize=%lu phantom=%lu cut=%lu\n",
                  (unsigned long)st->stray_end,
                  (unsigned long)st->oversize,
-                 (unsigned long)st->phantom);
+                 (unsigned long)st->phantom,
+                 (unsigned long)st->cut);
     SHELL_PRINTF("link: rx=%lu tx=%lu bad=%lu dup=%lu reject=%lu acked=%lu "
                  "gap=%lu\n",
                  (unsigned long)lk->rx, (unsigned long)lk->tx,

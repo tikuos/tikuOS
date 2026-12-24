@@ -83,6 +83,7 @@ dma_lose(tiku_uart_dma_t *d, uint16_t n)
 {
     d->lost = (n > (uint16_t)(0xFFFFu - d->lost)) ? 0xFFFFu
                                                   : (uint16_t)(d->lost + n);
+    d->drops++;
 }
 
 /**
@@ -121,6 +122,7 @@ tiku_uart_dma_open(tiku_uart_dma_t *d, uint8_t channel, uint8_t module,
     d->taken = 0u;
     d->seen = 0u;
     d->lost = 0u;
+    d->drops = 0u;
     dma_ring[channel] = d;
 
     if (channel == 0u) {
@@ -212,6 +214,12 @@ uint16_t
 tiku_uart_dma_lost(const tiku_uart_dma_t *d)
 {
     return d->lost;
+}
+
+uint16_t
+tiku_uart_dma_drops(const tiku_uart_dma_t *d)
+{
+    return d->drops;
 }
 
 void

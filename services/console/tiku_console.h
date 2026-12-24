@@ -50,6 +50,18 @@
 #endif
 
 /**
+ * @brief How long the line stays quiet before bytes behind a loss are read
+ *        again.
+ *
+ * After a loss a UART driver reports (TIKU_UART_HAS_RX_DROPS) the decoder
+ * discards the rest of the cut frame, up to the next END.  A terminal sends
+ * no END: the first byte after this long without one ends the discard.
+ */
+#ifndef TIKU_CONSOLE_CUT_QUIET
+#define TIKU_CONSOLE_CUT_QUIET (TIKU_CLOCK_SECOND / 8u)
+#endif
+
+/**
  * @brief How often the console's own pump drains the wire, in ticks.
  *
  * A build with a shell reads the wire from the shell's poll loop.  One
@@ -276,6 +288,8 @@ typedef struct {
     uint32_t stray_end;   /**< an END outside any frame that opened none */
     uint32_t oversize;    /**< frames dropped for outgrowing their buffer */
     uint32_t phantom;     /**< frames abandoned by the age guard */
+    uint32_t cut;         /**< losses on the wire: the bytes behind each
+                               discarded up to an END or a quiet line */
 } tiku_console_stats_t;
 
 /** @brief The counters since boot or the last tiku_console_reset(). */

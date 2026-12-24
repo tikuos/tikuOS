@@ -102,6 +102,15 @@ void tiku_uart_rx_hook(void (*fn)(void));
  */
 uint16_t tiku_uart_overrun_count(void);
 
+/** @brief This driver counts the times it lost received bytes. */
+#define TIKU_UART_HAS_RX_DROPS 1
+
+/**
+ * @brief Times received bytes were lost, modulo 65536: the byte
+ *        tiku_uart_getc() gives after a change follows a gap.
+ */
+uint16_t tiku_uart_rx_drops(void);
+
 /**
  * @brief Zero the count of lost bytes without re-initialising the UART.
  *

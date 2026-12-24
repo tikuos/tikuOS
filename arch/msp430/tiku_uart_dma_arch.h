@@ -35,6 +35,7 @@ typedef struct {
     volatile uint16_t  taken;   /**< Bytes read or dropped, modulo 65536 */
     uint16_t           seen;    /**< Bytes written at the last look, likewise */
     uint16_t           lost;    /**< Bytes dropped, stopping at 0xFFFF */
+    uint16_t           drops;   /**< Times bytes were dropped, modulo 65536 */
 } tiku_uart_dma_t;
 
 /**
@@ -71,6 +72,10 @@ uint16_t tiku_uart_dma_fill(const tiku_uart_dma_t *d);
 
 /** @brief Bytes lost since the ring was opened or the count was zeroed. */
 uint16_t tiku_uart_dma_lost(const tiku_uart_dma_t *d);
+
+/** @brief Times bytes were lost since the ring was opened, modulo 65536:
+ *         it moves whenever tiku_uart_dma_lost() would, and never stops. */
+uint16_t tiku_uart_dma_drops(const tiku_uart_dma_t *d);
 
 /** @brief Zero the count of lost bytes. */
 void tiku_uart_dma_lost_reset(tiku_uart_dma_t *d);

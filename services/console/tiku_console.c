@@ -69,6 +69,10 @@ static const tiku_console_wire_t boot_wire = {
 static const tiku_console_wire_t boot_wire = {
     tiku_uart_putc, tiku_uart_rx_ready, tiku_uart_getc, 1u, (void (*)(void))0
 };
+#if defined(TIKU_UART_HAS_RX_DROPS)
+/* The boot wire is a UART whose driver counts the times it lost bytes. */
+#define BOOT_WIRE_DROPS 1
+#endif
 #endif
 
 static const tiku_console_wire_t *wire = &boot_wire;
@@ -100,6 +104,9 @@ static struct {
     uint8_t    esc;
     uint8_t    overflow;    /**< the frame outgrew its buffer: drop at END */
     uint8_t    closing;     /**< the arming END closed a frame */
+    uint8_t    cut;         /**< the wire lost bytes: discard to the next END */
+    uint16_t   drops;       /**< the wire's count of losses at the last byte */
+    tiku_clock_time_t cut_at;   /**< when the last byte was discarded */
     channel_t *cur;
     size_t     len;
     tiku_clock_time_t opened;
@@ -310,6 +317,10 @@ void
 tiku_console_set_wire(const tiku_console_wire_t *w)
 {
     wire = (w != (const tiku_console_wire_t *)0) ? w : &boot_wire;
+#if defined(BOOT_WIRE_DROPS)
+    rx.drops = tiku_uart_rx_drops();
+    rx.cut = 0u;
+#endif
 }
 
 const tiku_console_wire_t *
@@ -700,6 +711,25 @@ sort_byte(uint8_t b)
     if (n_channels == 0u) {
         return 0u;                  /* nobody frames: every byte is text */
     }
+    if (rx.cut) {
+        tiku_clock_time_t now = tiku_clock_time();
+
+        if ((tiku_clock_time_t)(now - rx.cut_at)
+            > (tiku_clock_time_t)TIKU_CONSOLE_CUT_QUIET) {
+            rx.cut = 0u;            /* a quiet line: this byte starts anew */
+        } else if (b != TIKU_CONSOLE_END) {
+            rx.cut_at = now;
+            return 1u;              /* the rest of the frame the loss cut */
+        } else {
+            rx.cut = 0u;
+            rx.closing = 1u;
+            rx.armed = 1u;
+            rx.len = 0u;
+            rx.esc = 0u;
+            rx.overflow = 0u;
+            return 1u;
+        }
+    }
     if (b == TIKU_CONSOLE_END) {
         if (rx.in_frame) {
             close_frame();
@@ -765,6 +795,38 @@ sort_byte(uint8_t b)
         rx.overflow = 1u;
     }
     return 1u;
+}
+
+/**
+ * @brief Take a byte from the wire.  When the boot UART's count of losses
+ *        has moved, the open frame is dropped and sort_byte() discards the
+ *        bytes from this one on, to the next END or a quiet line.
+ * @return The byte, or -1 when the wire has none
+ */
+static int
+wire_take(void)
+{
+    int ch = wire->getc();
+
+#if defined(BOOT_WIRE_DROPS)
+    if (wire == &boot_wire) {
+        uint16_t drops = tiku_uart_rx_drops();
+
+        if (drops != rx.drops) {
+            rx.drops = drops;
+            if (n_channels != 0u) {
+                stats.cut++;
+                rx.cut = 1u;
+                rx.cut_at = tiku_clock_time();
+                rx.in_frame = 0u;
+                rx.armed = 0u;
+                rx.esc = 0u;
+                rx.len = 0u;
+            }
+        }
+    }
+#endif
+    return ch;
 }
 
 /* Text handed in beside the wire, waiting for the shell. */
@@ -841,7 +903,7 @@ tiku_console_getc(void)
         return -1;
     }
     while (wire->rx_ready()) {
-        int ch = wire->getc();
+        int ch = wire_take();
 
         if (ch < 0) {
             break;
@@ -883,7 +945,7 @@ tiku_console_pump(void)
             break;
         }
 #endif
-        ch = wire->getc();
+        ch = wire_take();
         if (ch < 0) break;
         if (!sort_byte((uint8_t)ch)) {
             if (text_fn) (void)text_fn(text_ctx,ch);
@@ -925,6 +987,7 @@ tiku_console_reset(void)
     stats.stray_end = 0u;
     stats.oversize = 0u;
     stats.phantom = 0u;
+    stats.cut = 0u;
     tx_frame_open = 0u;
     tx_drop_count = 0u;
     tx_defer_len = 0u;
@@ -933,6 +996,7 @@ tiku_console_reset(void)
     rx.esc = 0u;
     rx.overflow = 0u;
     rx.closing = 0u;
+    rx.cut = 0u;
     rx.cur = (channel_t *)0;
     rx.len = 0u;
     pump_wake();

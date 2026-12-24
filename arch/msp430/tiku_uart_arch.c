@@ -483,6 +483,12 @@ tiku_uart_overrun_count(void)
     return tiku_uart_dma_lost(&rx);
 }
 
+uint16_t
+tiku_uart_rx_drops(void)
+{
+    return tiku_uart_dma_drops(&rx);
+}
+
 void
 tiku_uart_overrun_reset(void)
 {
@@ -516,6 +522,7 @@ uint8_t tiku_uart_rx_ready(void) { return 0; }
 int tiku_uart_getc(void) { return -1; }
 void tiku_uart_rx_hook(void (*fn)(void)) { (void)fn; }
 uint16_t tiku_uart_overrun_count(void) { return 0; }
+uint16_t tiku_uart_rx_drops(void) { return 0; }
 void tiku_uart_overrun_reset(void) { }
 #ifdef HAS_TESTS
 void tiku_uart_test_inject(uint8_t byte) { (void)byte; }

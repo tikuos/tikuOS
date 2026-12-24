@@ -65,9 +65,16 @@ a J-Link when it attaches), since only a debugger writes RTT's input.
 - A frame open longer than `TIKU_CONSOLE_FRAME_TTL` (30 s; TLS pauses the
   pump for seconds mid-frame) is abandoned.
 - A frame that outgrows its buffer is dropped whole.
+- When the boot UART's driver reports lost bytes (`TIKU_UART_HAS_RX_DROPS`
+  and `tiku_uart_rx_drops()`; the MSP430 UART has them), the open frame is
+  dropped and the bytes that follow are discarded, not read as text, up to
+  the next END or until the line has been quiet for
+  `TIKU_CONSOLE_CUT_QUIET` (an eighth of a second).  They are the rest of a
+  frame, and a frame's bytes typed into a shell include Ctrl+C, which
+  deletes its scheduled jobs.
 
 The `console` shell command prints the channel table and the stray,
-oversize and phantom counters; `console echo on` arms a loopback link on
+oversize, phantom and cut counters; `console echo on` arms a loopback link on
 `0xF2` for host suites.
 
 ## Proof
