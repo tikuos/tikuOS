@@ -99,6 +99,14 @@ int tiku_peer_job_next(char *name);
 int tiku_peer_job_text(const char *name, char *buf, uint32_t max);
 
 /**
+ * @brief Begin the job: leave a mark in its result's place.  A job with a
+ *        result already there began at an earlier start: it is deleted, its
+ *        mark replaced by a line that says so, and the peer told.
+ * @return 1 to run the job, 0 when it is not to run, or EBUSY to call again
+ */
+int tiku_peer_job_begin(const char *name);
+
+/**
  * @brief Leave the job's result, then delete the job and tell the peer.
  *        With no room for the result a line saying so takes its place, or
  *        none does; on EBUSY the caller calls again with the same result.

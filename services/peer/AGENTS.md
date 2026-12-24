@@ -284,11 +284,13 @@ the call under it.  A job name is 1 to 19 of `A-Z a-z 0-9 _ -`.
 
 What holds:
 
-- The worker writes the result before it deletes the job, and the
-  supervisor counts the job done only when the job file is gone and the
-  result is there.  A peer switched off after a job has no job left; a cut
-  between the worker's two writes leaves the job to run again at the next
-  start, so a job runs at least once.
+- The worker leaves a mark in the result's place before it runs the job,
+  writes the result before it deletes the job, and the supervisor counts the
+  job done only when the job file is gone and the result is there.  A peer
+  switched off after a job has no job left.  A worker that starts beside a
+  job with a result or a mark does not run it: it deletes the job, and a
+  mark becomes a line that says the worker restarted during the job.  So a
+  job whose line stops the processor (`reboot`, `power off`) runs once.
 - The worker looks for jobs once after boot, at each mailbox notice from the
   supervisor and every 10 s.  It runs one job per pass of its shell's main
   loop, as `once` and `every` run, so a job never runs inside another

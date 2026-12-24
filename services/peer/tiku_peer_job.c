@@ -7,9 +7,9 @@
  *
  * tiku_peer_job.c - jobs in the mailbox: the supervisor's and worker's sides.
  *
- * The worker writes a job's result before it deletes the job, and the
- * supervisor counts the job done only when both have happened, so a peer
- * switched off after a job has no job left to run again.
+ * The worker marks a job begun in its result's place before it runs it and
+ * writes the result before it deletes the job; the supervisor counts a job
+ * done only when it is gone and its result is there.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -39,6 +39,13 @@
 
 /** @brief The result left when the mailbox has no room for the real one. */
 static const char job_no_room[] = "peer job: the result did not fit\n";
+
+/** @brief The result's place while a job runs. */
+static const char job_begun[] = "peer job: begun\n";
+
+/** @brief The result of a job its worker did not finish. */
+static const char job_restarted[] =
+    "peer job: the worker restarted during the job\n";
 
 int
 tiku_peer_job_name_ok(const char *name)
@@ -306,6 +313,48 @@ tiku_peer_job_text(const char *name, char *buf, uint32_t max)
         return TIKU_VFS_E2BIG;
     }
     return rc;
+}
+
+int
+tiku_peer_job_begin(const char *name)
+{
+    char job[JOB_FILE], res[JOB_FILE], was[sizeof(job_begun)];
+    uint32_t total = 0UL;
+    int rc;
+
+    if (job_file(job, name, ".job") != TIKU_VFS_OK ||
+        job_file(res, name, ".out") != TIKU_VFS_OK) {
+        return TIKU_VFS_EINVAL;
+    }
+    rc = tiku_mailbox_read_at(&tiku_mailbox_board, res, 0UL, (uint8_t *)was,
+                              (uint32_t)(sizeof(job_begun) - 1u), &total);
+    if (rc == TIKU_VFS_EBUSY) {
+        return rc;
+    }
+    if (rc == TIKU_VFS_ENOENT) {
+        /* With no room for the mark the job still runs. */
+        rc = tiku_mailbox_write(&tiku_mailbox_board, res,
+                                (const uint8_t *)job_begun,
+                                (uint32_t)(sizeof(job_begun) - 1u));
+        return (rc == TIKU_VFS_EBUSY) ? rc : 1;
+    }
+    /* A result beside the job: the mark of an earlier start, or the result
+     * of a run cut before the job's deletion. */
+    if (rc >= 0 && total == (uint32_t)(sizeof(job_begun) - 1u) &&
+        memcmp(was, job_begun, sizeof(job_begun) - 1u) == 0) {
+        rc = tiku_mailbox_write(&tiku_mailbox_board, res,
+                                (const uint8_t *)job_restarted,
+                                (uint32_t)(sizeof(job_restarted) - 1u));
+        if (rc == TIKU_VFS_EBUSY) {
+            return rc;
+        }
+    }
+    rc = job_delete(job);
+    if (rc == TIKU_VFS_EBUSY) {
+        return rc;
+    }
+    tiku_peer_ctl_notice(TIKU_PEER_CTL_TOPIC_MAILBOX);
+    return 0;
 }
 
 int

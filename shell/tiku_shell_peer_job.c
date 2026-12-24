@@ -149,6 +149,14 @@ tiku_shell_peer_job_tick(void)
             job_name[0] = '\0';
             return;
         }
+        rc = tiku_peer_job_begin(job_name);
+        if (rc != 1) {
+            job_name[0] = '\0';             /* busy: at the next look */
+            if (rc == 0) {
+                looked_once = 0u;           /* another job may wait */
+            }
+            return;
+        }
         rc = tiku_peer_job_text(job_name, job_text, TIKU_PEER_JOB_TEXT_MAX);
         if (rc == TIKU_VFS_EBUSY) {
             job_name[0] = '\0';             /* at the next look */
