@@ -21,21 +21,22 @@
 #include <arch/nordic/flpr/tiku_flpr_ipc.h>   /* tiku_flpr_init_t */
 
 /**
- * @brief Start the coprocessor: load the image the first time, then resume
- *        a parked firmware or restart a faulted one.
+ * @brief Start the coprocessor: load the image the first time, then run a
+ *        parked firmware again or restart a faulted one.
  *
  * The first call copies the embedded image into the carve, scrubs the shared
  * page, sets INITPC and CPURUN, and arms the doorbell once the magic appears.
  * The image is never reloaded in the same power-on.
  *
  * @return 0 on success, -1 if the embedded image is missing or oversized, or
- *         a faulted payload does not come back.
+ *         a faulted or parked payload does not come back.
  */
 int tiku_flpr_arch_start(void);
 
 /**
- * @brief Park the firmware in its polling loop and wait (bounded) for the
- *        answer.  CPURUN stays set.
+ * @brief Park the firmware and wait (bounded) for the answer, then stop and
+ *        reset the parked core; tiku_flpr_arch_start() runs the loaded
+ *        image again from its entry.
  */
 void tiku_flpr_arch_stop(void);
 

@@ -8,8 +8,8 @@
  * tiku_flpr_arch.c - nRF54L FLPR (VPR RISC-V) coprocessor control.
  *
  * Copies the embedded FLPR image into the SRAM carve once per power-on,
- * scrubs the shared IPC page, points VPR00.INITPC at the carve and sets
- * CPURUN.  Later starts resume a parked firmware or restart a faulted one.
+ * scrubs the shared IPC page and starts the core there.  A stop parks the
+ * firmware and resets its core; a later start runs it again.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -31,6 +31,10 @@
 #include <string.h>
 
 #define TIKU_NORDIC_IRQ_VPR00  76             /* MDK IRQn enum value       */
+
+/* DEBUGIF.DMCONTROL with the debug module active and ndmreset asserted: the
+ * VPR's reset, short of the system's. */
+#define FLPR_DM_RESET  ((1u << 0) | (1u << 1))
 
 /* Embedded FLPR image, created by `objcopy -I binary` in the Makefile. */
 extern const uint8_t _binary_tiku_flpr_bin_start[];
@@ -62,9 +66,8 @@ static void flpr_carve_nonsecure(void)
     NRF_MPC00_S->OVERRIDE[0].CONFIG   = (1u << 9);              /* ENABLE  */
 }
 
-/* Set once the image is loaded; it is not reloaded this power-on.
- * Re-setting CPURUN resumes at the current PC, not INITPC, so code swapped
- * under a parked core runs garbage. */
+/* Set once the image is loaded; it is not reloaded this power-on: a start
+ * out of a park runs the image the carve holds. */
 static uint8_t flpr_booted;
 
 /* Long jobs handed to the firmware that stop its heartbeat: beacon mode
@@ -101,10 +104,27 @@ int tiku_flpr_arch_start(void)
             }
             return -1;
         }
-        /* Resume a parked firmware; already-running is a no-op. */
+        /* Start a parked firmware; already-running is a no-op.  The stop
+         * left its core stopped and reset: CPURUN runs the image again from
+         * INITPC, and the firmware leaves the park.  A core the stop left
+         * running in its park takes RESUME. */
         if (TIKU_FLPR_SHARED->rsp == TIKU_FLPR_RSP_PARKED) {
+            uint32_t spin;
+
             TIKU_FLPR_SHARED->cmd = TIKU_FLPR_CMD_RESUME;
             __asm__ volatile ("dsb 0xF" ::: "memory");
+            NRF_VPR00_NS->CPURUN = 1u;
+            for (spin = 0u; spin < 2000000u; spin++) {
+                if (TIKU_FLPR_SHARED->rsp != TIKU_FLPR_RSP_PARKED) {
+                    /* The reset cleared the doorbell's enable with the rest
+                     * of the VEVIF half: armed again now that the firmware
+                     * has that half enabled. */
+                    NRF_VPR00_NS->EVENTS_TRIGGERED[16] = 0u;
+                    NRF_VPR00_NS->INTENSET = (1u << 16);
+                    return 0;
+                }
+            }
+            return -1;
         }
         return 0;
     }
@@ -147,10 +167,12 @@ uint32_t tiku_flpr_arch_magic(void)
 
 void tiku_flpr_arch_stop(void)
 {
-    /* Cooperative park: ask the firmware to spin in its parked loop and
-     * wait (bounded) for the answer.  CPURUN is left alone; see
-     * flpr_booted. */
-    if (TIKU_FLPR_SHARED->magic == TIKU_FLPR_MAGIC &&
+    /* Cooperative park: ask the firmware to poll in its parked loop and
+     * wait (bounded) for the answer.  A core polling there draws as much as
+     * one at work, and clearing CPURUN does not halt it: the parked core is
+     * reset through its debug module with CPURUN clear, and stays stopped,
+     * drawing nothing.  The image stays loaded; see flpr_booted. */
+    if (flpr_booted && TIKU_FLPR_SHARED->magic == TIKU_FLPR_MAGIC &&
         TIKU_FLPR_SHARED->rsp != TIKU_FLPR_RSP_PARKED) {
         uint32_t spin;
         TIKU_FLPR_SHARED->cmd = TIKU_FLPR_CMD_PARK;
@@ -159,6 +181,11 @@ void tiku_flpr_arch_stop(void)
             if (TIKU_FLPR_SHARED->rsp == TIKU_FLPR_RSP_PARKED) {
                 break;
             }
+        }
+        if (TIKU_FLPR_SHARED->rsp == TIKU_FLPR_RSP_PARKED) {
+            NRF_VPR00_NS->CPURUN = 0u;
+            NRF_VPR00_NS->DEBUGIF.DMCONTROL = FLPR_DM_RESET;
+            NRF_VPR00_NS->DEBUGIF.DMCONTROL = 0u;
         }
     }
 }

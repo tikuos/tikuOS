@@ -29,9 +29,10 @@ static uint32_t coproc_seen_seq;
 
 uint32_t tiku_coproc_flags(void)
 {
-    /* ONESHOT: the VPR cannot return to power gating, and re-setting CPURUN
-     * resumes at the current PC.  OWN_IMAGE: the payload is a separate
-     * RISC-V link that the launch copies into the SRAM carve. */
+    /* ONESHOT: the carve stays the VPR's and the image loaded; a parked
+     * VPR is stopped and a start runs that image again.  OWN_IMAGE: the
+     * payload is a separate RISC-V link that the launch copies into the
+     * SRAM carve. */
     return TIKU_COPROC_F_ONESHOT | TIKU_COPROC_F_OWN_IMAGE;
 }
 

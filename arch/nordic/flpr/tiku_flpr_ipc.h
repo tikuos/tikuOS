@@ -341,13 +341,15 @@ typedef struct {
 
 /*
  * Command words (cmd) and their responses (rsp).  Clearing CPURUN does not
- * halt a running VPR, and setting it again resumes at the current PC, not
- * INITPC, so the image loads once per power-on and is never swapped under a
- * parked core: stop parks the firmware in a polling loop, start resumes it.
+ * halt a running VPR, so stop first parks the firmware in a polling loop;
+ * the app core then clears CPURUN and resets the parked core, which stays
+ * stopped.  Start sets CPURUN, and the core runs the image the one load of
+ * this power-on left in the carve again from INITPC; statics outside .bss
+ * keep the values they had.
  */
 /** @brief Park in a polling loop; the firmware answers TIKU_FLPR_RSP_PARKED. */
 #define TIKU_FLPR_CMD_PARK    1u
-/** @brief Leave the park. */
+/** @brief Leave the park, for a firmware the app core left running in it. */
 #define TIKU_FLPR_CMD_RESUME  2u
 /**
  * @brief Emit a 50% duty waveform on the VIO pin (bit 7 = P2.07 = LED3).

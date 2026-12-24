@@ -51,11 +51,11 @@ typedef enum {
 } tiku_coproc_state_t;
 
 /**
- * @brief The launch cannot be undone; the engine stays powered until reset.
+ * @brief The launch cannot be undone until reset.
  *
- * Neither the RA8P1 CPU1 nor the nRF54L FLPR returns to power gating, and
- * the FLPR resumes at its current PC, not its entry point.  A caller that
- * needs the pre-launch machine back resets the board.
+ * The RA8P1 CPU1 stays powered once launched.  The nRF54L FLPR keeps its
+ * carve and its image: parked, its core is stopped, and a start runs that
+ * image again.  A caller that needs the pre-launch machine back resets.
  */
 #define TIKU_COPROC_F_ONESHOT   (1u << 0)
 

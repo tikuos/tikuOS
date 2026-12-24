@@ -2255,8 +2255,9 @@ static void flpr_echo_pump(tiku_flpr_shared_t *sh, uint32_t *last_seq)
 }
 
 /**
- * @brief Payload entry from crt0 (and from tiku_flpr_fault() on a restart):
- *        publish the magic, then serve the command word forever.
+ * @brief Payload entry from crt0 (at the first start and at each start out
+ *        of a park) and from tiku_flpr_fault() on a restart: publish the
+ *        magic, then serve the command word forever.
  */
 void tiku_flpr_main(void)
 {
@@ -2281,14 +2282,21 @@ void tiku_flpr_main(void)
      * may reset with the counters gated. */
     __asm__ volatile ("csrw 0x320, zero");
 
+    /* A start of the core the app core stopped in its park: the park is
+     * left. */
+    if (sh->rsp == TIKU_FLPR_RSP_PARKED) {
+        sh->cmd = 0u;
+        sh->rsp = 0u;
+    }
     sh->heartbeat = 0u;
     sh->magic = TIKU_FLPR_MAGIC;
 
     for (;;) {
-        /* Park (see tiku_flpr_ipc.h): the heartbeat stops while parked and
-         * RESUME returns to this loop.  The parked wait is a busy poll: no
-         * interrupt source is wired to the VPR, so a WFI here would never
-         * wake. */
+        /* Park (see tiku_flpr_ipc.h): the heartbeat stops while parked.
+         * The parked wait is a busy poll: no interrupt source is wired to
+         * the VPR, so a WFI here would never wake.  The app core stops and
+         * resets a parked core, and its start then runs this image again
+         * from its entry; RESUME ends the park of a core left running. */
         if (sh->cmd == TIKU_FLPR_CMD_PARK) {
             sh->rsp = TIKU_FLPR_RSP_PARKED;
             while (sh->cmd != TIKU_FLPR_CMD_RESUME) {
