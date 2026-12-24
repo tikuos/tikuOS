@@ -61,6 +61,11 @@ comes at its next resend or hello, or at the rest.  The rest is for a carrier
 that requests the endpoint's service itself when a frame arrives and when a
 write has gone.
 
+`tiku_ipc_wire_hold()` stops a session's passes outright: a held one sends
+nothing, its hello included, and asks for no pass, until it is released or a
+frame arrives from its peer.  The peer driver holds the sessions of a peer
+whose supply it has switched off.
+
 Copied messages occupy one frame, so their usable limit also fits both frame
 payload capacities. An 80-byte frame carries at most 40 copied bytes. Peer
 advertisements exceeding their own frame capacity are refused before binding.

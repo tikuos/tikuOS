@@ -61,6 +61,7 @@ typedef struct {
     uint16_t endpoint, frame_size, peer_frame, peer_message, peer_buffer;
     uint8_t peer_directions, ready, hello_reply, retired, initialized, client_cursor;
     uint8_t hello_misses;
+    uint8_t held;
     tiku_clock_time_t hello_at;
     tiku_ipc_wire_inbox_t inbox[3];
     struct {
@@ -116,6 +117,14 @@ void tiku_ipc_wire_rate(tiku_ipc_wire_t *context, uint32_t rate);
  * pass every tick.
  */
 void tiku_ipc_wire_rest(tiku_ipc_wire_t *context, tiku_clock_time_t ticks);
+/**
+ * @brief Hold a session, or release it: a held one sends nothing, hellos
+ *        included, and asks for no pass.
+ * @note For a peer whose supply this side has switched off.  A release
+ *       requests the endpoint's service at once, and a frame taken from the
+ *       peer releases the session too.
+ */
+void tiku_ipc_wire_hold(tiku_ipc_wire_t *context, uint8_t held);
 /** @brief Service a peer with no local submissions; budget bounds frame handling. */
 void tiku_ipc_wire_pump(tiku_ipc_wire_t *context, uint16_t budget);
 extern const tiku_ipc_backend_ops_t tiku_ipc_wire_ops;

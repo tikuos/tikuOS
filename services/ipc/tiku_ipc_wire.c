@@ -128,6 +128,7 @@ static void take(tiku_ipc_wire_t *c, uint8_t *frame, size_t length)
     }
     memcpy(c->inbox[lane].data, frame, length);
     c->inbox[lane].length = (uint16_t)length;
+    c->held = 0;                    /* a peer that is heard has power */
     (void)tiku_ipc_service_at(c->endpoint, 0);
 }
 /** @brief A frame from the link: taken, then any change reported. */
@@ -351,6 +352,13 @@ void tiku_ipc_wire_rest(tiku_ipc_wire_t *c, tiku_clock_time_t ticks)
     if (c) c->rest = ticks;
 }
 
+void tiku_ipc_wire_hold(tiku_ipc_wire_t *c, uint8_t held)
+{
+    if (!c || !c->initialized || c->held == (held ? 1u : 0u)) return;
+    c->held = held ? 1u : 0u;
+    if (!c->held) (void)tiku_ipc_service_at(c->endpoint,0);
+}
+
 /** @brief The lesser of @p wait and the ticks from @p now until @p at, which
  *         is at least one. */
 static tiku_clock_time_t sooner(tiku_clock_time_t now, tiku_clock_time_t at,
@@ -379,7 +387,7 @@ static tiku_clock_time_t next_pass(const tiku_ipc_wire_t *c)
 void tiku_ipc_wire_pump(tiku_ipc_wire_t *c, uint16_t budget)
 {
     tiku_clock_time_t now = tiku_clock_time();
-    if (!c || !c->initialized || c->retired || !budget) return;
+    if (!c || !c->initialized || c->retired || c->held || !budget) return;
     {
         uint32_t session;
         if (tiku_ipc_session(c->endpoint,&session) != TIKU_IPC_OK) return;

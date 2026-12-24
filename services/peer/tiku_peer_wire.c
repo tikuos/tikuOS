@@ -41,6 +41,18 @@ wire_carrier(tiku_peer_wire_t *w, uint8_t up)
     return 0;
 }
 
+/** @brief Hold every service's session, or release them: a peer without
+ *         power is not sent hellos. */
+static void
+wire_hold(tiku_peer_wire_t *w, uint8_t held)
+{
+    uint8_t i;
+
+    for (i = 0; i < w->peer->service_count; i++) {
+        tiku_ipc_wire_hold(&w->wire[i], held);
+    }
+}
+
 /** @brief Restart every service's session: a new epoch, hello again. */
 static void
 wire_renew(tiku_peer_wire_t *w)
@@ -251,6 +263,7 @@ wire_bind(void *context, uint16_t first_endpoint)
     if (wire_powered(w) != 0u) {
         return wire_carrier(w, 1u);
     }
+    wire_hold(w, 1u);
     return 0;
 }
 
@@ -270,6 +283,7 @@ wire_start(void *context)
     if (wire_carrier(w, 1u) != 0) {
         return -1;
     }
+    wire_hold(w, 0u);
     wire_renew(w);
     return 0;
 }
@@ -283,6 +297,7 @@ wire_stop(void *context)
     if (w->bound == 0u || w->board->power == 0) {
         return -1;
     }
+    wire_hold(w, 1u);
     wire_renew(w);
     (void)wire_carrier(w, 0u);
     wire_first_speed(w);

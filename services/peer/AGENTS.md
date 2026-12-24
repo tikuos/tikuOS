@@ -33,7 +33,9 @@ read /sys/peer/nrf/state
 The read gives `off`, `starting`, `ready` or `lost`.  `tiku_peer_stop()`,
 `tiku_peer_start()` and `tiku_peer_reset()` are the calls under the three
 writes.  A stop ends the sessions, parks the medium and takes the peer's
-power; a start gives it back and the sessions say hello again.  The write
+power; a start gives it back and the sessions say hello again.  While the
+peer's supply is off its sessions are held (`tiku_ipc_wire_hold()`): no
+hello is sent to it, and a frame heard from it releases them.  The write
 needs the system-control capability, returns `ENOTSUP` on the worker's side,
 and is refused to the peer itself through the mount.
 
