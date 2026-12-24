@@ -362,6 +362,13 @@
 #define TIKU_BOARD_FRAM_SPI_CS_PIN      0u
 #define TIKU_BOARD_FRAM_I2C_SIZE        32768UL
 #define TIKU_BOARD_FRAM_I2C_ADDR        0x50u
+
+/**
+ * @brief The SPI F-RAM at SMCLK / 2: 4 MHz in the 8 and 16 MHz clock modes.
+ *        SMCLK / 1 leaves the eUSCI's 40 ns SOMI setup little margin and
+ *        measured 5 % less energy a mailbox read.
+ */
+#define TIKU_FRAM_SPI_PRESCALER         2u
 /** @} */
 
 /*---------------------------------------------------------------------------*/
