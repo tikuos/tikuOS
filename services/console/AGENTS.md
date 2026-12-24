@@ -70,8 +70,11 @@ a J-Link when it attaches), since only a debugger writes RTT's input.
   dropped and the bytes that follow are discarded, not read as text, up to
   the next END or until the line has been quiet for
   `TIKU_CONSOLE_CUT_QUIET` (an eighth of a second).  They are the rest of a
-  frame, and a frame's bytes typed into a shell include Ctrl+C, which
-  deletes its scheduled jobs.
+  frame, and a frame's bytes typed into a shell include Ctrl+C.
+- A shell whose console line carries a peer's frames
+  (`TIKU_PEER_ON_CONSOLE`) keeps its scheduled jobs and rules at Ctrl+C,
+  which a damaged frame the driver did not report can still deliver; the
+  line is dropped as elsewhere, and `jobs del all` deletes the jobs.
 
 The `console` shell command prints the channel table and the stray,
 oversize, phantom and cut counters; `console echo on` arms a loopback link on

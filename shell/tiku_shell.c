@@ -1523,14 +1523,18 @@ shell_drain_input(void)
             }
 
         } else if (ch == 0x03) {
-            /* Ctrl+C: delete every scheduled job and rule, drop the
-             * line and reprint the prompt.  This also stops an `every`
-             * job whose output floods the shell. */
+            /* Ctrl+C: drop the line and reprint the prompt.  At a terminal
+             * it also deletes every scheduled job and rule, which stops an
+             * `every` job whose output floods the shell.  On a console line
+             * that carries a peer's frames the byte can be one of a damaged
+             * frame's, so there the jobs and rules stay. */
+#if !(TIKU_PEER_ON_CONSOLE + 0)
 #if TIKU_SHELL_CMD_JOBS
             tiku_shell_jobs_clear();
 #endif
 #if TIKU_SHELL_CMD_RULES
             tiku_shell_rules_clear();
+#endif
 #endif
             cli.pos      = 0;
             cli.hist_age = -1;
