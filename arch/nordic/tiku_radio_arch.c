@@ -18,6 +18,7 @@
 #include <arch/nordic/tiku_radio_kick_arch.h>
 #include <arch/nordic/tiku_device_select.h>   /* MDK registers, NRF_RADIO_S  */
 #include <arch/nordic/tiku_nordic_core.h>      /* NVIC + WFE for the IRQ scan */
+#include <arch/nordic/tiku_cpu_freq_boot_arch.h> /* tiku_nordic_hf_want()     */
 #include <arch/nordic/tiku_timer_arch.h>       /* TIKU_CLOCK_ARCH_SECOND      */
 #include <kernel/timers/tiku_clock.h>          /* wall-clock scan bound       */
 #include <kernel/cpu/tiku_watchdog.h>          /* kick during a long scan     */
@@ -124,25 +125,56 @@ static const uint8_t adv_freq[3] = { 2u, 26u, 80u }; /* 2402/2426/2480 MHz */
 static const uint8_t adv_index[3] = { 37u, 38u, 39u };
 
 /* Erratum-20 bracket: hold the MCU domain in Constant Latency for the
- * duration of any radio operation, then release to Low Power.
+ * duration of any radio operation, then release to Low Power.  The bracket
+ * also says when the radio wants the 32 MHz crystal (tiku_nordic_hf_want()):
+ * a deep idle releases it, and a ramp-up without it never reaches READY.
  *
- * A duty-cycled beacon also holds it across the whole session
- * (tiku_radio_arch_constlat_hold()), so the sleeps between bursts run in
- * constant-latency mode; while held, the per-burst exit does nothing.  A
- * burst after a sleep also needs radio_hfclk_kick() below to be decodable. */
+ * A session whose receiver stays on, or whose radio the coprocessor drives,
+ * holds both across its sleeps (tiku_radio_arch_constlat_hold()); while
+ * held, the per-operation exit does nothing.  A burst after a sleep also
+ * needs radio_hfclk_kick() below to be decodable. */
 static uint8_t radio_constlat_held;
 
-/** @brief Enter Constant Latency (erratum 20) before a radio operation. */
+/** @brief 1 from a clock request (radio_hfclk_kick()) until radio_kick_end()
+ *         has switched its UARTE off. */
+static uint8_t kick_live;
+
+/**
+ * @brief End the clock request of radio_hfclk_kick(): its transfer stopped
+ *        and its UARTE off, which enabled draws current through a sleep.
+ */
+static void radio_kick_end(void)
+{
+    NRF_UARTE_Type *u = TIKU_RADIO_KICK_S;
+    uint32_t spin;
+
+    if (kick_live == 0u) {
+        return;
+    }
+    u->EVENTS_TXSTOPPED  = 0u;
+    u->TASKS_DMA.TX.STOP = 1u;
+    for (spin = 0u; spin < 20000u && u->EVENTS_TXSTOPPED == 0u; spin++) {
+    }
+    u->ENABLE = 0u;
+    kick_live = 0u;
+}
+
+/** @brief Take the crystal and enter Constant Latency (erratum 20) before a
+ *         radio operation. */
 static void radio_constlat_enter(void)
 {
+    tiku_nordic_hf_want(1);
     NRF_POWER_S->TASKS_CONSTLAT = 1u;
 }
 
-/** @brief Return to Low Power, unless a session hold is active. */
+/** @brief Return to Low Power and give the crystal up, unless a session
+ *         hold is active. */
 static void radio_constlat_exit(void)
 {
     if (!radio_constlat_held) {
+        radio_kick_end();
         NRF_POWER_S->TASKS_LOWPWR = 1u;
+        tiku_nordic_hf_want(0);
     }
 }
 
@@ -150,9 +182,12 @@ void tiku_radio_arch_constlat_hold(int on)
 {
     radio_constlat_held = (uint8_t)(on != 0);
     if (on) {
+        tiku_nordic_hf_want(1);
         NRF_POWER_S->TASKS_CONSTLAT = 1u;
     } else {
+        radio_kick_end();
         NRF_POWER_S->TASKS_LOWPWR = 1u;
+        tiku_nordic_hf_want(0);
     }
 }
 
@@ -302,6 +337,7 @@ static void radio_hfclk_kick(void)
     static uint8_t kick_bytes[16];
     NRF_UARTE_Type *u = TIKU_RADIO_KICK_S;
 
+    kick_live = 1u;
     if (u->ENABLE == 0u) {
         u->BAUDRATE = 0x01D60000u;             /* 115200                   */
         u->ENABLE   = 8u;                      /* UARTE enable code        */

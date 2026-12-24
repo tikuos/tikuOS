@@ -183,7 +183,22 @@ unsigned long tiku_cpu_nordic_aclk_get_hz(void)
 #if (TIKU_BOARD_DEEP_IDLE + 0)
 /** @brief 1 while deep idle has released the crystal and the PLL. */
 static uint8_t nordic_hf_released;
+/** @brief 1 while the radio wants the crystal (tiku_nordic_hf_want()). */
+static uint8_t nordic_hf_wanted;
 #endif
+
+void tiku_nordic_hf_want(int on)
+{
+#if (TIKU_BOARD_DEEP_IDLE + 0)
+    nordic_hf_wanted = (uint8_t)(on != 0);
+    if (on != 0 && nordic_hf_released != 0u) {
+        nordic_hf_request();
+        nordic_hf_released = 0u;
+    }
+#else
+    (void)on;
+#endif
+}
 
 void tiku_cpu_boot_nordic_power_wfi_enter(void)
 {
@@ -229,12 +244,12 @@ static void nordic_deep_enter(void)
     uint32_t i;
     int timer, busy = 0;
 
-    /* A radio in use needs the crystal between its bursts.  One the
-     * coprocessor's controller holds is non-secure, and a read of its
-     * registers from here faults: the SPU says whose it is. */
-    if ((NRF_SPU10_S->PERIPH[NORDIC_SPU10_RADIO].PERM & NORDIC_SPU_SECURE)
-            == 0U ||
-        NRF_RADIO_S->PCNF0 != 0U || NRF_RADIO_S->PCNF1 != 0U) {
+    /* A radio at work needs the crystal: this core's driver says when
+     * (tiku_nordic_hf_want()), and one the coprocessor's controller holds
+     * is non-secure in SPU10 for as long as that has it. */
+    if (nordic_hf_wanted != 0u ||
+        (NRF_SPU10_S->PERIPH[NORDIC_SPU10_RADIO].PERM & NORDIC_SPU_SECURE)
+            == 0U) {
         tiku_cpu_boot_nordic_power_wfi_enter();
         return;
     }

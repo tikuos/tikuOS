@@ -273,32 +273,36 @@ int tiku_ble_adv_beacon_data(const char *name, uint16_t interval_ms,
         ticks = 1u;
     }
 
-    /* Constant Latency is held for the whole beacon session (nRF54L
-     * erratum 20), so the tickless sleeps between bursts run in that mode.
-     * A burst after a sleep stays decodable through the HF clock request
-     * in the arch send path. */
-    tiku_radio_arch_constlat_hold(1);
-
 #if (TIKU_FLPR_ENABLE + 0)
     /* With the coprocessor firmware alive and no M33 observer running, the
      * whole beacon runs on the FLPR and no kernel timer is armed, so the
-     * M33 does not wake for a burst.  The arch call hands RADIO and
-     * UARTE21 to the FLPR (NonSecure) and passes it the PDU.  A live
+     * M33 does not wake for a burst.  The arch call hands RADIO and the
+     * clock-request UARTE to the FLPR (NonSecure) and passes it the PDU.
+     * The FLPR reaches neither POWER nor CLOCK, so Constant Latency and the
+     * crystal are held for its whole session (nRF54L erratum 20).  A live
      * observer keeps the beacon on the M33: the hand-off would take the
      * radio from the M33 RX engine. */
     adv_offload_stop();
-    if (!obs_active && tiku_flpr_arch_alive() &&
-        tiku_flpr_arch_beacon(adv_pdu, adv_pdu_len, interval_ms) == 0) {
-        /* Stop the M33 timer at the hand-off: its next burst would touch
-         * RADIO/UARTE21 through the secure alias after the offload flipped
-         * them NonSecure, a precise bus fault (BFAR=UARTE21_S). */
-        tiku_timer_stop(&adv_timer);
-        adv_offloaded = 1u;
-        adv_on = 1u;
-        radio_owner = TIKU_BLE_ADV_OWNER_BEACON_FLPR;
-        return 0;
+    if (!obs_active && tiku_flpr_arch_alive()) {
+        tiku_radio_arch_constlat_hold(1);
+        if (tiku_flpr_arch_beacon(adv_pdu, adv_pdu_len, interval_ms) == 0) {
+            /* Stop the M33 timer at the hand-off: its next burst would
+             * touch the RADIO and that UARTE through the secure alias after
+             * the offload flipped them NonSecure, a precise bus fault. */
+            tiku_timer_stop(&adv_timer);
+            adv_offloaded = 1u;
+            adv_on = 1u;
+            radio_owner = TIKU_BLE_ADV_OWNER_BEACON_FLPR;
+            return 0;
+        }
     }
 #endif
+
+    /* On the M33 each burst takes Constant Latency and the crystal for
+     * itself in the arch send path, with the HF clock request that keeps a
+     * burst after a sleep decodable, and the sleeps between bursts hold
+     * neither.  A live observer's receiver stays on: its hold stands. */
+    tiku_radio_arch_constlat_hold(obs_active);
 
     /* The combined owner is set before the first burst, so beacon_burst()
      * takes the borrow path when an observer is live.  The first burst
@@ -329,7 +333,7 @@ void tiku_ble_adv_stop(void)
         adv_interval_ms = 0u;
         if (was_combined) {
             /* The radio goes back to the observer: its RX is armed (the
-             * last burst resumed it), its timer is live, and it keeps the
+             * last burst resumed it), its timer is live, and it keeps its
              * CONSTLAT hold. */
             radio_owner = TIKU_BLE_ADV_OWNER_OBSERVE;
         } else {
@@ -734,10 +738,9 @@ int tiku_ble_adv_observe_start(uint16_t secs)
     bg_ctx.plen = 0u;
     scan_last_count = 0u;
     scan_have_best = 0u;
-    /* Constant Latency is held while any radio owner is active and
-     * released only at IDLE.  A beacon already holds it; this makes
-     * observe hold it too, so the combined session and either single
-     * survivor all stay in CONSTLAT (erratum 20). */
+    /* The observer's receiver stays on between its ticks, so Constant
+     * Latency and the crystal are held until it stops (erratum 20); a
+     * beacon's bursts borrow the radio inside that hold. */
     tiku_radio_arch_constlat_hold(1);
     /* Set the owner before arming so a beacon burst dispatched next takes
      * the borrow path. */
@@ -772,14 +775,11 @@ void tiku_ble_adv_observe_stop(void)
             scan_notify_fn();
         }
     }
-    if (was_combined) {
-        /* The beacon survives and keeps the CONSTLAT hold; its timer is
-         * still armed and reverts to the plain (non-borrow) burst path. */
-        radio_owner = TIKU_BLE_ADV_OWNER_BEACON;
-    } else {
-        radio_owner = TIKU_BLE_ADV_OWNER_IDLE;
-        tiku_radio_arch_constlat_hold(0);
-    }
+    /* A beacon that survives has its timer still armed and reverts to the
+     * plain (non-borrow) burst path, each burst with its own bracket. */
+    radio_owner = was_combined ? TIKU_BLE_ADV_OWNER_BEACON
+                               : TIKU_BLE_ADV_OWNER_IDLE;
+    tiku_radio_arch_constlat_hold(0);
 }
 
 int tiku_ble_adv_observing(void)

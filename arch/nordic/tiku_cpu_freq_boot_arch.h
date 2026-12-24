@@ -73,8 +73,8 @@ void tiku_cpu_boot_nordic_power_wfi_enter(void);
  * @brief The idle hook of `sleep deep`.
  *
  * With TIKU_BOARD_DEEP_IDLE: a sleep with the 32 MHz crystal and the PLL
- * released from its first call on and an unarmed htimer stopped, or the WFI
- * hook while the radio is configured (RADIO PCNF0 or PCNF1 written).
+ * released and an unarmed htimer stopped, or the WFI hook while the radio
+ * wants the crystal (tiku_nordic_hf_want()) or is the coprocessor's.
  *
  * @note Released, the core, the UARTs and the htimer run from the internal
  *       oscillator, about 2 % off.
@@ -82,6 +82,15 @@ void tiku_cpu_boot_nordic_power_wfi_enter(void);
  *         without TIKU_BOARD_DEEP_IDLE
  */
 void (*tiku_cpu_nordic_deep_hook(void))(void);
+
+/**
+ * @brief Say whether the radio wants the 32 MHz crystal.
+ *
+ * Nonzero @p on requests the crystal and the PLL again when a deep idle
+ * released them, returns once the crystal is tuned, and keeps idle a WFI;
+ * zero lets the next deep idle release them.
+ */
+void tiku_nordic_hf_want(int on);
 
 /**
  * @brief A driver's call before each deep idle, with interrupts masked: it

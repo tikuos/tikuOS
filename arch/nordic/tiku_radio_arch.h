@@ -268,17 +268,18 @@ void tiku_radio_arch_scan_counts(uint32_t *isr, uint32_t *addr,
                                  uint32_t *crcok);
 
 /**
- * @brief Session-scoped Constant Latency hold (nRF54L15 erratum 20).
+ * @brief Session-scoped hold of Constant Latency (nRF54L15 erratum 20) and
+ *        of the 32 MHz crystal.
  *
- * A duty-cycled radio user holds Constant Latency across the sleeps between
- * bursts, as the erratum requires; while held, the per-operation exit does
- * nothing.  @p on 0 releases it to Low Power.
+ * For a session whose receiver stays on between the caller's sleeps, or
+ * whose radio the coprocessor drives; while held, the per-operation exit
+ * does nothing.  @p on 0 releases both, to Low Power and to deep idle.
  */
 void tiku_radio_arch_constlat_hold(int on);
 
 /**
- * @brief Request the HF clock for about 1.4 ms with a 16-byte UARTE21 TX DMA
- *        (pins disconnected).
+ * @brief Request the HF clock for about 1.4 ms with a 16-byte TX DMA of the
+ *        UARTE of tiku_radio_kick_arch.h (pins disconnected).
  *
  * Call before a TXEN or RXEN and periodically across a long RX.  The 15.4
  * PHY, which shares the RADIO, calls it too.
