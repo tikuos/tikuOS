@@ -36,9 +36,19 @@ void tiku_nordic_dwt_init(void)
     /* No-op: SysTick delays need no setup; boot bring-up still calls it. */
 }
 
-/** @brief Busy-wait for @p cycles core cycles using SysTick (polled). */
+/**
+ * @brief Busy-wait for @p cycles core cycles using SysTick (polled).
+ *
+ * A call from an interrupt can land inside another call's wait.  It puts
+ * SysTick back as it found it, counting what was left, so the interrupted
+ * wait ends late by the time the interrupt took and not never.
+ */
 static void tiku_nordic_delay_cycles(uint64_t cycles)
 {
+    uint32_t outer_ctrl = TIKU_SYSTICK->CTRL;
+    uint32_t outer_load = TIKU_SYSTICK->LOAD;
+    uint32_t outer_left = TIKU_SYSTICK->VAL;
+
     while (cycles != 0U) {
         uint32_t chunk = (cycles > TIKU_SYSTICK_MAX) ? TIKU_SYSTICK_MAX
                                                      : (uint32_t)cycles;
@@ -54,6 +64,14 @@ static void tiku_nordic_delay_cycles(uint64_t cycles)
         }
         TIKU_SYSTICK->CTRL = 0U;
         cycles -= chunk;
+    }
+    if ((outer_ctrl & TIKU_SYSTICK_CTRL_ENABLE) != 0U) {
+        /* The wait this call interrupted: its count again, from what was
+         * left of it, or from the whole of it when none was read. */
+        TIKU_SYSTICK->LOAD = (outer_left != 0U) ? outer_left : outer_load;
+        TIKU_SYSTICK->VAL  = 0U;
+        TIKU_SYSTICK->CTRL = TIKU_SYSTICK_CTRL_ENABLE |
+                             TIKU_SYSTICK_CTRL_CLKSOURCE;
     }
 }
 
