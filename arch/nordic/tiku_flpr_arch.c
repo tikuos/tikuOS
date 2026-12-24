@@ -477,6 +477,18 @@ static void flpr_radio_ns(int on)
         NRF_SPU00_S->PERIPH[FLPR_SPU00_CCM00].PERM |= (1u << 4) | (1u << 5);
     }
     __asm__ volatile ("dsb 0xF" ::: "memory");
+    if (!on && TIKU_RADIO_KICK_S->ENABLE != 0u) {
+        /* The clock-request UARTE comes back as the FLPR left it: enabled,
+         * it draws current through this core's sleeps. */
+        uint32_t spin;
+
+        TIKU_RADIO_KICK_S->EVENTS_TXSTOPPED  = 0u;
+        TIKU_RADIO_KICK_S->TASKS_DMA.TX.STOP = 1u;
+        for (spin = 0u; spin < 20000u &&
+                        TIKU_RADIO_KICK_S->EVENTS_TXSTOPPED == 0u; spin++) {
+        }
+        TIKU_RADIO_KICK_S->ENABLE = 0u;
+    }
 }
 
 int tiku_flpr_arch_beacon(const uint8_t *pdu, uint32_t len,

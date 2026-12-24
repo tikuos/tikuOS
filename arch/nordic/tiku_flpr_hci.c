@@ -101,6 +101,7 @@ static uint8_t  s_adv_on;               /* the host has advertising on    */
 static uint8_t  s_claimed;              /* the FLPR holds the radio       */
 static uint8_t  s_linked;               /* LE Connection Complete sent    */
 static uint8_t  s_initiating;           /* LE Create Connection in flight */
+static uint8_t  s_flpr_ours;            /* power-on found the FLPR stopped */
 static uint32_t s_enc_seen;             /* the FLPR's encryption starts   */
 static uint32_t s_phy_seen;             /* ... and its PHY updates        */
 static uint32_t s_len_seen;             /* ... and its data length changes */
@@ -488,8 +489,18 @@ enc_follow(void)
 /* THE FLPR'S JOB                                                            */
 /*---------------------------------------------------------------------------*/
 
-/** @brief Give the radio back to the M33: the FLPR stopped, the arbiter
- *         released. */
+/** @brief Park the FLPR while the controller has no job for it, when the
+ *         controller was the one to start it: parked, its core is stopped. */
+static void
+flpr_idle(void)
+{
+    if (s_flpr_ours) {
+        tiku_flpr_arch_stop();
+    }
+}
+
+/** @brief Give the radio back to the M33: the FLPR's job stopped and the
+ *         FLPR parked, the arbiter released. */
 static void
 radio_release(void)
 {
@@ -498,6 +509,7 @@ radio_release(void)
         tiku_radio_arch_constlat_hold(0);
         tiku_ble_adv_conn_release();
         s_claimed = 0u;
+        flpr_idle();
     }
 }
 
@@ -526,6 +538,7 @@ adv_start(void)
     tiku_radio_arch_init();                   /* static link config */
     NRF_RADIO_S->TIFS = 150u;
     tiku_radio_arch_constlat_hold(1);
+    (void)tiku_flpr_arch_start();             /* out of its park */
     if (tiku_flpr_arch_conn_start(adv, advlen, rsp, rsplen, s_addr) != 0) {
         tiku_radio_arch_constlat_hold(0);
         tiku_ble_adv_conn_release();
@@ -622,6 +635,7 @@ init_start(const uint8_t *p)
     tiku_radio_arch_init();                   /* static link config */
     NRF_RADIO_S->TIFS = 150u;
     tiku_radio_arch_constlat_hold(1);
+    (void)tiku_flpr_arch_start();             /* out of its park */
     if (tiku_flpr_arch_conn_init(&in) != 0) {
         tiku_radio_arch_constlat_hold(0);
         tiku_ble_adv_conn_release();
@@ -1186,6 +1200,8 @@ tiku_bt_controller_power(uint8_t on)
             s_initiating = 0u;
             txq_clear();
             radio_release();
+            flpr_idle();
+            s_flpr_ours = 0u;
             s_rxq_count = 0u;
             s_up = 0u;
         }
@@ -1194,7 +1210,9 @@ tiku_bt_controller_power(uint8_t on)
     if (s_up) {
         return TIKU_DRV_OK;
     }
+    s_flpr_ours = (uint8_t)(tiku_flpr_arch_running() == 0);
     if (tiku_flpr_arch_start() != 0 || !tiku_flpr_arch_running()) {
+        s_flpr_ours = 0u;
         return TIKU_DRV_ERR_NOT_PRESENT;
     }
     memset(s_addr, 0, sizeof s_addr);
@@ -1209,6 +1227,8 @@ tiku_bt_controller_power(uint8_t on)
     }
     if (rc != TIKU_DRV_OK) {
         (void)tiku_bt_controller_power(0u);
+    } else if (!s_claimed) {
+        flpr_idle();                          /* until its first job */
     }
     return rc;
 }
