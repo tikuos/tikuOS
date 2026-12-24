@@ -77,14 +77,24 @@
 /* RX: A RING THE DMA FILLS, AND A WAKE FOR ITS READER                       */
 /*---------------------------------------------------------------------------*/
 
-/* RX ring size: a power of two, at most 256. */
+/* RX ring size: a power of two, at most 4096.  The reader is away while
+ * this side transmits, which it does a byte at a time.  A console line that
+ * carries a peer's link gets room for the frames the peer sends meanwhile:
+ * a round of three services' hellos and their answers is 480 bytes. */
 #ifndef TIKU_UART_RXBUF_SIZE
+#if (TIKU_PEER_ON_CONSOLE + 0)
+#define TIKU_UART_RXBUF_SIZE  1024
+#else
 #define TIKU_UART_RXBUF_SIZE  256
 #endif
+#endif
+
+/* Bytes waiting at a start bit that call the hook: half a ring, at most 128. */
+#define RX_WAKE_FILL  ((TIKU_UART_RXBUF_SIZE / 2) < 128 ? (TIKU_UART_RXBUF_SIZE / 2) : 128)
 
 #if (TIKU_UART_RXBUF_SIZE & (TIKU_UART_RXBUF_SIZE - 1)) != 0 || \
-    TIKU_UART_RXBUF_SIZE > 256
-#error "TIKU_UART_RXBUF_SIZE must be a power of two, at most 256"
+    TIKU_UART_RXBUF_SIZE > 4096
+#error "TIKU_UART_RXBUF_SIZE must be a power of two, at most 4096"
 #endif
 
 /** DMA channel that moves received bytes into the ring. */
@@ -129,8 +139,8 @@ static uint8_t inject_head, inject_tail;
 
 /**
  * @brief eUSCI ISR: a start bit.  It sets Timer A0's compare 1 to the moment
- *        the byte is in the ring, and calls the hook at once when the ring
- *        is half full.
+ *        the byte is in the ring, and calls the hook at once when
+ *        RX_WAKE_FILL bytes wait.
  * @note Reading the vector register clears the flag it reports; the start
  *       bit is the one interrupt this driver enables.
  */
@@ -168,7 +178,7 @@ TIKU_ISR(TIKU_UART_VECTOR, tiku_uart_isr)
         TA0CCTL1 = CCIE;
 
         if (hook != (void (*)(void))0 &&
-            tiku_uart_dma_fill(&rx) >= (TIKU_UART_RXBUF_SIZE / 2)) {
+            tiku_uart_dma_fill(&rx) >= RX_WAKE_FILL) {
             hook();
             __bic_SR_register_on_exit(LPM3_bits);
         }

@@ -85,7 +85,7 @@ int tiku_uart_getc(void);
  *        calls.
  *
  * The call comes once the line has been quiet for a byte after a start bit,
- * and at each start bit while the ring is half full.
+ * and at each start bit while the ring is half full or holds 128 bytes.
  * @note @p fn runs in interrupt context, and that interrupt leaves LPM3 on
  *       exit.  The wake is timed by Timer A0, so it needs the system tick.
  */

@@ -27,7 +27,7 @@
  */
 typedef struct {
     volatile uint8_t  *buf;     /**< The ring */
-    uint16_t           size;    /**< Its size: a power of two, at most 256 */
+    uint16_t           size;    /**< Its size: a power of two, at most 4096 */
     uint8_t            channel; /**< DMA channel: 0, 1 or 2 */
     uint8_t            module;  /**< eUSCI_A module: 0 or 1 */
     uint8_t            stuck;   /**< The receive flag was up with no byte moved */
