@@ -218,14 +218,23 @@ int tiku_nordic_deep_rest_add(tiku_nordic_deep_rest_t rest)
 }
 
 #if (TIKU_BOARD_DEEP_IDLE + 0)
+/** @brief The RADIO's slot in SPU10: bits 17:12 of its address. */
+#define NORDIC_SPU10_RADIO  ((NRF_RADIO_S_BASE >> 12) & 0x3FU)
+/** @brief PERM bit that is set while a peripheral is this core's, secure. */
+#define NORDIC_SPU_SECURE   (1UL << 4)
+
 /** @brief The deep idle tiku_cpu_nordic_deep_hook() describes. */
 static void nordic_deep_enter(void)
 {
     uint32_t i;
     int timer, busy = 0;
 
-    /* A configured radio needs the crystal between its bursts. */
-    if (NRF_RADIO_S->PCNF0 != 0U || NRF_RADIO_S->PCNF1 != 0U) {
+    /* A radio in use needs the crystal between its bursts.  One the
+     * coprocessor's controller holds is non-secure, and a read of its
+     * registers from here faults: the SPU says whose it is. */
+    if ((NRF_SPU10_S->PERIPH[NORDIC_SPU10_RADIO].PERM & NORDIC_SPU_SECURE)
+            == 0U ||
+        NRF_RADIO_S->PCNF0 != 0U || NRF_RADIO_S->PCNF1 != 0U) {
         tiku_cpu_boot_nordic_power_wfi_enter();
         return;
     }
