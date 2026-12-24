@@ -34,6 +34,15 @@
 #include <arch/nordic/tiku_power_arch.h>
 #include <arch/nordic/tiku_device_select.h>  /* instance macros for `floor` */
 #include <arch/nordic/tiku_cpu_common.h>     /* tiku_cpu_nordic_delay_ms    */
+#include <arch/nordic/tiku_radio_kick_arch.h>
+
+/* ENABLE of the console's UARTE for `floor`, or 0 while that unit is the
+ * radio's clock-request UARTE and the coprocessor has it with the radio:
+ * non-secure, it faults a read from this core. */
+#define POWER_CONSOLE_UARTE_ENABLE()                                         \
+    (((uintptr_t)TIKU_BOARD_CONSOLE_UARTE == (uintptr_t)TIKU_RADIO_KICK_S && \
+      (NRF_SPU20_S->PERIPH[TIKU_RADIO_KICK_SPU20].PERM & (1UL << 4)) == 0UL) \
+         ? 0UL : (unsigned long)TIKU_BOARD_CONSOLE_UARTE->ENABLE)
 #endif
 #if defined(PLATFORM_AMBIQ) && (TIKU_AMBIQ_POWER_PROBE + 0)
 #include <arch/ambiq/tiku_power_ambiq.h>
@@ -312,14 +321,14 @@ void tiku_shell_cmd_power(uint8_t argc, const char *argv[])
 #if defined(NRF_SPIM00_S)
         SHELL_PRINTF("en:    console-uarte=%lu saadc=%lu spim00=%lu"
                      " cracen=%lx\n",
-                     (unsigned long)TIKU_BOARD_CONSOLE_UARTE->ENABLE,
+                     POWER_CONSOLE_UARTE_ENABLE(),
                      (unsigned long)NRF_SAADC_S->ENABLE,
                      (unsigned long)NRF_SPIM00_S->ENABLE,
                      (unsigned long)NRF_CRACEN_S->ENABLE);
 #else
         /* No SERIAL00 on this part (the nRF54LV10A). */
         SHELL_PRINTF("en:    console-uarte=%lu saadc=%lu cracen=%lx\n",
-                     (unsigned long)TIKU_BOARD_CONSOLE_UARTE->ENABLE,
+                     POWER_CONSOLE_UARTE_ENABLE(),
                      (unsigned long)NRF_SAADC_S->ENABLE,
                      (unsigned long)NRF_CRACEN_S->ENABLE);
 #endif
