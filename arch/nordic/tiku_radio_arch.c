@@ -15,6 +15,7 @@
  */
 
 #include <arch/nordic/tiku_radio_arch.h>
+#include <arch/nordic/tiku_radio_kick_arch.h>
 #include <arch/nordic/tiku_device_select.h>   /* MDK registers, NRF_RADIO_S  */
 #include <arch/nordic/tiku_nordic_core.h>      /* NVIC + WFE for the IRQ scan */
 #include <arch/nordic/tiku_timer_arch.h>       /* TIKU_CLOCK_ARCH_SECOND      */
@@ -290,8 +291,8 @@ uint32_t tiku_radio_arch_dbg_state, tiku_radio_arch_dbg_spin;
 uint32_t tiku_radio_arch_dbg_ru_iters, tiku_radio_arch_dbg_tx_iters;
 
 /**
- * @brief Request the HF clock across a burst with a TX DMA through UARTE21,
- *        whose pins stay disconnected (PSEL reset value).
+ * @brief Request the HF clock across a burst with a TX DMA through the
+ *        UARTE of tiku_radio_kick_arch.h, whose pins stay disconnected.
  *
  * A burst after tickless sleep is undecodable unless a peripheral clock
  * request precedes it; CPU busy-waits and the CLOCK tasks do not supply it.
@@ -299,7 +300,7 @@ uint32_t tiku_radio_arch_dbg_ru_iters, tiku_radio_arch_dbg_tx_iters;
 static void radio_hfclk_kick(void)
 {
     static uint8_t kick_bytes[16];
-    NRF_UARTE_Type *u = NRF_UARTE21_S;
+    NRF_UARTE_Type *u = TIKU_RADIO_KICK_S;
 
     if (u->ENABLE == 0u) {
         u->BAUDRATE = 0x01D60000u;             /* 115200                   */

@@ -20,6 +20,7 @@
  * master, so all access is via the _NS aliases, and reaches only peripherals
  * the app core made non-secure first (SPU). */
 #include <arch/nordic/tiku_nordic_mdk.h>
+#include <arch/nordic/tiku_radio_kick_arch.h>
 
 /* Outward doorbell: bus writes to EVENTS_TRIGGERED[n] are ignored; the VPR
  * raises the events through its VEVIF CSR (VPRCSR_NORDIC_EVENTS = 0x7E2,
@@ -92,7 +93,7 @@ static uint32_t beacon_on;
  */
 static void flpr_hfclk_kick(void)
 {
-    NRF_UARTE_Type *u = NRF_UARTE21_NS;
+    NRF_UARTE_Type *u = TIKU_RADIO_KICK_NS;
 
     if (u->ENABLE == 0u) {
         u->BAUDRATE = 0x01D60000u;             /* 115200: ~1.4 ms / 16 B   */

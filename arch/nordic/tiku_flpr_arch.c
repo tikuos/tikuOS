@@ -15,6 +15,7 @@
  */
 
 #include <arch/nordic/tiku_flpr_arch.h>
+#include <arch/nordic/tiku_radio_kick_arch.h>
 
 #if TIKU_FLPR_ENABLE
 
@@ -414,7 +415,8 @@ int tiku_flpr_arch_spin_timed(uint32_t iters, uint32_t *passes, uint32_t *us)
  *        secure again.
  *
  * Covers CCM00 (SPU00 slot FLPR_SPU00_CCM00), RADIO, TIMER10 and DPPIC10
- * (SPU10 slots 10, 5, 2), UARTE21 (SPU20 slot 7) and DPPI channels 3..5.
+ * (SPU10 slots 10, 5, 2), the clock-request UARTE (SPU20 slot
+ * TIKU_RADIO_KICK_SPU20) and DPPI channels 3..5.
  *
  * @note The M33 programs the radio link config before the flip and leaves
  *       these peripherals alone until the flip back.
@@ -433,7 +435,7 @@ static void flpr_radio_ns(int on)
         NRF_SPU10_S->PERIPH[10].PERM &= ~((1u << 4) | (1u << 5));
         NRF_SPU10_S->PERIPH[5].PERM  &= ~((1u << 4) | (1u << 5));
         NRF_SPU10_S->PERIPH[2].PERM  &= ~((1u << 4) | (1u << 5));
-        NRF_SPU20_S->PERIPH[7].PERM  &= ~((1u << 4) | (1u << 5));
+        NRF_SPU20_S->PERIPH[TIKU_RADIO_KICK_SPU20].PERM &= ~((1u << 4) | (1u << 5));
         for (ch = 3u; ch <= 5u; ch++) {
             NRF_SPU10_S->FEATURE.DPPIC.CH[ch] &= ~(1u << 4);
         }
@@ -444,7 +446,7 @@ static void flpr_radio_ns(int on)
         NRF_SPU10_S->PERIPH[10].PERM |= (1u << 4) | (1u << 5);
         NRF_SPU10_S->PERIPH[5].PERM  |= (1u << 4) | (1u << 5);
         NRF_SPU10_S->PERIPH[2].PERM  |= (1u << 4) | (1u << 5);
-        NRF_SPU20_S->PERIPH[7].PERM  |= (1u << 4) | (1u << 5);
+        NRF_SPU20_S->PERIPH[TIKU_RADIO_KICK_SPU20].PERM |= (1u << 4) | (1u << 5);
         NRF_SPU00_S->PERIPH[FLPR_SPU00_CCM00].PERM |= (1u << 4) | (1u << 5);
     }
     __asm__ volatile ("dsb 0xF" ::: "memory");

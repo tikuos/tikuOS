@@ -2121,6 +2121,17 @@ TIKU_CAP_154 := 1
 # (arch/nordic/flpr/) with the xPack riscv-none-elf toolchain under the
 # gitignored temp/toolchains/ (RISCV_PREFIX), embeds the flat binary in this
 # image, and compiles the loader (tiku_flpr_arch.c) and /sys/flpr.
+#
+# The UARTE whose transmit DMA requests the HF clock for the radio
+# (arch/nordic/tiku_radio_kick_arch.h; 21 unless set) is the M33's too.  The
+# TikuComputer-nRF has its shared F-RAM on serial unit 21: it takes 20, which
+# an RTT console leaves free, and 22 beside a console on UARTE20.
+ifeq ($(BOARD),tikucomputer_nrf)
+TIKU_RADIO_KICK_UARTE ?= $(if $(filter rtt,$(TIKU_CONSOLE)),20,22)
+endif
+ifneq ($(TIKU_RADIO_KICK_UARTE),)
+CFLAGS += -DTIKU_RADIO_KICK_UARTE=$(TIKU_RADIO_KICK_UARTE)
+endif
 ifeq ($(TIKU_FLPR_ENABLE),1)
 # Every nordic part has the same VPR00 (FLPR) core: base 0x5004C000, IRQ 76,
 # MPC00 at 0x50041000, the same SPU10/SPU20 slots.  Its memory is a 16 KB
@@ -2152,6 +2163,9 @@ FLPR_CFLAGS   = -march=rv32emc_zicsr -mabi=ilp32e -Os -Wall -Wextra \
 # The device define selects the firmware's register map and the carve base
 # in tiku_flpr_ipc.h.
 FLPR_CFLAGS  += -D$(DEVICE_DEFINE)=1
+ifneq ($(TIKU_RADIO_KICK_UARTE),)
+FLPR_CFLAGS  += -DTIKU_RADIO_KICK_UARTE=$(TIKU_RADIO_KICK_UARTE)
+endif
 FLPR_LDFLAGS  =
 ifneq (,$(filter nrf54lv10a nrf54l10,$(MCU)))
 FLPR_LDFLAGS += -Wl,--defsym=__tiku_flpr_base_override=0x2002B000
