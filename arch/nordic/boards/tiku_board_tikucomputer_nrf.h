@@ -246,6 +246,12 @@
 #define TIKU_BOARD_FRAM_SPI_CS_PIN      7u
 #define TIKU_BOARD_FRAM_I2C_SIZE        32768UL
 #define TIKU_BOARD_FRAM_I2C_ADDR        0x50u
+
+/**
+ * @brief The SPI F-RAM at 8 MHz: SPIM21's 16 MHz clock over 2, the fastest
+ *        rate this SPIM offers.  The part takes 40 MHz.
+ */
+#define TIKU_FRAM_SPI_PRESCALER         2u
 /** @} */
 
 #endif /* TIKU_BOARD_TIKUCOMPUTER_NRF_H_ */
