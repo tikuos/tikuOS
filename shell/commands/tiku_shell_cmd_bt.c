@@ -314,6 +314,9 @@ static void bt_status(void)
         SHELL_PRINTF("BTFW:     %s\n", tiku_bt_fw_version());
         SHELL_PRINTF("Adv:      %s\n",
                      tiku_bt_is_advertising() ? "yes" : "no");
+        SHELL_PRINTF("Links:    %u of %u\n",
+                     (unsigned)tiku_bt_connection_count(),
+                     (unsigned)TIKU_BT_CONN_MAX);
         SHELL_PRINTF("Scan:     %s (%u devices)\n",
                      tiku_bt_is_scanning() ? "yes" : "no",
                      tiku_bt_scan_count());
