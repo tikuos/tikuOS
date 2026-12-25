@@ -15,7 +15,7 @@
  */
 
 /*
- * The top 1 KB of the carve is the shared IPC page (tiku_flpr_ipc.h) and the
+ * The top 2 KB of the carve is the shared IPC page (tiku_flpr_ipc.h) and the
  * stack grows down from just below it.  The geometry must match
  * TIKU_FLPR_RAM_* in tiku_flpr_ipc.h and the SRAM LENGTH in the app-core
  * scripts (nrf54l15.ld, nrf54lm20a.ld, nrf54lv10a.ld).  The carve is at
@@ -30,7 +30,7 @@ ENTRY(_start)
 
 SECTIONS
 {
-    /* 24 KB carve minus the 1 KB shared page at the top. */
+    /* 24 KB carve minus the 2 KB shared page at the top. */
     . = __tiku_flpr_base;
 
     .text :
@@ -62,7 +62,7 @@ SECTIONS
 
     /* Stack: everything left in the carve, top-anchored just under the
      * shared page. */
-    __stack_top = __tiku_flpr_base + 0x5C00;
+    __stack_top = __tiku_flpr_base + 0x5800;
 
     ASSERT(__bss_end <= __stack_top - 0x400,
            "FLPR image + 1 KB stack floor overflows the carve")

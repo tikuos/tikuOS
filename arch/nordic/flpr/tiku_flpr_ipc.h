@@ -19,7 +19,7 @@
  * and nRF54L10:
  *   base           FLPR .text/.rodata/.data/.bss   (image, loader-placed)
  *   ...            FLPR stack (grows down from the shared page)
- *   base + 0x5C00  tiku_flpr_shared_t              (this header)
+ *   base + 0x5800  tiku_flpr_shared_t              (this header)
  *
  * SRAM is uncached for both masters.  A sender writes the payload, then a
  * barrier, then the sequence word or flag; every field is volatile.
@@ -41,8 +41,14 @@
 #define TIKU_FLPR_RAM_BASE   0x2003A000u
 #endif
 #define TIKU_FLPR_RAM_SIZE   0x6000u                     /* 24 KB carve    */
+#define TIKU_FLPR_PAGE_BYTES  0x800u                    /* the shared page */
 #define TIKU_FLPR_SHARED_ADDR (TIKU_FLPR_RAM_BASE + TIKU_FLPR_RAM_SIZE \
-                               - 0x400u)                 /* top 1 KB       */
+                               - TIKU_FLPR_PAGE_BYTES)   /* its top 2 KB   */
+
+/** @brief Links the firmware holds at a time. */
+#define TIKU_FLPR_LINKS       2u
+/** @brief Bytes of a command's argument in the page. */
+#define TIKU_FLPR_ARG_BYTES   128u
 
 /** @brief Written to .magic by tiku_flpr_main() once the payload reaches C. */
 #define TIKU_FLPR_MAGIC      0x464C5052u                 /* 'FLPR'         */
@@ -55,7 +61,7 @@
  *
  * The sender fills buf and len, then bumps seq; the receiver acts on a seq
  * change.  The next message overwrites the slot, so the consumer paces the
- * sender (a2f_ack on the connection path).  The page stays within 1 KB.
+ * sender (a2f_ack on the connection path).  The page stays within 2 KB.
  */
 #define TIKU_FLPR_MSG_CAP  240u
 
@@ -78,42 +84,9 @@
  *         or one LL data payload, the larger. */
 #define TIKU_FLPR_MAILBOX_BYTES   256u
 
-/** @brief The shared page at TIKU_FLPR_SHARED_ADDR. */
+/** @brief One link's share of the page: its connection, as the CONNECT_IND
+ *         gave it and as it runs, and its procedures with the host. */
 typedef struct {
-    volatile uint32_t magic;        /* TIKU_FLPR_MAGIC once main() runs   */
-    volatile uint32_t heartbeat;    /* increments while un-parked          */
-    volatile uint32_t cmd;          /* app -> flpr command word            */
-    volatile uint32_t rsp;          /* flpr -> app response word           */
-
-    /* app -> flpr mailbox */
-    volatile uint32_t a2f_seq;
-    volatile uint32_t a2f_len;
-    volatile uint8_t  a2f_buf[TIKU_FLPR_MAILBOX_BYTES];
-
-    /* flpr -> app mailbox (doorbell: VPR EVENTS_TRIGGERED[20] -> IRQ 76) */
-    volatile uint32_t f2a_seq;
-    volatile uint32_t f2a_len;
-    volatile uint8_t  f2a_buf[TIKU_FLPR_MAILBOX_BYTES];
-
-    /* Beacon offload: bursts sent since TIKU_FLPR_CMD_BEACON. */
-    volatile uint32_t beacon_bursts;
-
-    /* Fault record, written by the trap handler before the fault park.
-     * fault_count survives restarts within one launch; the cause and epc
-     * describe the most recent trap only. */
-    volatile uint32_t fault_count;
-    volatile uint32_t fault_cause;      /* mcause                          */
-    volatile uint32_t fault_epc;        /* mepc                            */
-
-    /* RX probe results (TIKU_FLPR_CMD_RXPROBE): ADDRESS and CRCOK counts on
-     * advertising channel 37, the head of the first CRC-valid packet, and
-     * rx_done set to 1 when the probe ends. */
-    volatile uint32_t rx_addr_evts;     /* ADDRESS matches in the window   */
-    volatile uint32_t rx_crcok_evts;    /* CRC-valid packets               */
-    volatile uint32_t rx_done;          /* probe finished                  */
-    volatile uint8_t  rx_first[16];     /* head of 1st CRC-valid packet    */
-    volatile uint32_t rx_first_len;
-
     /* Connection state.  The FLPR advertises connectably, captures the
      * CONNECT_IND and holds the link.  conn_state: 0 advertising,
      * 1 connected, 2 gave up or stopped, 3 link ended.  The fields after it
@@ -177,36 +150,6 @@ typedef struct {
                                        /* start (the FLPR was busy)           */
     volatile uint32_t conn_cm;         /* LL_CHANNEL_MAP_UPDATE_INDs applied  */
     volatile uint32_t conn_cu;         /* LL_CONNECTION_UPDATE_INDs applied   */
-    volatile uint32_t a2f_ack;         /* last a2f L2CAP fragment the         */
-                                       /* controller consumed for TX (==      */
-                                       /* a2f_seq means the slot is free)     */
-    volatile uint32_t f2a_llid;        /* RX fragment boundary                */
-                                       /* (2 = start of L2CAP PDU, 1 = cont)  */
-    volatile uint32_t a2f_llid;        /* TX fragment boundary                */
-    /* L2CAP transport: while a connection is held the mailbox carries L2CAP
-     * fragments ([{len}{CID}payload...] split across data PDUs), not NUS
-     * bytes.  RX: each received L2CAP data PDU goes to f2a with f2a_llid
-     * (2 start, 1 continuation), doorbelled, paced by f2a_ack, for the M33
-     * host to recombine and run ATT/GATT.  TX: the host's fragments arrive on a2f with
-     * a2f_llid, paced by a2f_ack; the controller wraps each in a data PDU
-     * with that LLID.  The FLPR never parses ATT. */
-
-    /* Compute-only load (TIKU_FLPR_CMD_SPIN): a register-only loop that
-     * drives no pin and leaves the radio alone, so its current is the VPR
-     * core's.  spin_passes counts the work done. */
-    volatile uint32_t spin_iters;      /* M33->FLPR: outer passes requested   */
-    volatile uint32_t spin_passes;     /* FLPR->M33: outer passes retired     */
-
-    /* Advertising telemetry.  A central initiating a connection answers an
-     * ADV_IND with a CONNECT_IND; a host discovering devices sends a
-     * SCAN_REQ and expects a SCAN_RSP at T_IFS.  The counts separate the
-     * two. */
-    volatile uint32_t adv_tx;          /* ADV_IND PDUs transmitted            */
-    volatile uint32_t adv_scanreq;     /* SCAN_REQs addressed to this AdvA    */
-    volatile uint32_t adv_scanrsp;     /* SCAN_RSPs transmitted in reply      */
-    volatile uint32_t adv_rxother;     /* other CRC-good PDUs in the window   */
-    volatile uint32_t adv_tifs;        /* last reply's ADDRESS, TIMER10 ticks */
-                                       /* since the request's end             */
 
     /* Connection-event telemetry: windows that closed with no packet,
      * replies whose TXEN never fired (armed past their moment), and the
@@ -214,11 +157,6 @@ typedef struct {
     volatile uint32_t conn_misses;
     volatile uint32_t conn_tx_late;
     volatile uint32_t conn_first;
-
-    /* The last f2a fragment the M33 took (== f2a_seq: the slot is free).
-     * Until it is taken, the controller leaves the next L2CAP data PDU
-     * unacknowledged, and the central sends it again. */
-    volatile uint32_t f2a_ack;
 
     /* The CONNECT_IND's peripheral latency and the central's clock accuracy
      * (its SCA field, 0..7), and why the last link ended, as an HCI reason:
@@ -256,10 +194,6 @@ typedef struct {
     volatile uint8_t  ll_trace[16];
     volatile uint32_t ll_trace_n;
     volatile uint32_t mic_info;         /* hdr | len << 8 | ctr << 16         */
-    /* Advertising RX windows that ended on a bad CRC, and CONNECT_INDs for
-     * another advertiser. */
-    volatile uint32_t adv_crcbad;
-    volatile uint32_t adv_connother;
     /* PHY update on request.  The M33 puts the PHYs it wants in phy_want
      * (bit 0 1M, 1 2M, 2 Coded: HCI's mask) and bumps phy_req_seq; the FLPR
      * runs the procedure in its role.  It bumps phy_done_seq, with
@@ -294,6 +228,91 @@ typedef struct {
     volatile uint32_t cu_want_timeout;  /* M33: 10 ms units                   */
     volatile uint32_t cu_done_seq;      /* FLPR: an update applied or refused */
     volatile uint32_t cu_status;        /* FLPR: 0, or an HCI error code      */
+    volatile int32_t  conn_err_min;     /* FLPR: a caught packet's start      */
+    volatile int32_t  conn_err_max;     /*   against its nominal, in ticks    */
+    /* Packets past the first each way inside connection events: the link's
+     * count, and the most in one event. */
+    volatile uint32_t conn_more;        /* FLPR: exchanges past an event's    */
+                                        /* first                              */
+    volatile uint32_t conn_more_max;    /* FLPR: the most in one event        */
+    volatile uint32_t conn_more_late;   /* FLPR: events ended by a reply this */
+                                        /* side had no time left to arm       */
+} tiku_flpr_link_t;
+
+/** @brief The shared page at TIKU_FLPR_SHARED_ADDR. */
+typedef struct {
+    volatile uint32_t magic;        /* TIKU_FLPR_MAGIC once main() runs   */
+    volatile uint32_t heartbeat;    /* increments while un-parked          */
+    volatile uint32_t cmd;          /* app -> flpr command word            */
+    volatile uint32_t rsp;          /* flpr -> app response word           */
+
+    /* app -> flpr mailbox */
+    volatile uint32_t a2f_seq;
+    volatile uint32_t a2f_len;
+    volatile uint8_t  a2f_buf[TIKU_FLPR_MAILBOX_BYTES];
+
+    /* flpr -> app mailbox (doorbell: VPR EVENTS_TRIGGERED[20] -> IRQ 76) */
+    volatile uint32_t f2a_seq;
+    volatile uint32_t f2a_len;
+    volatile uint8_t  f2a_buf[TIKU_FLPR_MAILBOX_BYTES];
+
+    /* Beacon offload: bursts sent since TIKU_FLPR_CMD_BEACON. */
+    volatile uint32_t beacon_bursts;
+
+    /* Fault record, written by the trap handler before the fault park.
+     * fault_count survives restarts within one launch; the cause and epc
+     * describe the most recent trap only. */
+    volatile uint32_t fault_count;
+    volatile uint32_t fault_cause;      /* mcause                          */
+    volatile uint32_t fault_epc;        /* mepc                            */
+
+    /* RX probe results (TIKU_FLPR_CMD_RXPROBE): ADDRESS and CRCOK counts on
+     * advertising channel 37, the head of the first CRC-valid packet, and
+     * rx_done set to 1 when the probe ends. */
+    volatile uint32_t rx_addr_evts;     /* ADDRESS matches in the window   */
+    volatile uint32_t rx_crcok_evts;    /* CRC-valid packets               */
+    volatile uint32_t rx_done;          /* probe finished                  */
+    volatile uint8_t  rx_first[16];     /* head of 1st CRC-valid packet    */
+    volatile uint32_t rx_first_len;
+    volatile uint32_t a2f_ack;         /* last a2f L2CAP fragment the         */
+                                       /* controller consumed for TX (==      */
+                                       /* a2f_seq means the slot is free)     */
+    volatile uint32_t f2a_llid;        /* RX fragment boundary                */
+                                       /* (2 = start of L2CAP PDU, 1 = cont)  */
+    volatile uint32_t a2f_llid;        /* TX fragment boundary                */
+    /* L2CAP transport: while a connection is held the mailbox carries L2CAP
+     * fragments ([{len}{CID}payload...] split across data PDUs), not NUS
+     * bytes.  RX: each received L2CAP data PDU goes to f2a with f2a_llid
+     * (2 start, 1 continuation), doorbelled, paced by f2a_ack, for the M33
+     * host to recombine and run ATT/GATT.  TX: the host's fragments arrive on a2f with
+     * a2f_llid, paced by a2f_ack; the controller wraps each in a data PDU
+     * with that LLID.  The FLPR never parses ATT. */
+
+    /* Compute-only load (TIKU_FLPR_CMD_SPIN): a register-only loop that
+     * drives no pin and leaves the radio alone, so its current is the VPR
+     * core's.  spin_passes counts the work done. */
+    volatile uint32_t spin_iters;      /* M33->FLPR: outer passes requested   */
+    volatile uint32_t spin_passes;     /* FLPR->M33: outer passes retired     */
+
+    /* Advertising telemetry.  A central initiating a connection answers an
+     * ADV_IND with a CONNECT_IND; a host discovering devices sends a
+     * SCAN_REQ and expects a SCAN_RSP at T_IFS.  The counts separate the
+     * two. */
+    volatile uint32_t adv_tx;          /* ADV_IND PDUs transmitted            */
+    volatile uint32_t adv_scanreq;     /* SCAN_REQs addressed to this AdvA    */
+    volatile uint32_t adv_scanrsp;     /* SCAN_RSPs transmitted in reply      */
+    volatile uint32_t adv_rxother;     /* other CRC-good PDUs in the window   */
+    volatile uint32_t adv_tifs;        /* last reply's ADDRESS, TIMER10 ticks */
+                                       /* since the request's end             */
+
+    /* The last f2a fragment the M33 took (== f2a_seq: the slot is free).
+     * Until it is taken, the controller leaves the next L2CAP data PDU
+     * unacknowledged, and the central sends it again. */
+    volatile uint32_t f2a_ack;
+    /* Advertising RX windows that ended on a bad CRC, and CONNECT_INDs for
+     * another advertiser. */
+    volatile uint32_t adv_crcbad;
+    volatile uint32_t adv_connother;
 
     /* Naps between radio events.  The FLPR puts the TIMER10 time it must be
      * running again by in nap_target, bumps nap_req_seq, raises the doorbell
@@ -311,22 +330,22 @@ typedef struct {
     volatile uint32_t nap_wake_us;      /* M33: longest alarm to restart, us  */
     volatile int32_t  nap_slack;        /* FLPR: least ticks to spare at a
                                          * nap's end, negative when late      */
-    volatile int32_t  conn_err_min;     /* FLPR: a caught packet's start      */
-    volatile int32_t  conn_err_max;     /*   against its nominal, in ticks    */
-    /* Packets past the first each way inside connection events: the link's
-     * count, and the most in one event. */
-    volatile uint32_t conn_more;        /* FLPR: exchanges past an event's    */
-                                        /* first                              */
-    volatile uint32_t conn_more_max;    /* FLPR: the most in one event        */
-    volatile uint32_t conn_more_late;   /* FLPR: events ended by a reply this */
-                                        /* side had no time left to arm       */
+    /* The link a2f's fragment is for, and the one f2a's came on. */
+    volatile uint32_t a2f_link;
+    volatile uint32_t f2a_link;
+    /* The link TIKU_FLPR_CMD_CONN_ADV, _CONN_INIT and _CONN_STOP act on,
+     * and the argument of the first two: a tiku_flpr_conn_t or a
+     * tiku_flpr_init_t. */
+    volatile uint32_t cmd_link;
+    volatile uint8_t  arg[TIKU_FLPR_ARG_BYTES];
+    tiku_flpr_link_t  link[TIKU_FLPR_LINKS];
 } tiku_flpr_shared_t;
 
-_Static_assert(sizeof(tiku_flpr_shared_t) <= 0x400u,
-               "the shared page is the carve's top 1 KB");
+_Static_assert(sizeof(tiku_flpr_shared_t) <= TIKU_FLPR_PAGE_BYTES,
+               "the shared page is the carve's top 2 KB");
 
 /**
- * @brief TIKU_FLPR_CMD_CONN_ADV input, in a2f_buf: the connectable ADV PDU,
+ * @brief TIKU_FLPR_CMD_CONN_ADV input, in arg: the connectable ADV PDU,
  *        the AdvA, and the SCAN_RSP that answers a SCAN_REQ.
  *
  * A scanner's duplicate filter drops a response that repeats the advert
@@ -346,7 +365,7 @@ typedef struct {
                                         /* 0..10 ms delay; 0 = 20000         */
 } tiku_flpr_conn_t;
 
-/* TIKU_FLPR_CMD_CONN_INIT's argument in a2f_buf: the peer to connect to,
+/* TIKU_FLPR_CMD_CONN_INIT's argument in arg: the peer to connect to,
  * this side's address, and the CONNECT_IND's LLData, all as they go on air
  * (least octet first).  The FLPR listens on the three advertising channels
  * for the peer's ADV_IND for up to ms, answers it with the CONNECT_IND at
@@ -368,6 +387,10 @@ typedef struct {
     uint8_t  sca;                       /* this clock's accuracy, 0..7      */
     uint16_t ms;                        /* how long to look for the peer    */
 } tiku_flpr_init_t;
+
+_Static_assert(sizeof(tiku_flpr_conn_t) <= TIKU_FLPR_ARG_BYTES &&
+               sizeof(tiku_flpr_init_t) <= TIKU_FLPR_ARG_BYTES,
+               "a command's argument fits the page's arg[]");
 
 /*
  * Command words (cmd) and their responses (rsp).  Clearing CPURUN does not
@@ -408,7 +431,7 @@ typedef struct {
  */
 #define TIKU_FLPR_CMD_RXPROBE     6u
 /**
- * @brief Advertise the tiku_flpr_conn_t in a2f_buf, capture the CONNECT_IND
+ * @brief Advertise the tiku_flpr_conn_t in arg, capture the CONNECT_IND
  *        into the conn_* fields, then hold the link.
  *
  * Same security handoff as the beacon.

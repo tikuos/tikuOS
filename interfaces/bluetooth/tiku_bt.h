@@ -440,6 +440,8 @@ void tiku_bt_poll(void);
 #ifndef TIKU_BT_CONN_MAX
 #if defined(PLATFORM_ESP32C6) || (TIKU_DRV_BLE_IPC_ENABLE + 0)
 #define TIKU_BT_CONN_MAX 4U
+#elif (TIKU_DRV_BLE_FLPR_ENABLE + 0)
+#define TIKU_BT_CONN_MAX 2U             /* the nRF54L FLPR's link slots */
 #else
 #define TIKU_BT_CONN_MAX 1U
 #endif

@@ -421,8 +421,21 @@ uint32_t tiku_flpr_arch_enc_fail(void);
  *         tracks the NUS CCCD. */
 int tiku_flpr_arch_conn_subscribed(void);
 
+/**
+ * @brief Select the link, 0 to TIKU_FLPR_LINKS - 1, that the conn_, enc_,
+ *        phy_, len_ and cu_ calls address from here on; link 0 at start.
+ *
+ * An interrupt handler that selects puts the earlier selection back.
+ *
+ * @return The link selected before.
+ */
+uint8_t tiku_flpr_arch_link_select(uint8_t link);
+
 /** @brief Is a received L2CAP fragment waiting? (peek, no consume). */
 int tiku_flpr_arch_conn_rx_ready(void);
+
+/** @brief The link the waiting fragment came on. */
+uint8_t tiku_flpr_arch_conn_rx_link(void);
 
 /**
  * @brief 1 while the firmware holds the radio for a job, so that this core

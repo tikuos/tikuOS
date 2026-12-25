@@ -48,7 +48,15 @@ extern const uint8_t _binary_tiku_flpr_bin_end[];
 
 /* Room for the image: the carve minus the shared page and a 1 KB stack
  * floor (mirrors the ASSERT in tiku_flpr.ld). */
-#define FLPR_IMAGE_MAX  (TIKU_FLPR_RAM_SIZE - 0x400u - 0x400u)
+#define FLPR_IMAGE_MAX  (TIKU_FLPR_RAM_SIZE - TIKU_FLPR_PAGE_BYTES - 0x400u)
+
+/* The link the tiku_flpr_arch_conn_*, _enc_*, _phy_*, _len_* and _cu_*
+ * calls address (tiku_flpr_arch_link_select()), and its share of the page. */
+static uint8_t flpr_sel;
+#define FLPR_L0  (&TIKU_FLPR_SHARED->link[flpr_sel])
+
+static void flpr_cmd_wait(void);
+static void flpr_cmd_go(uint32_t c);
 
 /**
  * @brief Make the SRAM carve non-secure R+W+X with MPC00 override region 0.
@@ -79,7 +87,7 @@ static uint8_t flpr_booted;
  * cleared by _conn_stop()).  Both clear on a fault restart, which runs the
  * firmware's main() again. */
 static uint8_t flpr_beacon_posted;
-static uint8_t flpr_conn_posted;
+static uint8_t flpr_conn_posted;       /* a bit a link: its job is posted  */
 
 static void flpr_nap_end(void);
 
@@ -140,7 +148,7 @@ int tiku_flpr_arch_start(void)
 
     /* First (and only) load this power-on: image + scrubbed shared page. */
     memcpy((void *)TIKU_FLPR_RAM_BASE, _binary_tiku_flpr_bin_start, size);
-    memset((void *)TIKU_FLPR_SHARED_ADDR, 0, 0x400u);
+    memset((void *)TIKU_FLPR_SHARED_ADDR, 0, TIKU_FLPR_PAGE_BYTES);
     __asm__ volatile ("dsb 0xF" ::: "memory");
 
     NRF_VPR00_NS->INITPC = TIKU_FLPR_RAM_BASE;
@@ -221,7 +229,7 @@ uint32_t tiku_flpr_arch_heartbeat(void)
 
 int tiku_flpr_arch_busy(void)
 {
-    uint32_t st = TIKU_FLPR_SHARED->conn_state;
+    uint32_t st, i;
 
     /* Beacon mode advances the heartbeat once per burst interval, which
      * tiku_flpr_arch_beacon() bounds only by overflow; a connection
@@ -230,7 +238,13 @@ int tiku_flpr_arch_busy(void)
     if (flpr_beacon_posted) {
         return 1;
     }
-    return (flpr_conn_posted && (st == 0u || st == 1u)) ? 1 : 0;
+    for (i = 0u; i < TIKU_FLPR_LINKS; i++) {
+        st = TIKU_FLPR_SHARED->link[i].conn_state;
+        if ((flpr_conn_posted & (1u << i)) != 0u && (st == 0u || st == 1u)) {
+            return 1;
+        }
+    }
+    return 0;
 }
 
 uint32_t tiku_flpr_arch_image_size(void)
@@ -977,13 +991,14 @@ int tiku_flpr_arch_conn_capture(const uint8_t *adv, uint32_t adv_len,
                                 tiku_flpr_conn_info_t *out)
 {
     volatile tiku_flpr_conn_t *in =
-        (volatile tiku_flpr_conn_t *)TIKU_FLPR_SHARED->a2f_buf;
+        (volatile tiku_flpr_conn_t *)TIKU_FLPR_SHARED->arg;
     uint32_t i, spin, st;
 
     if (!tiku_flpr_arch_running() || adv_len > sizeof(in->adv)) {
         return -1;
     }
-    TIKU_FLPR_SHARED->conn_state = 0u;
+    flpr_cmd_wait();
+    FLPR_L0->conn_state = 0u;
     flpr_radio_ns(1);                          /* RADIO+UARTE21 -> NonSecure */
     in->adv_len = adv_len;
     for (i = 0u; i < 6u; i++) {
@@ -993,14 +1008,13 @@ int tiku_flpr_arch_conn_capture(const uint8_t *adv, uint32_t adv_len,
         in->adv[i] = adv[i];
     }
     flpr_conn_set_scanrsp(in, rsp, rsp_len);
-    __asm__ volatile ("dsb 0xF" ::: "memory");
-    TIKU_FLPR_SHARED->cmd = TIKU_FLPR_CMD_CONN_ADV;
-    flpr_conn_posted = 1u;
+    flpr_cmd_go(TIKU_FLPR_CMD_CONN_ADV);
+    flpr_conn_posted |= (uint8_t)(1u << flpr_sel);
 
     /* Block until the FLPR connects (1) or gives up (2), or the spin bound
      * runs out; the watchdog is kicked meanwhile. */
     for (spin = 0u; spin < 400000000u; spin++) {
-        st = TIKU_FLPR_SHARED->conn_state;
+        st = FLPR_L0->conn_state;
         if (st == 1u || st == 2u) {
             break;
         }
@@ -1009,7 +1023,7 @@ int tiku_flpr_arch_conn_capture(const uint8_t *adv, uint32_t adv_len,
         }
     }
 
-    if (TIKU_FLPR_SHARED->conn_state != 1u) {
+    if (FLPR_L0->conn_state != 1u) {
         tiku_flpr_arch_conn_stop();            /* stop, reclaim secure       */
         return -2;
     }
@@ -1017,12 +1031,12 @@ int tiku_flpr_arch_conn_capture(const uint8_t *adv, uint32_t adv_len,
      * RADIO, so the radio stays non-secure here; conn_stop() flips it back
      * once the coprocessor has left its hold loop. */
     if (out != (tiku_flpr_conn_info_t *)0) {
-        out->aa       = TIKU_FLPR_SHARED->conn_aa;
-        out->crcinit  = TIKU_FLPR_SHARED->conn_crcinit;
-        out->interval = TIKU_FLPR_SHARED->conn_interval;
-        out->timeout  = TIKU_FLPR_SHARED->conn_timeout;
-        out->hop      = TIKU_FLPR_SHARED->conn_hop;
-        out->winsize  = TIKU_FLPR_SHARED->conn_winsize;
+        out->aa       = FLPR_L0->conn_aa;
+        out->crcinit  = FLPR_L0->conn_crcinit;
+        out->interval = FLPR_L0->conn_interval;
+        out->timeout  = FLPR_L0->conn_timeout;
+        out->hop      = FLPR_L0->conn_hop;
+        out->winsize  = FLPR_L0->conn_winsize;
     }
     return 0;
 }
@@ -1030,18 +1044,18 @@ int tiku_flpr_arch_conn_capture(const uint8_t *adv, uint32_t adv_len,
 /* 1 while the FLPR is holding a live link. */
 int tiku_flpr_arch_conn_active(void)
 {
-    return (TIKU_FLPR_SHARED->conn_state == 1u) ? 1 : 0;
+    return (FLPR_L0->conn_state == 1u) ? 1 : 0;
 }
 
 uint32_t tiku_flpr_arch_conn_state(void)
 {
-    return TIKU_FLPR_SHARED->conn_state;
+    return FLPR_L0->conn_state;
 }
 
 /* Connection events the FLPR has serviced (rising = link alive). */
 uint32_t tiku_flpr_arch_conn_events(void)
 {
-    return TIKU_FLPR_SHARED->conn_events;
+    return FLPR_L0->conn_events;
 }
 
 /* Peer and local address from the CONNECT_IND, for SMP f5/f6.  Copies InitA
@@ -1052,25 +1066,34 @@ uint8_t tiku_flpr_arch_conn_addrs(uint8_t inita[6], uint8_t adva[6])
     int i;
     for (i = 0; i < 6; i++) {
         if (inita != (uint8_t *)0) {
-            inita[i] = TIKU_FLPR_SHARED->conn_inita[i];
+            inita[i] = FLPR_L0->conn_inita[i];
         }
         if (adva != (uint8_t *)0) {
-            adva[i] = TIKU_FLPR_SHARED->conn_adva[i];
+            adva[i] = FLPR_L0->conn_adva[i];
         }
     }
-    return TIKU_FLPR_SHARED->conn_addr_types;
+    return FLPR_L0->conn_addr_types;
 }
 
 /* Last enc_req_seq a session key was derived for. */
-static uint32_t flpr_enc_serviced;
+/* What this core keeps for each link's encryption start: the request last
+ * serviced, and as the central the key, the start posted and the start
+ * whose key went out. */
+static struct {
+    uint32_t enc_serviced, cen_seq, cen_keyed;
+    uint8_t  cen_ltk[16];
+} flpr_per[TIKU_FLPR_LINKS];
+#define flpr_enc_serviced  (flpr_per[flpr_sel].enc_serviced)
+#define flpr_cen_seq       (flpr_per[flpr_sel].cen_seq)
+#define flpr_cen_keyed     (flpr_per[flpr_sel].cen_keyed)
+#define flpr_cen_ltk       (flpr_per[flpr_sel].cen_ltk)
 
 /* Service an LL_ENC_REQ the FLPR forwarded: generate SKDs and IVs, derive
  * SK = e(LTK, SKDm||SKDs) and IV = IVm||IVs, publish them, and release the
  * FLPR to send LL_ENC_RSP.  Returns 1 on the call that services a request. */
 int tiku_flpr_arch_enc_request(uint8_t rand[8], uint16_t *ediv)
 {
-    tiku_flpr_shared_t *sh = TIKU_FLPR_SHARED;
-    uint32_t req = sh->enc_req_seq;
+    uint32_t req = FLPR_L0->enc_req_seq;
     uint8_t  skds[8], ivs[4];
     int i;
 
@@ -1082,15 +1105,15 @@ int tiku_flpr_arch_enc_request(uint8_t rand[8], uint16_t *ediv)
     (void)tiku_trng_arch_read_bytes(skds, 8);
     (void)tiku_trng_arch_read_bytes(ivs, 4);
     for (i = 0; i < 8; i++) {
-        sh->enc_skds[i] = skds[i];
-        rand[i] = sh->enc_rand[i];
+        FLPR_L0->enc_skds[i] = skds[i];
+        rand[i] = FLPR_L0->enc_rand[i];
     }
     for (i = 0; i < 4; i++) {
-        sh->enc_ivs[i] = ivs[i];
+        FLPR_L0->enc_ivs[i] = ivs[i];
     }
-    *ediv = sh->enc_ediv;
+    *ediv = FLPR_L0->enc_ediv;
     __asm__ volatile ("dmb 0xF" ::: "memory");
-    sh->enc_rsp_seq = req;                       /* LL_ENC_RSP goes out      */
+    FLPR_L0->enc_rsp_seq = req;                       /* LL_ENC_RSP goes out      */
     return 1;
 }
 
@@ -1100,7 +1123,6 @@ int tiku_flpr_arch_enc_request(uint8_t rand[8], uint16_t *ediv)
  * way, from the SKDs and SKDm the shared page holds. */
 static void flpr_enc_derive(const uint8_t ltk[16])
 {
-    tiku_flpr_shared_t *sh = TIKU_FLPR_SHARED;
     uint8_t key[16], skd[16], sk[16];
     int i;
 
@@ -1108,46 +1130,40 @@ static void flpr_enc_derive(const uint8_t ltk[16])
         key[i] = ltk[15 - i];
     }
     for (i = 0; i < 8; i++) {
-        skd[i] = sh->enc_skds[7 - i];
-        skd[8 + i] = sh->enc_skdm[7 - i];
+        skd[i] = FLPR_L0->enc_skds[7 - i];
+        skd[8 + i] = FLPR_L0->enc_skdm[7 - i];
     }
     (void)tiku_crypto_arch_aes_ecb(0, key, 16u, skd, sk);
     for (i = 0; i < 16; i++) {
-        sh->enc_sk[i] = sk[i];
+        FLPR_L0->enc_sk[i] = sk[i];
     }
     for (i = 0; i < 4; i++) {
-        sh->enc_iv[i] = sh->enc_ivm[i];
-        sh->enc_iv[4 + i] = sh->enc_ivs[i];
+        FLPR_L0->enc_iv[i] = FLPR_L0->enc_ivm[i];
+        FLPR_L0->enc_iv[4 + i] = FLPR_L0->enc_ivs[i];
     }
-    sh->enc_key_status = 0u;
+    FLPR_L0->enc_key_status = 0u;
 }
 
 void tiku_flpr_arch_enc_key(const uint8_t ltk[16])
 {
-    tiku_flpr_shared_t *sh = TIKU_FLPR_SHARED;
-
     if (ltk == (const uint8_t *)0) {
-        sh->enc_key_status = 0x06u;              /* PIN or Key Missing       */
+        FLPR_L0->enc_key_status = 0x06u;              /* PIN or Key Missing       */
     } else {
         flpr_enc_derive(ltk);
     }
     __asm__ volatile ("dmb 0xF" ::: "memory");
-    sh->enc_key_seq = flpr_enc_serviced;         /* START_ENC_REQ, or REJECT */
+    FLPR_L0->enc_key_seq = flpr_enc_serviced;         /* START_ENC_REQ, or REJECT */
 }
 
 /* The central's start: the LTK waits here for the peripheral's SKDs. */
-static uint8_t  flpr_cen_ltk[16];
-static uint32_t flpr_cen_seq;                    /* the start posted         */
-static uint32_t flpr_cen_keyed;                  /* ... whose key went out   */
 
 int tiku_flpr_arch_enc_start(const uint8_t rand[8], uint16_t ediv,
                              const uint8_t ltk[16])
 {
-    tiku_flpr_shared_t *sh = TIKU_FLPR_SHARED;
     uint8_t skdm[8], ivm[4];
     int i;
 
-    if (!tiku_flpr_arch_conn_active() || sh->conn_role == 0u ||
+    if (!tiku_flpr_arch_conn_active() || FLPR_L0->conn_role == 0u ||
         ltk == (const uint8_t *)0) {
         return -1;
     }
@@ -1155,55 +1171,52 @@ int tiku_flpr_arch_enc_start(const uint8_t rand[8], uint16_t ediv,
     (void)tiku_trng_arch_read_bytes(skdm, 8);
     (void)tiku_trng_arch_read_bytes(ivm, 4);
     for (i = 0; i < 8; i++) {
-        sh->enc_rand[i] = rand[i];
-        sh->enc_skdm[i] = skdm[i];
+        FLPR_L0->enc_rand[i] = rand[i];
+        FLPR_L0->enc_skdm[i] = skdm[i];
     }
     for (i = 0; i < 4; i++) {
-        sh->enc_ivm[i] = ivm[i];
+        FLPR_L0->enc_ivm[i] = ivm[i];
     }
-    sh->enc_ediv = ediv;
-    sh->enc_fail = 0u;
+    FLPR_L0->enc_ediv = ediv;
+    FLPR_L0->enc_fail = 0u;
     memcpy(flpr_cen_ltk, ltk, 16u);
-    flpr_cen_seq = sh->enc_start_seq + 1u;
+    flpr_cen_seq = FLPR_L0->enc_start_seq + 1u;
     __asm__ volatile ("dmb 0xF" ::: "memory");
-    sh->enc_start_seq = flpr_cen_seq;            /* LL_ENC_REQ goes out      */
+    FLPR_L0->enc_start_seq = flpr_cen_seq;            /* LL_ENC_REQ goes out      */
     return 0;
 }
 
 int tiku_flpr_arch_enc_central_service(void)
 {
-    tiku_flpr_shared_t *sh = TIKU_FLPR_SHARED;
-
-    if (sh->conn_role == 0u || flpr_cen_seq == 0u ||
-        sh->enc_rsp_seq != flpr_cen_seq || flpr_cen_keyed == flpr_cen_seq) {
+    if (FLPR_L0->conn_role == 0u || flpr_cen_seq == 0u ||
+        FLPR_L0->enc_rsp_seq != flpr_cen_seq || flpr_cen_keyed == flpr_cen_seq) {
         return 0;                                /* no SKDs for this start   */
     }
     flpr_cen_keyed = flpr_cen_seq;
     flpr_enc_derive(flpr_cen_ltk);
     __asm__ volatile ("dmb 0xF" ::: "memory");
-    sh->enc_key_seq = flpr_cen_seq;              /* the FLPR takes the key   */
+    FLPR_L0->enc_key_seq = flpr_cen_seq;              /* the FLPR takes the key   */
     return 1;
 }
 
 uint32_t tiku_flpr_arch_enc_fail(void)
 {
-    tiku_flpr_shared_t *sh = TIKU_FLPR_SHARED;
-    uint32_t code = sh->enc_fail;
+    uint32_t code = FLPR_L0->enc_fail;
 
     if (code != 0u) {
-        sh->enc_fail = 0u;
+        FLPR_L0->enc_fail = 0u;
     }
     return code;
 }
 
 uint32_t tiku_flpr_arch_conn_role(void)
 {
-    return TIKU_FLPR_SHARED->conn_role;
+    return FLPR_L0->conn_role;
 }
 
 uint32_t tiku_flpr_arch_enc_on(void)
 {
-    return TIKU_FLPR_SHARED->enc_on;
+    return FLPR_L0->enc_on;
 }
 
 int tiku_flpr_arch_enc_service(const uint8_t ltk[16])
@@ -1223,7 +1236,7 @@ void tiku_flpr_arch_enc_sk(uint8_t sk[16])
 {
     int i;
     for (i = 0; i < 16; i++) {
-        sk[i] = TIKU_FLPR_SHARED->enc_sk[i];
+        sk[i] = FLPR_L0->enc_sk[i];
     }
 }
 
@@ -1232,14 +1245,14 @@ void tiku_flpr_arch_enc_iv(uint8_t iv[8])
 {
     int i;
     for (i = 0; i < 8; i++) {
-        iv[i] = TIKU_FLPR_SHARED->enc_iv[i];
+        iv[i] = FLPR_L0->enc_iv[i];
     }
 }
 
 /* Effective DLE max LL payload (0 until an LL_LENGTH_REQ is answered). */
 uint32_t tiku_flpr_arch_dle_max(void)
 {
-    return TIKU_FLPR_SHARED->dle_max;
+    return FLPR_L0->dle_max;
 }
 
 /* Current PHY (0 = 1M, 1 = 2M, 2 = Coded S8); @p at_evt gets the
@@ -1247,71 +1260,69 @@ uint32_t tiku_flpr_arch_dle_max(void)
 uint32_t tiku_flpr_arch_conn_phy(uint32_t *at_evt)
 {
     if (at_evt != (uint32_t *)0) {
-        *at_evt = TIKU_FLPR_SHARED->conn_phy_evt;
+        *at_evt = FLPR_L0->conn_phy_evt;
     }
-    return TIKU_FLPR_SHARED->conn_phy;
+    return FLPR_L0->conn_phy;
 }
 
 void tiku_flpr_arch_phy_request(uint32_t want)
 {
-    tiku_flpr_shared_t *sh = TIKU_FLPR_SHARED;
-
-    sh->phy_want = want & 0x07u;
+    FLPR_L0->phy_want = want & 0x07u;
     __asm__ volatile ("dmb 0xF" ::: "memory");
-    sh->phy_req_seq = sh->phy_req_seq + 1u;      /* the FLPR takes it next    */
+    FLPR_L0->phy_req_seq = FLPR_L0->phy_req_seq + 1u;      /* the FLPR takes it next    */
 }
 
 void tiku_flpr_arch_cu_request(uint32_t interval, uint32_t latency,
                                uint32_t timeout)
 {
-    tiku_flpr_shared_t *sh = TIKU_FLPR_SHARED;
-
-    sh->cu_want_interval = interval;
-    sh->cu_want_latency  = latency;
-    sh->cu_want_timeout  = timeout;
+    FLPR_L0->cu_want_interval = interval;
+    FLPR_L0->cu_want_latency  = latency;
+    FLPR_L0->cu_want_timeout  = timeout;
     __asm__ volatile ("dmb 0xF" ::: "memory");
-    sh->cu_req_seq = sh->cu_req_seq + 1u;        /* the FLPR takes it next    */
+    FLPR_L0->cu_req_seq = FLPR_L0->cu_req_seq + 1u;        /* the FLPR takes it next    */
 }
 
 uint32_t tiku_flpr_arch_cu_done(uint32_t *status)
 {
     if (status != (uint32_t *)0) {
-        *status = TIKU_FLPR_SHARED->cu_status;
+        *status = FLPR_L0->cu_status;
     }
-    return TIKU_FLPR_SHARED->cu_done_seq;
+    return FLPR_L0->cu_done_seq;
 }
 
 void tiku_flpr_arch_len_request(uint32_t octets)
 {
-    tiku_flpr_shared_t *sh = TIKU_FLPR_SHARED;
-
-    sh->len_want = octets;
+    FLPR_L0->len_want = octets;
     __asm__ volatile ("dmb 0xF" ::: "memory");
-    sh->len_req_seq = sh->len_req_seq + 1u;      /* the FLPR takes it next    */
+    FLPR_L0->len_req_seq = FLPR_L0->len_req_seq + 1u;      /* the FLPR takes it next    */
 }
 
 uint32_t tiku_flpr_arch_len_done(uint32_t *tx, uint32_t *rx)
 {
     if (tx != (uint32_t *)0) {
-        *tx = TIKU_FLPR_SHARED->len_tx;
+        *tx = FLPR_L0->len_tx;
     }
     if (rx != (uint32_t *)0) {
-        *rx = TIKU_FLPR_SHARED->len_rx;
+        *rx = FLPR_L0->len_rx;
     }
-    return TIKU_FLPR_SHARED->len_done_seq;
+    return FLPR_L0->len_done_seq;
 }
 
 void tiku_flpr_arch_phy_allow(uint32_t mask)
 {
-    TIKU_FLPR_SHARED->phy_allow = mask & 0x07u;
+    uint32_t i;
+
+    for (i = 0u; i < TIKU_FLPR_LINKS; i++) {
+        TIKU_FLPR_SHARED->link[i].phy_allow = mask & 0x07u;
+    }
 }
 
 uint32_t tiku_flpr_arch_phy_done(uint32_t *status)
 {
     if (status != (uint32_t *)0) {
-        *status = TIKU_FLPR_SHARED->phy_status;
+        *status = FLPR_L0->phy_status;
     }
-    return TIKU_FLPR_SHARED->phy_done_seq;
+    return FLPR_L0->phy_done_seq;
 }
 
 /* PHY-switch telemetry: RADIO->MODE read back at the switch (4 = 2M) and the
@@ -1322,13 +1333,13 @@ void tiku_flpr_arch_conn_phy_diag(uint32_t *mode, uint32_t *addr,
                                   uint32_t *crcok)
 {
     if (mode != (uint32_t *)0) {
-        *mode = TIKU_FLPR_SHARED->conn_phy_mode;
+        *mode = FLPR_L0->conn_phy_mode;
     }
     if (addr != (uint32_t *)0) {
-        *addr = TIKU_FLPR_SHARED->conn_phy_addr;
+        *addr = FLPR_L0->conn_phy_addr;
     }
     if (crcok != (uint32_t *)0) {
-        *crcok = TIKU_FLPR_SHARED->conn_phy_crcok;
+        *crcok = FLPR_L0->conn_phy_crcok;
     }
 }
 
@@ -1358,8 +1369,8 @@ uint32_t tiku_flpr_arch_adv_tifs(void)
 /* LL updates the FLPR applied at their Instant this connection. */
 uint32_t tiku_flpr_arch_conn_updates(uint32_t *chan_map, uint32_t *conn_upd)
 {
-    uint32_t cm = TIKU_FLPR_SHARED->conn_cm;
-    uint32_t cu = TIKU_FLPR_SHARED->conn_cu;
+    uint32_t cm = FLPR_L0->conn_cm;
+    uint32_t cu = FLPR_L0->conn_cu;
     if (chan_map != (uint32_t *)0) {
         *chan_map = cm;
     }
@@ -1372,57 +1383,95 @@ uint32_t tiku_flpr_arch_conn_updates(uint32_t *chan_map, uint32_t *conn_upd)
 /* The held link's parameters, as its CONNECT_IND set them. */
 void tiku_flpr_arch_conn_params(tiku_flpr_conn_params_t *out)
 {
-    const tiku_flpr_shared_t *sh = TIKU_FLPR_SHARED;
-
-    out->interval = sh->conn_interval;
-    out->latency  = sh->conn_latency;
-    out->timeout  = sh->conn_timeout;
-    out->sca      = sh->conn_sca;
+    out->interval = FLPR_L0->conn_interval;
+    out->latency  = FLPR_L0->conn_latency;
+    out->timeout  = FLPR_L0->conn_timeout;
+    out->sca      = FLPR_L0->conn_sca;
 }
 
 uint8_t tiku_flpr_arch_conn_reason(void)
 {
-    return TIKU_FLPR_SHARED->conn_reason;
+    return FLPR_L0->conn_reason;
 }
 
 void tiku_flpr_arch_conn_terminate(uint8_t reason)
 {
-    TIKU_FLPR_SHARED->conn_term = (reason != 0u) ? reason : 0x13u;
+    FLPR_L0->conn_term = (reason != 0u) ? reason : 0x13u;
 }
 
 /* Connection-event telemetry from the FLPR, and the CONNECT_IND's window. */
 void tiku_flpr_arch_conn_timing(tiku_flpr_conn_timing_t *out)
 {
-    const tiku_flpr_shared_t *sh = TIKU_FLPR_SHARED;
-
-    out->misses     = sh->conn_misses;
-    out->late_opens = sh->conn_late;
-    out->late_tx    = sh->conn_tx_late;
-    out->first      = sh->conn_first;
-    out->widen_us   = sh->conn_widen_us;
-    out->interval   = sh->conn_interval;
-    out->winoffset  = sh->conn_winoffset;
-    out->winsize    = sh->conn_winsize;
+    out->misses     = FLPR_L0->conn_misses;
+    out->late_opens = FLPR_L0->conn_late;
+    out->late_tx    = FLPR_L0->conn_tx_late;
+    out->first      = FLPR_L0->conn_first;
+    out->widen_us   = FLPR_L0->conn_widen_us;
+    out->interval   = FLPR_L0->conn_interval;
+    out->winoffset  = FLPR_L0->conn_winoffset;
+    out->winsize    = FLPR_L0->conn_winsize;
 }
 
-/* Ask the FLPR to stop advertising or leave its hold loop, wait for it,
- * then make the RADIO secure again.  The stop is sent while conn_state is 1,
- * or 0 on a running FLPR; otherwise only the security flip runs. */
+/** @brief Wait, with the firmware kept awake, until it has taken the last
+ *         command: the next one's argument may then be written. */
+static void flpr_cmd_wait(void)
+{
+    uint32_t spin;
+
+    for (spin = 0u; spin < 4000000u && TIKU_FLPR_SHARED->cmd != 0u; spin++) {
+        if ((spin & 0x3FFFu) == 0u) {
+            flpr_nap_end();
+            NRF_VPR00_NS->TASKS_TRIGGER[TIKU_FLPR_WAKE_TASK] = 1u;
+            tiku_watchdog_kick();
+        }
+    }
+}
+
+/**
+ * @brief Post command @p c for the selected link, and wake the firmware.
+ *
+ * It finds the firmware awake: a nap asked for after the command is
+ * refused, one under way is ended, and the task ends a WFI between two
+ * events.
+ */
+static void flpr_cmd_go(uint32_t c)
+{
+    TIKU_FLPR_SHARED->cmd_link = flpr_sel;
+    __asm__ volatile ("dsb 0xF" ::: "memory");
+    TIKU_FLPR_SHARED->cmd = c;
+    __asm__ volatile ("dsb 0xF" ::: "memory");
+    flpr_nap_end();
+    NRF_VPR00_NS->TASKS_TRIGGER[TIKU_FLPR_WAKE_TASK] = 1u;
+}
+
+uint8_t tiku_flpr_arch_link_select(uint8_t link)
+{
+    uint8_t was = flpr_sel;
+
+    if (link < TIKU_FLPR_LINKS) {
+        flpr_sel = link;
+    }
+    return was;
+}
+
+uint8_t tiku_flpr_arch_conn_rx_link(void)
+{
+    return (uint8_t)TIKU_FLPR_SHARED->f2a_link;
+}
+
+/* Ask the FLPR to end the selected link or its job and wait for it; the
+ * stop is sent while conn_state is 1, or 0 on a running FLPR.  The RADIO is
+ * made secure again once no link's job is left. */
 void tiku_flpr_arch_conn_stop(void)
 {
     uint32_t spin, st;
 
-    st = TIKU_FLPR_SHARED->conn_state;
+    st = FLPR_L0->conn_state;
     if (st == 1u || (st == 0u && tiku_flpr_arch_running())) {
-        /* The stop finds the firmware awake: a nap asked for after the
-         * command is refused, one under way is ended, and the task ends a
-         * WFI between two events. */
-        TIKU_FLPR_SHARED->cmd = TIKU_FLPR_CMD_CONN_STOP;
-        __asm__ volatile ("dsb 0xF" ::: "memory");
-        flpr_nap_end();
-        NRF_VPR00_NS->TASKS_TRIGGER[TIKU_FLPR_WAKE_TASK] = 1u;
+        flpr_cmd_wait();
+        flpr_cmd_go(TIKU_FLPR_CMD_CONN_STOP);
         for (spin = 0u; spin < 400000000u; spin++) {
-            st = TIKU_FLPR_SHARED->conn_state;
+            st = FLPR_L0->conn_state;
             if (st != 0u && st != 1u) {
                 break;                          /* off the radio             */
             }
@@ -1431,8 +1480,10 @@ void tiku_flpr_arch_conn_stop(void)
             }
         }
     }
-    flpr_conn_posted = 0u;
-    flpr_radio_ns(0);                          /* reclaim secure alias       */
+    flpr_conn_posted &= (uint8_t)~(1u << flpr_sel);
+    if (flpr_conn_posted == 0u) {
+        flpr_radio_ns(0);                      /* reclaim secure alias       */
+    }
 }
 
 /*---------------------------------------------------------------------------*/
@@ -1452,20 +1503,23 @@ int tiku_flpr_arch_conn_start(const uint8_t *adv, uint32_t adv_len,
                               const uint8_t *addr)
 {
     volatile tiku_flpr_conn_t *in =
-        (volatile tiku_flpr_conn_t *)TIKU_FLPR_SHARED->a2f_buf;
+        (volatile tiku_flpr_conn_t *)TIKU_FLPR_SHARED->arg;
     uint32_t i;
 
     if (!tiku_flpr_arch_running() || adv_len > sizeof(in->adv)) {
         return -1;
     }
-    TIKU_FLPR_SHARED->conn_state = 0u;
-    TIKU_FLPR_SHARED->conn_term = 0u;
-    TIKU_FLPR_SHARED->conn_reason = 0u;
-    TIKU_FLPR_SHARED->enc_on = 0u;
-    /* A fragment the last link left untaken is dropped: the slot starts
-     * free. */
-    flpr_nus_rx_seen = TIKU_FLPR_SHARED->f2a_seq;
-    TIKU_FLPR_SHARED->f2a_ack = flpr_nus_rx_seen;
+    flpr_cmd_wait();
+    FLPR_L0->conn_state = 0u;
+    FLPR_L0->conn_term = 0u;
+    FLPR_L0->conn_reason = 0u;
+    FLPR_L0->enc_on = 0u;
+    if (flpr_conn_posted == 0u) {
+        /* A fragment the last link left untaken is dropped: the mailbox
+         * starts free. */
+        flpr_nus_rx_seen = TIKU_FLPR_SHARED->f2a_seq;
+        TIKU_FLPR_SHARED->f2a_ack = flpr_nus_rx_seen;
+    }
     flpr_radio_ns(1);
     in->adv_len = adv_len;
     for (i = 0u; i < 6u; i++) {
@@ -1475,16 +1529,15 @@ int tiku_flpr_arch_conn_start(const uint8_t *adv, uint32_t adv_len,
         in->adv[i] = adv[i];
     }
     flpr_conn_set_scanrsp(in, rsp, rsp_len);
-    __asm__ volatile ("dsb 0xF" ::: "memory");
-    TIKU_FLPR_SHARED->cmd = TIKU_FLPR_CMD_CONN_ADV;
-    flpr_conn_posted = 1u;
+    flpr_cmd_go(TIKU_FLPR_CMD_CONN_ADV);
+    flpr_conn_posted |= (uint8_t)(1u << flpr_sel);
     return 0;
 }
 
 int tiku_flpr_arch_conn_init(const tiku_flpr_init_t *init)
 {
     volatile tiku_flpr_init_t *in =
-        (volatile tiku_flpr_init_t *)TIKU_FLPR_SHARED->a2f_buf;
+        (volatile tiku_flpr_init_t *)TIKU_FLPR_SHARED->arg;
     const uint8_t *src = (const uint8_t *)init;
     volatile uint8_t *dst = (volatile uint8_t *)in;
     uint32_t i;
@@ -1492,20 +1545,22 @@ int tiku_flpr_arch_conn_init(const tiku_flpr_init_t *init)
     if (!tiku_flpr_arch_running() || init == (const tiku_flpr_init_t *)0) {
         return -1;
     }
-    TIKU_FLPR_SHARED->conn_state = 0u;
-    TIKU_FLPR_SHARED->conn_term = 0u;
-    TIKU_FLPR_SHARED->conn_reason = 0u;
-    TIKU_FLPR_SHARED->enc_on = 0u;
-    TIKU_FLPR_SHARED->enc_fail = 0u;
-    flpr_nus_rx_seen = TIKU_FLPR_SHARED->f2a_seq;
-    TIKU_FLPR_SHARED->f2a_ack = flpr_nus_rx_seen;
+    flpr_cmd_wait();
+    FLPR_L0->conn_state = 0u;
+    FLPR_L0->conn_term = 0u;
+    FLPR_L0->conn_reason = 0u;
+    FLPR_L0->enc_on = 0u;
+    FLPR_L0->enc_fail = 0u;
+    if (flpr_conn_posted == 0u) {
+        flpr_nus_rx_seen = TIKU_FLPR_SHARED->f2a_seq;
+        TIKU_FLPR_SHARED->f2a_ack = flpr_nus_rx_seen;
+    }
     flpr_radio_ns(1);
     for (i = 0u; i < sizeof *init; i++) {
         dst[i] = src[i];
     }
-    __asm__ volatile ("dsb 0xF" ::: "memory");
-    TIKU_FLPR_SHARED->cmd = TIKU_FLPR_CMD_CONN_INIT;
-    flpr_conn_posted = 1u;
+    flpr_cmd_go(TIKU_FLPR_CMD_CONN_INIT);
+    flpr_conn_posted |= (uint8_t)(1u << flpr_sel);
     return 0;
 }
 
@@ -1513,7 +1568,7 @@ int tiku_flpr_arch_conn_init(const tiku_flpr_init_t *init)
  * the NUS CCCD. */
 int tiku_flpr_arch_conn_subscribed(void)
 {
-    return (TIKU_FLPR_SHARED->conn_sub != 0u) ? 1 : 0;
+    return (FLPR_L0->conn_sub != 0u) ? 1 : 0;
 }
 
 /* Peek: is a received L2CAP frame waiting (no consume)? */
@@ -1571,6 +1626,7 @@ int tiku_flpr_arch_conn_send(const uint8_t *buf, uint32_t len, uint8_t llid)
         sh->a2f_buf[i] = buf[i];
     }
     sh->a2f_len = len;
+    sh->a2f_link = flpr_sel;
     sh->a2f_llid = (llid == 1u) ? 1u : 2u;     /* default to start           */
     __asm__ volatile ("dsb 0xF" ::: "memory");
     sh->a2f_seq = sh->a2f_seq + 1u;

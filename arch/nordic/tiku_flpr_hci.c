@@ -64,9 +64,9 @@
 #define INIT_SCA                5u
 #define INIT_MS                 10000u
 
-/* The one link's handle, and the host's ACL buffers: a data PDU's payload
- * each, held here until the mailbox takes them. */
-#define HCI_HANDLE              0x0000u
+/* A link's handle is its slot, and the host's ACL buffers hold a data
+ * PDU's payload each until the mailbox takes them. */
+#define HCI_HANDLE              ((uint16_t)s_cur)
 #define ACL_LEN                 TIKU_FLPR_DLE_MAX_OCTETS
 #define ACL_BUFS                4u
 #define ACLQ_SLOTS              4u
@@ -88,8 +88,10 @@ static uint8_t  s_rxq_head, s_rxq_count;
 static uint8_t  s_txq[ACL_BUFS][ACL_LEN];
 static uint8_t  s_txq_len[ACL_BUFS];
 static uint8_t  s_txq_llid[ACL_BUFS];
+static uint8_t  s_txq_link[ACL_BUFS];   /* each one's link                */
 static volatile uint8_t s_txq_head, s_txq_count;
-static volatile uint8_t s_acl_done;     /* taken by the mailbox, unreported */
+/* Taken by the mailbox and not yet counted back to the host, a link. */
+static volatile uint8_t s_acl_done[TIKU_FLPR_LINKS];
 
 /* Received fragments, taken from the mailbox at the FLPR's doorbell and
  * held for recv().  The queues' indexes change in that interrupt: the
@@ -97,6 +99,7 @@ static volatile uint8_t s_acl_done;     /* taken by the mailbox, unreported */
 static uint8_t  s_aclq[ACLQ_SLOTS][ACL_LEN];
 static uint8_t  s_aclq_len[ACLQ_SLOTS];
 static uint8_t  s_aclq_llid[ACLQ_SLOTS];
+static uint8_t  s_aclq_link[ACLQ_SLOTS];
 static volatile uint8_t s_aclq_head, s_aclq_count;
 
 static uint8_t  s_up;                   /* registered, the FLPR running   */
@@ -110,13 +113,26 @@ static uint8_t  s_rsp_data[31];
 static uint8_t  s_rsp_len;
 static uint8_t  s_adv_on;               /* the host has advertising on    */
 static uint8_t  s_claimed;              /* the FLPR holds the radio       */
-static volatile uint8_t s_linked;       /* LE Connection Complete sent    */
-static uint8_t  s_initiating;           /* LE Create Connection in flight */
+/* A link's slot, the same index as the FLPR's; the code works on slot
+ * s_cur through the s_ names below, after slot_use(). */
+static struct {
+    volatile uint8_t linked;            /* LE Connection Complete sent    */
+    uint8_t  initiating;                /* LE Create Connection in flight */
+    uint8_t  advertising;               /* the advertiser's job is for it */
+    uint32_t enc_seen;                  /* the FLPR's encryption starts   */
+    uint32_t phy_seen;                  /* ... and its PHY updates        */
+    uint32_t len_seen;                  /* ... its data length changes    */
+    uint32_t cu_seen;                   /* ... its connection updates     */
+} s_slot[TIKU_FLPR_LINKS];
+static uint8_t  s_cur;
+#define s_linked       (s_slot[s_cur].linked)
+#define s_initiating   (s_slot[s_cur].initiating)
+#define s_advertising  (s_slot[s_cur].advertising)
+#define s_enc_seen     (s_slot[s_cur].enc_seen)
+#define s_phy_seen     (s_slot[s_cur].phy_seen)
+#define s_len_seen     (s_slot[s_cur].len_seen)
+#define s_cu_seen      (s_slot[s_cur].cu_seen)
 static uint8_t  s_flpr_ours;            /* power-on found the FLPR stopped */
-static uint32_t s_enc_seen;             /* the FLPR's encryption starts   */
-static uint32_t s_phy_seen;             /* ... and its PHY updates        */
-static uint32_t s_len_seen;             /* ... and its data length changes */
-static uint32_t s_cu_seen;              /* ... and its connection updates  */
 static uint8_t  s_len_default[4] = { 27u, 0u, 0x48u, 0x01u };  /* 27, 328 us */
 static uint8_t  s_scanning;             /* the observer runs for the host */
 static uint8_t  s_scan_sent;            /* its table's entries reported   */
@@ -189,7 +205,7 @@ cmd_status(uint16_t op, uint8_t status)
 
 /** @brief Number Of Completed Packets: @p n of the link's ACL sent on. */
 static void
-acl_completed(uint8_t n)
+acl_completed(uint8_t link, uint8_t n)
 {
     uint8_t e[8];
 
@@ -197,8 +213,8 @@ acl_completed(uint8_t n)
     e[1] = EVT_NUM_COMPLETED;
     e[2] = 5u;
     e[3] = 1u;                              /* one handle */
-    e[4] = (uint8_t)(HCI_HANDLE & 0xFFu);
-    e[5] = (uint8_t)(HCI_HANDLE >> 8);
+    e[4] = link;
+    e[5] = 0u;
     e[6] = n;
     e[7] = 0u;
     rxq_push(e, 8u);
@@ -458,6 +474,7 @@ enc_follow(void)
     if (!s_linked) {
         return;
     }
+    (void)tiku_flpr_arch_link_select(s_cur);
     (void)tiku_flpr_arch_enc_central_service();  /* the central's key */
     if ((i = (uint8_t)tiku_flpr_arch_enc_fail()) != 0u) {
         e[0] = HCI_EVT;                     /* the peripheral refused */
@@ -510,50 +527,143 @@ flpr_idle(void)
     }
 }
 
-/** @brief Give the radio back to the M33: the FLPR's job stopped and the
- *         FLPR parked, the arbiter released. */
+/** @brief Work on slot @p i, here and in the FLPR's driver. */
+static void
+slot_use(uint8_t i)
+{
+    s_cur = i;
+    (void)tiku_flpr_arch_link_select(i);
+}
+
+/** @brief A slot with no link and no job, or 0xFF. */
+static uint8_t
+slot_free(void)
+{
+    uint8_t i;
+
+    for (i = 0u; i < TIKU_FLPR_LINKS; i++) {
+        if (!s_slot[i].linked && !s_slot[i].initiating &&
+            !s_slot[i].advertising) {
+            return i;
+        }
+    }
+    return 0xFFu;
+}
+
+/** @brief 1 while a slot holds a link or a job. */
+static uint8_t
+slot_any(void)
+{
+    uint8_t i;
+
+    for (i = 0u; i < TIKU_FLPR_LINKS; i++) {
+        if (s_slot[i].linked || s_slot[i].initiating ||
+            s_slot[i].advertising) {
+            return 1u;
+        }
+    }
+    return 0u;
+}
+
+/** @brief The slot the advertiser's job (@p adv 1) or the initiator's is
+ *         for, or 0xFF. */
+static uint8_t
+slot_job(uint8_t adv)
+{
+    uint8_t i;
+
+    for (i = 0u; i < TIKU_FLPR_LINKS; i++) {
+        if (adv ? s_slot[i].advertising : s_slot[i].initiating) {
+            return i;
+        }
+    }
+    return 0xFFu;
+}
+
+/**
+ * @brief Take the radio for the FLPR's first job: the arbiter's claim, the
+ *        static link config, the clocks held, the FLPR out of its park.
+ * @return 0, or -1 when a beacon or a scan has the radio.
+ */
+static int
+radio_claim(void)
+{
+    if (!s_claimed) {
+        if (tiku_ble_adv_conn_claim() != 0) {
+            return -1;
+        }
+        s_claimed = 1u;
+        tiku_radio_arch_init();               /* static link config */
+        NRF_RADIO_S->TIFS = 150u;
+        tiku_radio_arch_constlat_hold(1);
+        (void)tiku_flpr_arch_start();         /* out of its park */
+    }
+    return 0;
+}
+
+/** @brief End the current slot's job or link in the FLPR and free the
+ *         slot; with no slot left, give the radio back to the M33 and park
+ *         the FLPR. */
 static void
 radio_release(void)
 {
     if (s_claimed) {
-        tiku_flpr_arch_conn_stop();           /* RADIO back to secure */
-        tiku_radio_arch_constlat_hold(0);
-        tiku_ble_adv_conn_release();
-        s_claimed = 0u;
-        flpr_idle();
+        (void)tiku_flpr_arch_link_select(s_cur);
+        tiku_flpr_arch_conn_stop();           /* RADIO secure after the last */
+        s_linked = 0u;
+        s_initiating = 0u;
+        s_advertising = 0u;
+        if (!slot_any()) {
+            tiku_radio_arch_constlat_hold(0);
+            tiku_ble_adv_conn_release();
+            s_claimed = 0u;
+            flpr_idle();
+        }
     }
 }
 
+/** @brief End every slot's job or link, with no report to the host. */
+static void
+slots_drop(void)
+{
+    uint8_t i;
+
+    for (i = 0u; i < TIKU_FLPR_LINKS; i++) {
+        if (s_slot[i].linked || s_slot[i].initiating ||
+            s_slot[i].advertising) {
+            slot_use(i);
+            radio_release();
+        }
+    }
+    slot_use(0u);
+}
+
 /**
- * @brief Hand the FLPR the host's connectable advertising: an ADV_IND and
- *        its SCAN_RSP from the random address the host set (TxAdd 1).
+ * @brief Hand the FLPR the host's connectable advertising for a free slot:
+ *        an ADV_IND and its SCAN_RSP from the random address the host set
+ *        (TxAdd 1).  It waits while the initiator's job runs.
  * @return ST_OK, or the HCI status saying why it did not start
  */
 static uint8_t
 adv_start(void)
 {
-    uint8_t adv[48], rsp[48], advlen, rsplen;
+    uint8_t adv[48], rsp[48], advlen, rsplen, i = slot_free();
 
-    if (s_claimed) {
-        return ST_OK;                         /* already the FLPR's */
+    if (slot_job(1u) != 0xFFu || slot_job(0u) != 0xFFu) {
+        return ST_OK;                         /* running, or after the job */
     }
-    if (tiku_ble_adv_conn_claim() != 0) {
-        return ST_DISALLOWED;                 /* a beacon or scan has it */
+    if (i == 0xFFu || radio_claim() != 0) {
+        return ST_DISALLOWED;                 /* no slot, or no radio */
     }
-    s_claimed = 1u;
+    slot_use(i);
     advlen = tiku_radio_arch_adv_build(adv, s_addr, s_adv_data, s_adv_len);
     adv[0] = (uint8_t)(s_own_type ? 0x40u : 0x00u);   /* ADV_IND, TxAdd */
     rsplen = tiku_radio_arch_scanrsp_build(rsp, s_addr, s_rsp_data,
                                            s_rsp_len);
     rsp[0] = (uint8_t)(s_own_type ? 0x44u : 0x04u);   /* SCAN_RSP */
-    tiku_radio_arch_init();                   /* static link config */
-    NRF_RADIO_S->TIFS = 150u;
-    tiku_radio_arch_constlat_hold(1);
-    (void)tiku_flpr_arch_start();             /* out of its park */
+    s_advertising = 1u;
     if (tiku_flpr_arch_conn_start(adv, advlen, rsp, rsplen, s_addr) != 0) {
-        tiku_radio_arch_constlat_hold(0);
-        tiku_ble_adv_conn_release();
-        s_claimed = 0u;
+        radio_release();
         return ST_UNSPECIFIED;
     }
     return ST_OK;
@@ -610,19 +720,26 @@ static uint8_t
 init_start(const uint8_t *p)
 {
     tiku_flpr_init_t in;
-    uint8_t b[3];
+    uint8_t b[3], i = slot_free(), adv = slot_job(1u);
 
-    if (s_linked || s_initiating) {
-        return ST_DISALLOWED;                 /* one link at a time */
+    if (i == 0xFFu || slot_job(0u) != 0xFFu) {
+        return ST_DISALLOWED;                 /* no slot, or one under way */
     }
     if (!s_own_type && (p[12] & 1u) == 0u) {
         return ST_UNSUPPORTED;                /* random address only */
     }
-    (void)scan_enable(0u);                    /* the radio is the FLPR's */
-    if (tiku_ble_adv_conn_claim() != 0) {
+    if (adv != 0xFFu) {
+        /* The FLPR runs one job at a time: the advertising waits. */
+        slot_use(adv);
+        tiku_flpr_arch_conn_stop();
+        s_advertising = 0u;
+    } else {
+        (void)scan_enable(0u);                /* the radio is the FLPR's */
+    }
+    if (radio_claim() != 0) {
         return ST_DISALLOWED;
     }
-    s_claimed = 1u;
+    slot_use(i);
     memset(&in, 0, sizeof in);
     memcpy(in.peer, &p[6], 6u);
     in.peer_type = (uint8_t)(p[5] & 1u);
@@ -643,17 +760,11 @@ init_start(const uint8_t *p)
     in.hop = INIT_HOP;
     in.sca = INIT_SCA;
     in.ms = INIT_MS;
-    tiku_radio_arch_init();                   /* static link config */
-    NRF_RADIO_S->TIFS = 150u;
-    tiku_radio_arch_constlat_hold(1);
-    (void)tiku_flpr_arch_start();             /* out of its park */
+    s_initiating = 1u;
     if (tiku_flpr_arch_conn_init(&in) != 0) {
-        tiku_radio_arch_constlat_hold(0);
-        tiku_ble_adv_conn_release();
-        s_claimed = 0u;
+        radio_release();
         return ST_UNSPECIFIED;
     }
-    s_initiating = 1u;
     return ST_OK;
 }
 
@@ -668,8 +779,7 @@ aclq_reset(void)
     s_aclq_count = 0u;
 }
 
-/** @brief The rest of the ACL, both ways, dropped with the link it was
- *         for. */
+/** @brief The ACL of every link dropped, both ways. */
 static void
 txq_clear(void)
 {
@@ -683,58 +793,78 @@ txq_clear(void)
  *        out while the queue has room, the host's in while the mailbox
  *        takes them.  The FLPR's doorbell calls it from its handler; the
  *        transport calls it with interrupts masked.
+ *
+ * A fragment of a link not yet reported up waits in the mailbox; one the
+ * host queued for a link that has gone is dropped.
  */
 static void
 mailbox_serve(void)
 {
-    if (!s_linked) {
-        return;
-    }
     while (s_aclq_count < ACLQ_SLOTS && tiku_flpr_arch_conn_rx_ready()) {
         uint8_t at = (uint8_t)((s_aclq_head + s_aclq_count) % ACLQ_SLOTS);
-        uint8_t llid = 2u;
-        int n = tiku_flpr_arch_conn_recv(s_aclq[at], ACL_LEN, &llid);
+        uint8_t link = tiku_flpr_arch_conn_rx_link(), llid = 2u;
+        int n;
 
+        if (link >= TIKU_FLPR_LINKS || !s_slot[link].linked) {
+            break;
+        }
+        n = tiku_flpr_arch_conn_recv(s_aclq[at], ACL_LEN, &llid);
         if (n <= 0) {
             break;
         }
         s_aclq_len[at] = (uint8_t)n;
         s_aclq_llid[at] = llid;
+        s_aclq_link[at] = link;
         s_aclq_count++;
     }
     while (s_txq_count > 0u) {
-        int rc = tiku_flpr_arch_conn_send(s_txq[s_txq_head],
+        uint8_t link = s_txq_link[s_txq_head], was;
+        int rc = -1;
+
+        if (s_slot[link].linked) {
+            was = tiku_flpr_arch_link_select(link);
+            rc = tiku_flpr_arch_conn_send(s_txq[s_txq_head],
                                           s_txq_len[s_txq_head],
                                           s_txq_llid[s_txq_head]);
-        if (rc == -2) {
-            break;                            /* the slot is still full */
+            (void)tiku_flpr_arch_link_select(was);
+            if (rc == -2) {
+                break;                        /* the slot is still full */
+            }
         }
         s_txq_head = (uint8_t)((s_txq_head + 1u) % ACL_BUFS);
         s_txq_count--;
-        if (rc < 0) {
-            aclq_reset();                     /* the link has gone */
-            break;
+        if (rc >= 0) {
+            s_acl_done[link]++;
         }
-        s_acl_done++;
     }
 }
 
+/** @brief Drop the fragment waiting in the mailbox when it is for the
+ *         current slot, whose link has ended. */
+static void
+mailbox_drop(void)
+{
+    uint8_t scrap[ACL_LEN], llid;
+
+    tiku_atomic_enter();
+    if (tiku_flpr_arch_conn_rx_ready() &&
+        tiku_flpr_arch_conn_rx_link() == s_cur) {
+        (void)tiku_flpr_arch_conn_recv(scrap, sizeof scrap, &llid);
+    }
+    tiku_atomic_exit();
+}
+
 /**
- * @brief Follow the FLPR's job: a central taken is LE Connection Complete,
- *        the link's end Disconnection Complete, and an advertise that gave
- *        up starts again while the host still advertises.
+ * @brief Follow the FLPR's job in the current slot: a link made is LE
+ *        Connection Complete, its end Disconnection Complete, a connect
+ *        that found no peer its failure.
  */
 static void
-link_follow(void)
+slot_follow(void)
 {
-    uint32_t st;
+    uint32_t st = tiku_flpr_arch_conn_state();
 
-    if (!s_claimed) {
-        return;
-    }
-    st = tiku_flpr_arch_conn_state();
     if (st == 1u && !s_linked) {
-        s_linked = 1u;
         s_enc_seen = 0u;
         s_phy_seen = tiku_flpr_arch_phy_done((uint32_t *)0);
         s_len_seen = tiku_flpr_arch_len_done((uint32_t *)0, (uint32_t *)0);
@@ -742,8 +872,10 @@ link_follow(void)
         if (s_initiating) {
             s_initiating = 0u;
         } else {
+            s_advertising = 0u;
             s_adv_on = 0u;                    /* a connection ends ADV_IND */
         }
+        s_linked = 1u;
         link_up_event();
     } else if (st == 1u && s_linked) {
         uint32_t status;
@@ -764,18 +896,36 @@ link_follow(void)
             cu_event((uint8_t)status);
         }
     } else if (st == 2u || st == 3u) {
+        mailbox_drop();
         if (s_linked) {
             s_linked = 0u;
-            txq_clear();
             link_down_event(tiku_flpr_arch_conn_reason());
         } else if (s_initiating) {
             s_initiating = 0u;                /* the peer was not heard */
             link_failed_event(ST_NOT_ESTABLISHED);
         }
         radio_release();
-        if (s_adv_on) {
-            (void)adv_start();
+    }
+}
+
+/**
+ * @brief Follow every slot's job, and start the host's advertising again
+ *        where it gave up or waited for the initiator.
+ */
+static void
+link_follow(void)
+{
+    uint8_t i;
+
+    for (i = 0u; s_claimed && i < TIKU_FLPR_LINKS; i++) {
+        if (s_slot[i].linked || s_slot[i].initiating ||
+            s_slot[i].advertising) {
+            slot_use(i);
+            slot_follow();
         }
+    }
+    if (s_adv_on) {
+        (void)adv_start();
     }
 }
 
@@ -784,15 +934,19 @@ link_follow(void)
 static void
 acl_drain(void)
 {
-    uint8_t done;
+    uint8_t done[TIKU_FLPR_LINKS], i;
 
     tiku_atomic_enter();
     mailbox_serve();
-    done = s_acl_done;
-    s_acl_done = 0u;
+    for (i = 0u; i < TIKU_FLPR_LINKS; i++) {
+        done[i] = s_acl_done[i];
+        s_acl_done[i] = 0u;
+    }
     tiku_atomic_exit();
-    if (done != 0u) {
-        acl_completed(done);
+    for (i = 0u; i < TIKU_FLPR_LINKS; i++) {
+        if (done[i] != 0u) {
+            acl_completed(i, done[i]);
+        }
     }
 }
 
@@ -827,7 +981,8 @@ adv_enable(uint8_t on)
 {
     if (!on) {
         s_adv_on = 0u;
-        if (!s_linked) {
+        if (slot_job(1u) != 0xFFu) {
+            slot_use(slot_job(1u));
             radio_release();
         }
         return ST_OK;
@@ -835,8 +990,8 @@ adv_enable(uint8_t on)
     if (s_adv_type != 0x00u || !s_own_type) {
         return ST_UNSUPPORTED;                /* ADV_IND, random address */
     }
-    if (s_linked) {
-        return ST_DISALLOWED;                 /* one link at a time */
+    if (slot_free() == 0xFFu) {
+        return ST_DISALLOWED;                 /* every slot holds a link */
     }
     s_adv_on = 1u;
     if (adv_start() != ST_OK) {
@@ -853,13 +1008,20 @@ command(uint16_t op, const uint8_t *p, uint8_t n)
 {
     uint8_t r[12];
 
+    /* A command that names a link works on its slot; for a handle that is
+     * no slot the case below finds its own handle check failing. */
+    if (n >= 2u && (op == 0x0406u || op == 0x2013u || op == 0x2019u ||
+                    op == 0x201Au || op == 0x201Bu || op == 0x2022u ||
+                    op == 0x2030u || op == 0x2032u)) {
+        uint16_t h = (uint16_t)(p[0] | ((uint16_t)(p[1] & 0x0Fu) << 8));
+
+        slot_use((h < TIKU_FLPR_LINKS) ? (uint8_t)h : s_cur);
+    }
     switch (op) {
     case 0x0C03u:                             /* Reset */
         s_adv_on = 0u;
-        s_linked = 0u;
-        s_initiating = 0u;
         txq_clear();
-        radio_release();
+        slots_drop();
         (void)scan_enable(0u);
         cmd_done(op, ST_OK);
         return;
@@ -965,11 +1127,11 @@ command(uint16_t op, const uint8_t *p, uint8_t n)
         cmd_status(op, init_start(p));
         return;
     case 0x200Eu:                             /* LE Create Connection Cancel */
-        if (!s_initiating) {
+        if (slot_job(0u) == 0xFFu) {
             cmd_done(op, ST_DISALLOWED);
             return;
         }
-        s_initiating = 0u;
+        slot_use(slot_job(0u));
         radio_release();
         cmd_done(op, ST_OK);
         link_failed_event(ST_UNKNOWN_CONN);
@@ -1135,16 +1297,17 @@ acl_from_host(const uint8_t *pkt, uint16_t len)
     uint16_t hdr = (uint16_t)(pkt[1] | ((uint16_t)pkt[2] << 8));
     uint16_t dlen = (uint16_t)(pkt[3] | ((uint16_t)pkt[4] << 8));
     uint8_t  pb = (uint8_t)((hdr >> 12) & 0x03u);
+    uint16_t h = (uint16_t)(hdr & 0x0FFFu);
     uint8_t  at;
 
-    if ((hdr & 0x0FFFu) != HCI_HANDLE || dlen > ACL_LEN ||
-        (uint16_t)(5u + dlen) > len || s_txq_count >= ACL_BUFS ||
-        !s_linked) {
+    if (h >= TIKU_FLPR_LINKS || !s_slot[h].linked || dlen > ACL_LEN ||
+        (uint16_t)(5u + dlen) > len || s_txq_count >= ACL_BUFS) {
         return -1;
     }
     tiku_atomic_enter();
     at = (uint8_t)((s_txq_head + s_txq_count) % ACL_BUFS);
     memcpy(s_txq[at], &pkt[5], dlen);
+    s_txq_link[at] = (uint8_t)h;
     s_txq_len[at] = (uint8_t)dlen;
     s_txq_llid[at] = (pb == 0x01u) ? 1u : 2u;   /* continuation : start */
     s_txq_count++;
@@ -1186,7 +1349,7 @@ hci_send(const uint8_t *pkt, uint16_t len)
 static int
 hci_recv(uint8_t *out, uint16_t out_max)
 {
-    uint8_t llid;
+    uint8_t llid, link;
     int     n;
 
     if (out == (uint8_t *)0 || out_max < 5u) {
@@ -1196,7 +1359,12 @@ hci_recv(uint8_t *out, uint16_t out_max)
         return 0;
     }
     link_follow();
-    enc_follow();
+    for (link = 0u; link < TIKU_FLPR_LINKS; link++) {
+        if (s_slot[link].linked) {
+            slot_use(link);
+            enc_follow();
+        }
+    }
     acl_drain();
     scan_follow();
     if (s_rxq_count > 0u) {
@@ -1218,16 +1386,19 @@ hci_recv(uint8_t *out, uint16_t out_max)
         return TIKU_DRV_ERR_INVALID;          /* stays for a larger buffer */
     }
     llid = s_aclq_llid[s_aclq_head];
+    link = s_aclq_link[s_aclq_head];
     memcpy(&out[5], s_aclq[s_aclq_head], (size_t)n);
     tiku_atomic_enter();
     s_aclq_head = (uint8_t)((s_aclq_head + 1u) % ACLQ_SLOTS);
     s_aclq_count--;
     mailbox_serve();                          /* room for one that waited */
     tiku_atomic_exit();
+    if (!s_slot[link].linked) {
+        return 0;                             /* its link has gone */
+    }
     out[0] = HCI_ACL;
-    out[1] = (uint8_t)(HCI_HANDLE & 0xFFu);
-    out[2] = (uint8_t)(((HCI_HANDLE >> 8) & 0x0Fu) |
-                       ((llid == 2u) ? 0x20u : 0x10u));   /* PB 10 : 01 */
+    out[1] = link;
+    out[2] = (uint8_t)((llid == 2u) ? 0x20u : 0x10u);   /* PB 10 : 01 */
     out[3] = (uint8_t)n;
     out[4] = 0u;
     return 5 + n;
@@ -1264,10 +1435,8 @@ tiku_bt_controller_power(uint8_t on)
             tiku_bt_shutdown();
             (void)scan_enable(0u);
             s_adv_on = 0u;
-            s_linked = 0u;
-            s_initiating = 0u;
             txq_clear();
-            radio_release();
+            slots_drop();
             flpr_idle();
             s_flpr_ours = 0u;
             s_rxq_count = 0u;
@@ -1288,7 +1457,9 @@ tiku_bt_controller_power(uint8_t on)
     s_rxq_head = 0u;
     s_rxq_count = 0u;
     txq_clear();
-    s_acl_done = 0u;
+    memset(s_slot, 0, sizeof s_slot);
+    memset((void *)s_acl_done, 0, sizeof s_acl_done);
+    slot_use(0u);
     tiku_flpr_arch_bell_set(mailbox_serve);
     s_up = 1u;
     (void)tiku_bt_register_transport(&flpr_hci_transport);
