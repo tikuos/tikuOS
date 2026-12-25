@@ -41,6 +41,8 @@ typedef struct {
     uint8_t addr[6];                    /**< AdvA, little-endian (on-air)   */
     int8_t  rssi;                       /**< Strongest RSSI seen, dBm       */
     uint8_t adv_type;                   /**< PDU type (0/1/2/4/6)           */
+    uint8_t addr_random;                /**< 1: AdvA is a random address,   */
+                                        /**< 0: a public one (TxAdd)        */
     char    name[TIKU_BLE_ADV_NAME_CAP + 1]; /**< Local name, "" if absent  */
 } tiku_ble_adv_report_t;
 

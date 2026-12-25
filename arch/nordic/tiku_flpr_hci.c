@@ -334,8 +334,8 @@ link_down_event(uint8_t reason)
 
 /**
  * @brief LE Advertising Report for one device the observer heard: its
- *        name as the AD data, the only field the observer keeps, and an
- *        address taken as random when its top bits say random static.
+ *        name as the AD data, the only field the observer keeps, and the
+ *        address type its PDU gave.
  */
 static void
 scan_report(const tiku_ble_adv_report_t *r)
@@ -354,7 +354,7 @@ scan_report(const tiku_ble_adv_report_t *r)
     e[3] = LE_ADV_REPORT;
     e[4] = 1u;                              /* one report */
     e[5] = (r->adv_type < 7u) ? kind[r->adv_type] : 0x00u;
-    e[6] = ((r->addr[5] & 0xC0u) == 0xC0u) ? 1u : 0u;
+    e[6] = (r->addr_random != 0u) ? 1u : 0u;
     memcpy(&e[7], r->addr, 6u);             /* e[7..12] */
     at = 13u;
     if (nl != 0u) {

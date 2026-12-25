@@ -368,7 +368,6 @@ static void adv_report(uint8_t evt_type, uint8_t addr_type,
     char name[TIKU_BLE_ADV_NAME_CAP + 1];
     uint8_t i;
 
-    (void)addr_type;
     if (ctx == (struct scan_ctx *)0 ||
         ctx->out == (tiku_ble_adv_report_t *)0 || ctx->max == 0u) {
         scan_drop_ctx++;
@@ -404,6 +403,8 @@ static void adv_report(uint8_t evt_type, uint8_t addr_type,
         memcpy(slot->addr, addr, 6u);
         slot->rssi = rssi;
         slot->adv_type = pdu_type[evt_type];
+        /* HCI: 0 public, 1 random, 2 and 3 their resolved identities. */
+        slot->addr_random = (uint8_t)(addr_type & 1u);
         slot->name[0] = '\0';
     } else if (rssi > slot->rssi) {
         slot->rssi = rssi;

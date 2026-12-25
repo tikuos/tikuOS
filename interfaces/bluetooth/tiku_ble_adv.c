@@ -582,6 +582,7 @@ static void scan_cb(const uint8_t *buf, uint8_t len, int8_t rssi, void *ud)
         memcpy(slot->addr, adva, 6u);
         slot->rssi = rssi;
         slot->adv_type = type;
+        slot->addr_random = (uint8_t)((buf[0] >> 6) & 1u);     /* TxAdd */
         slot->name[0] = '\0';
     } else if (rssi > slot->rssi) {
         slot->rssi = rssi;
