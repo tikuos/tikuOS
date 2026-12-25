@@ -56,13 +56,13 @@ MEMORY
      * the top 12 KB is reserved (MDK NRF_MEMORY_FLASH_SIZE, and nrfx's own
      * linker script), and an access past 0x17CFFF bus-faults. */
     RRAM (rx)  : ORIGIN = 0x00000000, LENGTH = 0x17D000
-    /* App SRAM is 232 KB of the 256 KB part: the top 24 KB
-     * (0x2003A000..0x2003FFFF) is the FLPR coprocessor carve -- RISC-V
+    /* App SRAM is 228 KB of the 256 KB part: the top 28 KB
+     * (0x20039000..0x2003FFFF) is the FLPR coprocessor carve -- RISC-V
      * code, stack and the shared IPC page.  The length must match
      * TIKU_FLPR_RAM_* in arch/nordic/flpr/tiku_flpr_ipc.h.  Every build
      * reserves the carve, so the image layout does not change with
      * TIKU_FLPR_ENABLE. */
-    SRAM (rwx) : ORIGIN = 0x20000000, LENGTH = 0x3A000
+    SRAM (rwx) : ORIGIN = 0x20000000, LENGTH = 0x39000
 }
 
 /* Region bounds: __flash_* is the RRAM, __sram_* the app SRAM. */

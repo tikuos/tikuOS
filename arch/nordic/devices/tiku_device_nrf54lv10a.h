@@ -106,14 +106,14 @@
 #define TIKU_DEVICE_RAM_SIZE        (192UL * 1024UL)
 
 /**
- * @brief App-usable SRAM: the part less its top 28 KB, the 24 KB FLPR (VPR
- *        RISC-V) coprocessor carve at 0x20029000 and the 4 KB at 0x2002F000
+ * @brief App-usable SRAM: the part less its top 32 KB, the 28 KB FLPR (VPR
+ *        RISC-V) coprocessor carve at 0x20028000 and the 4 KB at 0x2002F000
  *        holding the MPC-covered span.
  *
  * Every build reserves both, and memory reports use this figure.  It must
  * equal LENGTH(SRAM) in nrf54lv10a.ld.
  */
-#define TIKU_DEVICE_RAM_USABLE      (164UL * 1024UL)
+#define TIKU_DEVICE_RAM_USABLE      (160UL * 1024UL)
 #define TIKU_DEVICE_RAM_START       0x20000000UL
 
 /**

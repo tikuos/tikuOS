@@ -19,7 +19,7 @@
  *   RRAM  : ~2 MB non-volatile, write-in-place, at 0x00000000
  *   SRAM  : 512 KB at 0x20000000 (RAM 256 KB + RAM2 256 KB, contiguous)
  *
- * The FLPR SRAM carve is the top 24 KB of the lower bank, at the same
+ * The FLPR SRAM carve is the top 28 KB of the lower bank, at the same
  * address on every Nordic part.  The top of RRAM holds the carved NVM region
  * and the 16 KB persist partition, as on the nRF54L15.
  *
@@ -52,12 +52,12 @@ MEMORY
      * (at the top) live in the lower bank, as in Nordic's nrf_common.ld,
      * which declares the upper bank as a separate region.
      *
-     * App SRAM is 232 KB of the lower bank: the top 24 KB (0x2003A000..
+     * App SRAM is 228 KB of the lower bank: the top 28 KB (0x20039000..
      * 0x2003FFFF) is the FLPR (VPR RISC-V) coprocessor carve -- code, stack
      * and the shared IPC page; the length must match TIKU_FLPR_RAM_* in
      * arch/nordic/flpr/tiku_flpr_ipc.h.  Every build reserves the carve, so
      * the image layout does not change with TIKU_FLPR_ENABLE. */
-    SRAM (rwx) : ORIGIN = 0x20000000, LENGTH = 0x3A000
+    SRAM (rwx) : ORIGIN = 0x20000000, LENGTH = 0x39000
     /* RAM2 holds the .ram2 statics and the SRAM tier.  The top of the bank
      * is not fully backed on the DK's nRF54LM20B: CPU writes from 0x2007FF00
      * up bus-fault, although the MDK gives the bank the full 0x40000.  The

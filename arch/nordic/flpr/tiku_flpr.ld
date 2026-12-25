@@ -7,7 +7,7 @@
  *
  * tiku_flpr.ld - FLPR (VPR RISC-V) linker script for every nRF54L part.
  *
- * Links the coprocessor image at the base of its 24 KB SRAM carve.  The M33
+ * Links the coprocessor image at the base of its 28 KB SRAM carve.  The M33
  * loader copies the whole binary there, so VMA == LMA and .data has no load
  * copy.
  *
@@ -19,18 +19,18 @@
  * stack grows down from just below it.  The geometry must match
  * TIKU_FLPR_RAM_* in tiku_flpr_ipc.h and the SRAM LENGTH in the app-core
  * scripts (nrf54l15.ld, nrf54lm20a.ld, nrf54lv10a.ld).  The carve is at
- * 0x2003A000 unless the Makefile passes __tiku_flpr_base_override (0x20029000
+ * 0x20039000 unless the Makefile passes __tiku_flpr_base_override (0x20028000
  * on the nRF54LV10A and nRF54L10).
  */
 
 __tiku_flpr_base = DEFINED(__tiku_flpr_base_override)
-                   ? __tiku_flpr_base_override : 0x2003A000;
+                   ? __tiku_flpr_base_override : 0x20039000;
 
 ENTRY(_start)
 
 SECTIONS
 {
-    /* 24 KB carve minus the 2 KB shared page at the top. */
+    /* 28 KB carve minus the 2 KB shared page at the top. */
     . = __tiku_flpr_base;
 
     .text :
@@ -62,7 +62,7 @@ SECTIONS
 
     /* Stack: everything left in the carve, top-anchored just under the
      * shared page. */
-    __stack_top = __tiku_flpr_base + 0x5800;
+    __stack_top = __tiku_flpr_base + 0x6800;
 
     ASSERT(__bss_end <= __stack_top - 0x400,
            "FLPR image + 1 KB stack floor overflows the carve")

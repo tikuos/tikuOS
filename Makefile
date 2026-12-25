@@ -1323,14 +1323,16 @@ CFLAGS += -ffunction-sections -fdata-sections -fno-common
 # guard.  TIKU_TIER_SRAM_MIN is the guaranteed minimum.  It must cover
 # BASIC_ARENA_BYTES (basic/tiku_basic_arena.inl), which grows by
 # 148 bytes per program line; the LM20 has 1400 lines, the L15 256, and the
-# LV10A and L10 120.  The floor does not change with TIKU_THREADS_ENABLE: thread
-# stacks and TLS state are .bss and stack, not tier allocations.
+# LV10A and L10 120, or 76 beside the FLPR's Bluetooth host.  The floor does
+# not change with TIKU_THREADS_ENABLE: thread stacks and TLS state are .bss
+# and stack, not tier allocations.
 ifeq ($(TIKU_SHELL_BASIC_ENABLE),1)
 ifneq (,$(filter nrf54lm20a nrf54lm20b,$(MCU)))
 TIKU_TIER_SRAM_MIN ?= 253952
 else ifneq (,$(filter nrf54lv10a nrf54l10,$(MCU)))
-# LV10A and L10: 68 KB, in the 164 KB of app SRAM below the FLPR carve.
-TIKU_TIER_SRAM_MIN ?= 69632
+# LV10A and L10: 68 KB, in the 160 KB of app SRAM below the FLPR carve;
+# 62 KB where the FLPR's Bluetooth host takes its share of that SRAM.
+TIKU_TIER_SRAM_MIN ?= $(if $(filter 1,$(TIKU_DRV_BLE_FLPR_ENABLE)),63488,69632)
 else
 # L15: 92 KB.  The primary bank also holds the reservation table
 # (TIKU_MEM_MAX_RESERVATIONS records, a static), and a 96 KB floor leaves no
@@ -2134,10 +2136,10 @@ CFLAGS += -DTIKU_RADIO_KICK_UARTE=$(TIKU_RADIO_KICK_UARTE)
 endif
 ifeq ($(TIKU_FLPR_ENABLE),1)
 # Every nordic part has the same VPR00 (FLPR) core: base 0x5004C000, IRQ 76,
-# MPC00 at 0x50041000, the same SPU10/SPU20 slots.  Its memory is a 24 KB
-# SRAM carve: the top of the lower bank (0x2003A000-0x2003FFFF) on the
+# MPC00 at 0x50041000, the same SPU10/SPU20 slots.  Its memory is a 28 KB
+# SRAM carve: the top of the lower bank (0x20039000-0x2003FFFF) on the
 # nRF54L15 and nRF54LM20A/B, whose RAM2 tier is outside it, and
-# 0x20029000-0x2002EFFF on the nRF54LV10A and nRF54L10, whose SRAM ends at
+# 0x20028000-0x2002EFFF on the nRF54LV10A and nRF54L10, whose SRAM ends at
 # 0x20030000.
 # tiku_flpr_ipc.h picks the base by device; FLPR_LDFLAGS hands the same base
 # to tiku_flpr.ld.  Each part's app linker script reserves the carve in
@@ -2168,7 +2170,7 @@ FLPR_CFLAGS  += -DTIKU_RADIO_KICK_UARTE=$(TIKU_RADIO_KICK_UARTE)
 endif
 FLPR_LDFLAGS  =
 ifneq (,$(filter nrf54lv10a nrf54l10,$(MCU)))
-FLPR_LDFLAGS += -Wl,--defsym=__tiku_flpr_base_override=0x20029000
+FLPR_LDFLAGS += -Wl,--defsym=__tiku_flpr_base_override=0x20028000
 endif
 FLPR_OBJS     = $(FLPR_BUILD)/tiku_flpr_crt0.o $(FLPR_BUILD)/tiku_flpr_main.o
 TIKU_FLPR_IMG_O = $(FLPR_BUILD)/tiku_flpr_img.o
