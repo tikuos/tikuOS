@@ -584,6 +584,14 @@ static void radio_scan_arm(void)
      * end-of-packet for BLE; ADDRESS latches an RSSI sample. */
     RADIO->SHORTS = (1u << 0) | (1u << 4) | (1u << 18) | (1u << 19);
     scan_active = 1u;
+    /* The radio's last use left DISABLED set, and a link that ended on a
+     * good packet left CRCOK: with the interrupt enabled on them the ISR
+     * would run at once and queue scan_rxbuf, the last scan's last packet,
+     * as this scan's first. */
+    RADIO->EVENTS_DISABLED = 0u;
+    RADIO->EVENTS_ADDRESS  = 0u;
+    RADIO->EVENTS_CRCOK    = 0u;
+    (void)RADIO->EVENTS_DISABLED;
     RADIO->INTENSET00 = RADIO_INTEN00_DISABLED;
     tiku_nordic_nvic_set_priority(TIKU_NORDIC_IRQ_RADIO, 4u);
     tiku_nordic_nvic_clear_pending(TIKU_NORDIC_IRQ_RADIO);
