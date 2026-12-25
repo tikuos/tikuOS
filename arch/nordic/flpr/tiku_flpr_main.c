@@ -549,18 +549,20 @@ static void fll_reply_ctrl(uint8_t op, const uint8_t *d, uint8_t dl)
     }
 }
 
-/** @brief Build the outgoing PDU (pending, else empty) with current SN/NESN. */
-static uint8_t fll_build_tx(uint8_t *out)
+/** @brief Build the outgoing PDU (pending, else empty) with current SN/NESN.
+ *  @return Its bytes with the three of the header: 258 at most, a
+ *          251-octet payload with its MIC. */
+static uint16_t fll_build_tx(uint8_t *out)
 {
-    uint8_t i;
+    uint16_t i, n = (uint16_t)(3u + fll_tx_len);
     if (fll_tx_len != 0u) {
-        for (i = 0u; i < 3u + fll_tx_len; i++) {
+        for (i = 0u; i < n; i++) {
             out[i] = fll_tx[i];
         }
         out[0] = (uint8_t)((fll_tx_llid & 0x03u) |
                            (fll_nesn << 2) | (fll_sn << 3));
         out[2] = out[3];
-        return (uint8_t)(3u + fll_tx_len);
+        return n;
     }
     out[0] = (uint8_t)(0x01u | (fll_nesn << 2) | (fll_sn << 3));
     out[1] = 0u;
