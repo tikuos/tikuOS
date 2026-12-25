@@ -1230,8 +1230,8 @@ command(uint16_t op, const uint8_t *p, uint8_t n)
         r[0] = ST_OK;
         r[1] = (uint8_t)TIKU_FLPR_DLE_MAX_OCTETS;
         r[2] = 0u;
-        r[3] = (uint8_t)TIKU_FLPR_DLE_MAX_TIME;
-        r[4] = (uint8_t)(TIKU_FLPR_DLE_MAX_TIME >> 8);
+        r[3] = (uint8_t)TIKU_FLPR_DLE_MAX_TIME_CODED;
+        r[4] = (uint8_t)(TIKU_FLPR_DLE_MAX_TIME_CODED >> 8);
         memcpy(&r[5], &r[1], 4u);
         cmd_complete(op, r, 9u);
         return;

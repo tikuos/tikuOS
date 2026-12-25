@@ -77,6 +77,9 @@
  *         14 being preamble 1 + access address 4 + header 2 + MIC 4 + CRC 3.
  *         The formula gives the spec's 2120 us for 251 octets. */
 #define TIKU_FLPR_DLE_MAX_TIME    ((TIKU_FLPR_DLE_MAX_OCTETS + 14u) * 8u)
+/** @brief Microseconds those octets take on the Coded PHY at S8, with the
+ *         MIC. */
+#define TIKU_FLPR_DLE_MAX_TIME_CODED  17040u
 /** @brief Buffer for a whole radio packet: S0 + LENGTH + S1 + payload (up to
  *         MAXLEN, 255 with the MIC) + slack, word-aligned. */
 #define TIKU_FLPR_DLE_BUF_SIZE    260u

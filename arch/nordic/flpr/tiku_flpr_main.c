@@ -367,6 +367,8 @@ struct fll_link {
     uint32_t fll_len_seen;          /* len_req_seq taken                  */
     uint16_t fll_len_want;          /* the host's octets, 0 none          */
     uint16_t fll_len_tx, fll_len_rx;
+    uint16_t fll_peer_rxt;           /* the peer's MaxRxTime, us; 0 untold */
+    uint16_t fll_a2f_off;            /* octets of the a2f fragment sent on */
 
 /** @brief Queue one PDU with @p llid unless a PDU is already pending. */
 /* LL encryption, the peripheral's side.  The central's LL_ENC_REQ goes to
@@ -472,6 +474,8 @@ static tiku_flpr_link_t *ls;
 #define fll_len_seen     (fll->fll_len_seen)
 #define fll_len_want     (fll->fll_len_want)
 #define fll_len_tx       (fll->fll_len_tx)
+#define fll_peer_rxt     (fll->fll_peer_rxt)
+#define fll_a2f_off      (fll->fll_a2f_off)
 #define fll_len_rx       (fll->fll_len_rx)
 #define fll_enc          (fll->fll_enc)
 #define fll_enc_refresh  (fll->fll_enc_refresh)
@@ -712,35 +716,66 @@ static uint8_t fll_host_waits(const tiku_flpr_shared_t *sh)
                      !(fll_tx_len != 0u && fll_tx_llid == 3u));
 }
 
+/** @brief The octets of a PDU this side sends now: the link's length, and
+ *         on Coded no more than last the time the peer receives for (27
+ *         octets' time until it has said). */
+static uint16_t fll_tx_octets(void)
+{
+    uint32_t us, n = fll_len_tx;
+
+    if (ls->conn_phy == 2u) {
+        us = (fll_peer_rxt < 2704u) ? 2704u : fll_peer_rxt;
+        if (us > TIKU_FLPR_DLE_MAX_TIME_CODED) {
+            us = TIKU_FLPR_DLE_MAX_TIME_CODED;
+        }
+        us = (us - 976u) / 64u;                 /* S8, with the MIC          */
+        if (us < n) {
+            n = us;
+        }
+    }
+    return (uint16_t)n;
+}
+
 /**
- * @brief Take the host's next L2CAP fragment from a2f, when one waits: as
- *        the pending PDU when none is, else staged behind a pending data
- *        PDU.  The slot is freed and the M33 rung to fill it again.
+ * @brief Take the next PDU of the host's fragment in a2f, when one waits:
+ *        pending when none is, else staged behind a pending data PDU.
+ *
+ * A fragment longer than a PDU may be now goes out in several.  Once all
+ * of it is taken the slot is freed and the M33 rung to fill it again.
  */
 static void fll_feed(tiku_flpr_shared_t *sh)
 {
-    uint32_t n;
+    uint32_t n, lim = fll_tx_octets();
+    const uint8_t *src;
     uint8_t  llid;
 
     if (!fll_host_waits(sh) || (fll_tx_len != 0u && fll_txn_len != 0u)) {
         return;
     }
     n = sh->a2f_len;
-    if (n > fll_len_tx) {
-        n = fll_len_tx;                         /* the link's PDU payload    */
+    if (fll_a2f_off > n) {
+        fll_a2f_off = (uint16_t)n;
     }
-    llid = (uint8_t)sh->a2f_llid;               /* 2 start / 1 continuation  */
+    src = (const uint8_t *)(uintptr_t)sh->a2f_buf + fll_a2f_off;
+    /* 2 start / 1 continuation; what follows a cut continues. */
+    llid = (fll_a2f_off == 0u) ? (uint8_t)sh->a2f_llid : 1u;
+    n -= fll_a2f_off;
+    if (n > lim) {
+        n = lim;                                /* the link's PDU payload    */
+    }
     if (fll_tx_len == 0u) {
-        fll_queue_raw(llid, (const uint8_t *)(uintptr_t)sh->a2f_buf,
-                      (uint8_t)n);
+        fll_queue_raw(llid, src, (uint8_t)n);
     } else if (n != 0u) {
-        fll_txn_len = fll_load(fll_txbuf[fll_txi ^ 1u], llid,
-                               (const uint8_t *)(uintptr_t)sh->a2f_buf,
+        fll_txn_len = fll_load(fll_txbuf[fll_txi ^ 1u], llid, src,
                                (uint8_t)n);
         fll_txn_llid = llid;
     }
-    sh->a2f_ack = sh->a2f_seq;                  /* slot free for the host    */
-    flpr_doorbell_to_app();
+    fll_a2f_off = (uint16_t)(fll_a2f_off + n);
+    if (fll_a2f_off >= sh->a2f_len) {
+        fll_a2f_off = 0u;
+        sh->a2f_ack = sh->a2f_seq;              /* slot free for the host    */
+        flpr_doorbell_to_app();
+    }
 }
 
 static uint8_t conn_empty[4] __attribute__((aligned(4)));
@@ -843,12 +878,12 @@ static uint16_t fll_len_mine(void)
 
 /** @brief LL_LENGTH_REQ's or LL_LENGTH_RSP's CtrData for this side:
  *         MaxRxOctets, MaxRxTime, MaxTxOctets, MaxTxTime, little-endian,
- *         the times those octets take on the 1M PHY. */
+ *         the times those octets take on the Coded PHY, the longest. */
 static void fll_len_ctrdata(uint8_t d[8])
 {
     uint16_t tx = fll_len_mine();
-    uint16_t rxt = (uint16_t)TIKU_FLPR_DLE_MAX_TIME;
-    uint16_t txt = (uint16_t)((tx + 14u) * 8u);
+    uint16_t rxt = (uint16_t)TIKU_FLPR_DLE_MAX_TIME_CODED;
+    uint16_t txt = (uint16_t)(976u + 64u * tx);
 
     d[0] = (uint8_t)TIKU_FLPR_DLE_MAX_OCTETS; d[1] = 0u;
     d[2] = (uint8_t)rxt; d[3] = (uint8_t)(rxt >> 8);
@@ -864,6 +899,8 @@ static void fll_len_take(const uint8_t *c)
     uint16_t peer_rx = (uint16_t)(c[0] | ((uint16_t)c[1] << 8));
     uint16_t peer_tx = (uint16_t)(c[4] | ((uint16_t)c[5] << 8));
     uint16_t tx = fll_len_mine();
+
+    fll_peer_rxt = (uint16_t)(c[2] | ((uint16_t)c[3] << 8));
     uint16_t rx = (uint16_t)TIKU_FLPR_DLE_MAX_OCTETS;
 
     if (peer_rx < tx) { tx = peer_rx; }
@@ -1272,11 +1309,22 @@ static uint32_t flpr_nap_until(tiku_flpr_shared_t *sh, uint32_t target)
     return base;
 }
 
-/** @brief Preamble plus access address on the current PHY, in us: the
- *         ADDRESS event's lag behind a packet's start. */
+/** @brief The ADDRESS event's lag behind a packet's start on the current
+ *         PHY, in us: the preamble and access address, and on Coded the
+ *         coding indicator and TERM1 the event waits for as well.
+ */
 static uint32_t conn_aa_us(uint32_t phy)
 {
-    return (phy == 2u) ? 336u : (phy == 1u) ? 24u : 40u;
+    return (phy == 2u) ? 392u : (phy == 1u) ? 24u : 40u;
+}
+
+/** @brief TIMER10 ticks from a received packet's PHYEND to the reply's
+ *         TXEN, for 150 us between the two on air.  A Coded packet's PHYEND
+ *         comes 20 us later than a 1M or 2M packet's.
+ */
+static uint32_t conn_reply_ticks(uint32_t phy)
+{
+    return (phy == 2u) ? CONN_REPLY_TICKS - 40u : CONN_REPLY_TICKS;
 }
 
 /** @brief Window widening after @p dt ticks without a packet: both clocks'
@@ -1432,7 +1480,7 @@ static uint8_t conn_more(tiku_flpr_shared_t *sh, uint32_t limit,
         }
         (void)conn_wait(&r->EVENTS_PHYEND, CONN_PKT_SPINS);
         t_end = t->CC[3];
-        t->CC[0] = t_end + CONN_REPLY_TICKS;
+        t->CC[0] = t_end + conn_reply_ticks(ls->conn_phy);
         t->EVENTS_COMPARE[0] = 0u;
         r->EVENTS_READY = 0u;
         d->CHENSET = (1u << FLPR_DPPI_CH_TXEN);
@@ -1681,6 +1729,8 @@ static void flpr_link_begin(tiku_flpr_shared_t *sh)
     fll_len_want = 0u;
     fll_len_seen = ls->len_req_seq;
     fll_len_tx = 27u;
+    fll_peer_rxt = 0u;
+    fll_a2f_off = 0u;
     fll_len_rx = 27u;
     ls->len_tx = 27u;
     ls->len_rx = 27u;
@@ -2099,7 +2149,7 @@ static uint8_t flpr_link_event(tiku_flpr_shared_t *sh)
                     !((h & 0x03u) == 0x03u && conn_datrx[1] != 0u) &&
                     ((h & 0x10u) || fll_tx_len != 0u || fll_host_waits(sh))) {
                     uint8_t *txp = conn_pick(sh, 1u, &send_pend);
-                    t->CC[0] = t_end + CONN_REPLY_TICKS;
+                    t->CC[0] = t_end + conn_reply_ticks(ls->conn_phy);
                     t->EVENTS_COMPARE[0] = 0u;
                     r->EVENTS_READY = 0u;
                     r->PACKETPTR = (uint32_t)txp;
@@ -2219,7 +2269,7 @@ static uint8_t flpr_link_event(tiku_flpr_shared_t *sh)
         (void)conn_wait(&r->EVENTS_PHYEND,
                         CONN_PKT_SPINS);
         t_end = t->CC[3];
-        t->CC[0] = t_end + CONN_REPLY_TICKS;
+        t->CC[0] = t_end + conn_reply_ticks(ls->conn_phy);
         t->EVENTS_COMPARE[0] = 0u;
         d->CHENSET = (1u << FLPR_DPPI_CH_TXEN);
         r->EVENTS_READY = 0u;                    /* the reply's ramp is next */
@@ -2308,7 +2358,7 @@ static uint8_t flpr_link_event(tiku_flpr_shared_t *sh)
                 break;
             }
         } else {
-            (void)conn_wait(&r->EVENTS_DISABLED, 40000u);
+            (void)conn_wait(&r->EVENTS_DISABLED, CONN_PKT_SPINS);
             d->CHENCLR = (1u << FLPR_DPPI_CH_TXEN);
             /* The received payload, now that the reply is out: LL control
              * is answered at the next event, L2CAP goes to the M33 host. */
