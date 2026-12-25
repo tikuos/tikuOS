@@ -136,6 +136,14 @@ void tiku_uart_init(void)
     tiku_rtt.cb.down.flags = 0u;
     tiku_rtt_stalled       = 0u;
 
+    /* The output ring is emptied of what an earlier boot printed.  A J-Link
+     * attached across the reset can write its read index back after this
+     * init, and then takes the ring from that index to its end as this
+     * boot's output: zeros there are not text. */
+    for (i = 0u; i < TIKU_RTT_UP_BYTES; i++) {
+        tiku_rtt.up[i] = 0u;
+    }
+
     /* The ID goes in last, its first byte after the rest, so a J-Link
      * searching SRAM never finds a half-built block. */
     for (i = 1u; i < sizeof(id); i++) {
