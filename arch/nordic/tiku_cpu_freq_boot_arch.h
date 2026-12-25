@@ -93,6 +93,13 @@ void (*tiku_cpu_nordic_deep_hook(void))(void);
 void tiku_nordic_hf_want(int on);
 
 /**
+ * @brief Say that the coprocessor's radio session naps (@p on nonzero) or
+ *        is awake again: while it naps, a radio that is the coprocessor's
+ *        does not keep deep idle from releasing the crystal.
+ */
+void tiku_nordic_hf_nap(int on);
+
+/**
  * @brief A driver's call before each deep idle, with interrupts masked: it
  *        disables its peripheral when nothing needs it.
  * @return 1 while the peripheral is busy and needs its clock through the

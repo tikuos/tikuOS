@@ -293,6 +293,25 @@ typedef struct {
     volatile uint32_t cu_want_timeout;  /* M33: 10 ms units                   */
     volatile uint32_t cu_done_seq;      /* FLPR: an update applied or refused */
     volatile uint32_t cu_status;        /* FLPR: 0, or an HCI error code      */
+
+    /* Naps between radio events.  The FLPR puts the TIMER10 time it must be
+     * running again by in nap_target, bumps nap_req_seq, raises the doorbell
+     * and waits in WFI.  The M33 stops TIMER10 and releases the crystal and
+     * constant latency; before the target it takes both again, restarts
+     * TIMER10 from zero, puts the old timeline's value at that zero in
+     * nap_base, copies the request into nap_ack_seq and triggers VEVIF task
+     * TIKU_FLPR_WAKE_TASK.  A nap refused is acknowledged at once with
+     * nap_base 0 and TIMER10 left running. */
+    volatile uint32_t nap_req_seq;      /* FLPR: a nap wanted                 */
+    volatile uint32_t nap_target;       /* FLPR: TIMER10 ticks to be up by    */
+    volatile uint32_t nap_ack_seq;      /* M33: the nap is over, or refused   */
+    volatile uint32_t nap_base;         /* M33: ticks the timeline moved back */
+    volatile uint32_t nap_count;        /* M33: naps taken                    */
+    volatile uint32_t nap_wake_us;      /* M33: longest alarm to restart, us  */
+    volatile int32_t  nap_slack;        /* FLPR: least ticks to spare at a
+                                         * nap's end, negative when late      */
+    volatile int32_t  conn_err_min;     /* FLPR: a caught packet's start      */
+    volatile int32_t  conn_err_max;     /*   against its nominal, in ticks    */
 } tiku_flpr_shared_t;
 
 _Static_assert(sizeof(tiku_flpr_shared_t) <= 0x400u,
@@ -403,6 +422,9 @@ typedef struct {
 #define TIKU_FLPR_CMD_CONN_INIT  11u
 /** @brief Response words the firmware writes to rsp. */
 #define TIKU_FLPR_RSP_PARKED  1u
+/** @brief VEVIF task the app core triggers to end a WFI of the firmware;
+ *         VPR00 takes tasks 16 to 22 from the bus. */
+#define TIKU_FLPR_WAKE_TASK   16u
 /** @brief VEVIF event the firmware raises as its doorbell to the app core:
  *         the one VPR00 event with an interrupt enable (INTEN bit 20). */
 #define TIKU_FLPR_DOORBELL_EVENT  20u

@@ -23,6 +23,8 @@
 #include <arch/nordic/tiku_nordic_core.h>     /* NVIC enable (IRQ 76)      */
 #include <arch/nordic/tiku_cpu_common.h>      /* tiku_nordic_cpu_hz_now()  */
 #include <arch/nordic/tiku_timer_arch.h>       /* TIKU_CLOCK_ARCH_SECOND    */
+#include <arch/nordic/tiku_cpu_freq_boot_arch.h> /* tiku_nordic_hf_nap()    */
+#include <arch/nordic/tiku_radio_arch.h>       /* the session's clock hold  */
 #include <kernel/timers/tiku_clock.h>          /* pulse wall-clock measure  */
 #include <kernel/cpu/tiku_watchdog.h>          /* kick during the long probe */
 #include <arch/nordic/flpr/tiku_flpr_ipc.h>
@@ -77,6 +79,8 @@ static uint8_t flpr_booted;
  * firmware's main() again. */
 static uint8_t flpr_beacon_posted;
 static uint8_t flpr_conn_posted;
+
+static void flpr_nap_end(void);
 
 int tiku_flpr_arch_start(void)
 {
@@ -179,6 +183,10 @@ void tiku_flpr_arch_stop(void)
         uint32_t spin;
         TIKU_FLPR_SHARED->cmd = TIKU_FLPR_CMD_PARK;
         __asm__ volatile ("dsb 0xF" ::: "memory");
+        /* A firmware asleep between two radio events sees the command once
+         * its nap is ended and its WFI woken. */
+        flpr_nap_end();
+        NRF_VPR00_NS->TASKS_TRIGGER[TIKU_FLPR_WAKE_TASK] = 1u;
         for (spin = 0u; spin < 2000000u; spin++) {
             if (TIKU_FLPR_SHARED->rsp == TIKU_FLPR_RSP_PARKED) {
                 break;
@@ -239,15 +247,127 @@ static uint8_t  flpr_reply[TIKU_FLPR_MSG_CAP];
 static volatile uint32_t flpr_reply_len;
 static volatile uint32_t flpr_reply_seq;
 
+/*---------------------------------------------------------------------------*/
+/* Naps of the firmware between radio events (see tiku_flpr_ipc.h)           */
+/*---------------------------------------------------------------------------*/
+
+/* Microseconds ahead of a nap's target that its alarm is set: this core's
+ * wake from deep idle, the crystal's start and the FLPR's wake. */
+#define FLPR_NAP_LEAD_US  900u
+/* The shortest nap taken, in microseconds past that lead. */
+#define FLPR_NAP_MIN_US   2500u
+/* TIMER10 ticks a microsecond, as the firmware sets its prescaler. */
+#define FLPR_T10_PER_US   2u
+/* TIMER10 capture register this core reads the timer through. */
+#define FLPR_T10_CC_M33   7u
+
+static volatile uint8_t flpr_nap_on;    /* napping: the alarm is armed       */
+static uint32_t flpr_nap_seen;          /* the request last answered         */
+static uint32_t flpr_nap_t0;            /* TIMER10 and GRTC at one moment    */
+static uint64_t flpr_nap_g0;            /*   before the nap                  */
+static uint64_t flpr_nap_at;            /* the alarm's time                  */
+
+/** @brief Mask interrupts; the return value restores them. */
+static uint32_t flpr_irq_mask(void)
+{
+    uint32_t primask;
+
+    __asm__ volatile ("mrs %0, primask" : "=r" (primask));
+    __asm__ volatile ("cpsid i" ::: "memory");
+    return primask;
+}
+
+/** @brief Answer the request flpr_nap_seen names and wake the firmware. */
+static void flpr_nap_ack(uint32_t base)
+{
+    TIKU_FLPR_SHARED->nap_base = base;
+    TIKU_FLPR_SHARED->nap_ack_seq = flpr_nap_seen;
+    __asm__ volatile ("dsb 0xF" ::: "memory");
+    NRF_VPR00_NS->TASKS_TRIGGER[TIKU_FLPR_WAKE_TASK] = 1u;
+}
+
 /**
- * @brief VPR00 doorbell ISR (IRQ 76): clear the event and copy the f2a
- *        message into flpr_reply.  tiku_flpr_arch_poll() also calls it.
+ * @brief End the nap: the crystal and constant latency again, TIMER10
+ *        restarted from zero, and the firmware told where that zero lies on
+ *        its old timeline.  The alarm's call; a stop makes it too.
+ */
+static void flpr_nap_end(void)
+{
+    uint32_t primask = flpr_irq_mask();
+    uint64_t g1;
+    uint32_t took, base;
+
+    if (flpr_nap_on) {
+        flpr_nap_on = 0u;
+        tiku_nordic_grtc_alarm(0u, (void (*)(void))0);
+        tiku_nordic_hf_nap(0);
+        tiku_radio_arch_constlat_hold(1);
+        /* A first read waits for the SYSCOUNTER to run again after the
+         * wake, so that the read beside the timer's start takes no time. */
+        (void)tiku_nordic_grtc_now();
+        NRF_TIMER10_NS->TASKS_CLEAR = 1u;
+        NRF_TIMER10_NS->TASKS_START = 1u;
+        g1 = tiku_nordic_grtc_now();
+        took = (uint32_t)(g1 - flpr_nap_at);
+        if (g1 >= flpr_nap_at && took > TIKU_FLPR_SHARED->nap_wake_us) {
+            TIKU_FLPR_SHARED->nap_wake_us = took;
+        }
+        TIKU_FLPR_SHARED->nap_count = TIKU_FLPR_SHARED->nap_count + 1u;
+        base = flpr_nap_t0 + (uint32_t)(g1 - flpr_nap_g0) * FLPR_T10_PER_US;
+        flpr_nap_ack(base != 0u ? base : 1u);   /* 0 says no nap */
+    }
+    __asm__ volatile ("msr primask, %0" :: "r" (primask) : "memory");
+}
+
+/**
+ * @brief Take a nap request the firmware has posted: refuse one too short
+ *        to be worth it, or with a command waiting; else stop TIMER10,
+ *        release the session's clocks and set the alarm.
+ */
+static void flpr_nap_service(void)
+{
+    tiku_flpr_shared_t *sh = TIKU_FLPR_SHARED;
+    uint32_t primask, seq = sh->nap_req_seq, t0;
+    uint64_t g0;
+    int32_t  gap_us;
+
+    if (!flpr_booted || seq == flpr_nap_seen) {
+        return;
+    }
+    primask = flpr_irq_mask();
+    flpr_nap_seen = seq;
+    (void)tiku_nordic_grtc_now();           /* as in flpr_nap_end()   */
+    NRF_TIMER10_NS->TASKS_CAPTURE[FLPR_T10_CC_M33] = 1u;
+    g0 = tiku_nordic_grtc_now();
+    t0 = NRF_TIMER10_NS->CC[FLPR_T10_CC_M33];
+    gap_us = (int32_t)(sh->nap_target - t0) / (int32_t)FLPR_T10_PER_US;
+    if (sh->cmd != 0u || !tiku_nordic_grtc_alarm_available() ||
+        gap_us < (int32_t)(FLPR_NAP_LEAD_US + FLPR_NAP_MIN_US)) {
+        flpr_nap_ack(0u);
+    } else {
+        NRF_TIMER10_NS->TASKS_STOP = 1u;
+        flpr_nap_t0 = t0;
+        flpr_nap_g0 = g0;
+        flpr_nap_at = g0 + (uint32_t)gap_us - FLPR_NAP_LEAD_US;
+        flpr_nap_on = 1u;
+        tiku_radio_arch_constlat_hold(0);
+        tiku_nordic_hf_nap(1);
+        tiku_nordic_grtc_alarm(flpr_nap_at, flpr_nap_end);
+    }
+    __asm__ volatile ("msr primask, %0" :: "r" (primask) : "memory");
+}
+
+/**
+ * @brief VPR00 doorbell ISR (IRQ 76): clear the event, take a nap request,
+ *        and copy the f2a message into flpr_reply.  tiku_flpr_arch_poll()
+ *        also calls it.
  */
 void tiku_nordic_flpr_isr(void)
 {
     uint32_t len = TIKU_FLPR_SHARED->f2a_len;
 
     NRF_VPR00_NS->EVENTS_TRIGGERED[TIKU_FLPR_DOORBELL_EVENT] = 0u;
+    flpr_nap_service();
     if (len > TIKU_FLPR_MSG_CAP) {
         len = TIKU_FLPR_MSG_CAP;
     }
@@ -1065,8 +1185,13 @@ void tiku_flpr_arch_conn_stop(void)
 
     st = TIKU_FLPR_SHARED->conn_state;
     if (st == 1u || (st == 0u && tiku_flpr_arch_running())) {
+        /* The stop finds the firmware awake: a nap asked for after the
+         * command is refused, one under way is ended, and the task ends a
+         * WFI between two events. */
         TIKU_FLPR_SHARED->cmd = TIKU_FLPR_CMD_CONN_STOP;
         __asm__ volatile ("dsb 0xF" ::: "memory");
+        flpr_nap_end();
+        NRF_VPR00_NS->TASKS_TRIGGER[TIKU_FLPR_WAKE_TASK] = 1u;
         for (spin = 0u; spin < 400000000u; spin++) {
             st = TIKU_FLPR_SHARED->conn_state;
             if (st != 0u && st != 1u) {

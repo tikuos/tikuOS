@@ -15,7 +15,8 @@
  */
 
 /*
- * Interrupts stay disabled: the coprocessor runs fully polled, and mtvec
+ * Interrupts stay disabled in mstatus: the firmware polls, or sleeps in WFI
+ * until one it has enabled in the CLIC goes pending, and takes none.  mtvec
  * serves only the trap stub below.
  */
 

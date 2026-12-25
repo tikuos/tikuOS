@@ -186,7 +186,19 @@ unsigned long tiku_cpu_nordic_aclk_get_hz(void)
 static uint8_t nordic_hf_released;
 /** @brief 1 while the radio wants the crystal (tiku_nordic_hf_want()). */
 static uint8_t nordic_hf_wanted;
+/** @brief 1 while the coprocessor's radio session naps
+ *         (tiku_nordic_hf_nap()). */
+static uint8_t nordic_hf_napping;
 #endif
+
+void tiku_nordic_hf_nap(int on)
+{
+#if (TIKU_BOARD_DEEP_IDLE + 0)
+    nordic_hf_napping = (uint8_t)(on != 0);
+#else
+    (void)on;
+#endif
+}
 
 void tiku_nordic_hf_want(int on)
 {
@@ -255,10 +267,12 @@ static void nordic_deep_enter(void)
 
     /* A radio at work needs the crystal: this core's driver says when
      * (tiku_nordic_hf_want()), and one the coprocessor's controller holds
-     * is non-secure in SPU10 for as long as that has it. */
+     * is non-secure in SPU10 for as long as that has it, its naps between
+     * radio events aside (tiku_nordic_hf_nap()). */
     if (nordic_hf_wanted != 0u ||
-        (NRF_SPU10_S->PERIPH[NORDIC_SPU10_RADIO].PERM & NORDIC_SPU_SECURE)
-            == 0U) {
+        (nordic_hf_napping == 0u &&
+         (NRF_SPU10_S->PERIPH[NORDIC_SPU10_RADIO].PERM & NORDIC_SPU_SECURE)
+             == 0U)) {
         tiku_cpu_boot_nordic_power_wfi_enter();
         return;
     }

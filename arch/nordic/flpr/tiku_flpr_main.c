@@ -957,6 +957,115 @@ static inline uint32_t t10_now(void)
     return NRF_TIMER10_NS->CC[5];
 }
 
+/*---------------------------------------------------------------------------*/
+/* Sleeping between radio events                                             */
+/*---------------------------------------------------------------------------*/
+
+/* The VPR's CLIC: interrupt @p n's control word, and that word enabled at
+ * the highest level and not pending.  mstatus keeps interrupts disabled, so
+ * an enabled one that goes pending ends a WFI and is never taken. */
+#define FLPR_CLICINT(n)   (*(volatile uint32_t *)(0xF0001000u + 4u * (n)))
+#define FLPR_CLIC_ARMED   ((0xFFu << 24) | (3u << 22) | (1u << 17) | \
+                           (1u << 16) | (1u << 8))
+#define FLPR_CLIC_OFF     (FLPR_CLIC_ARMED & ~(1u << 8))
+#define FLPR_IRQ_TIMER10  133u
+#define T10_CC_WAKE       6u       /* TIMER10 compare that ends a doze      */
+
+/* Ticks ahead of the time asked for that a doze or a nap ends: the wake
+ * from WFI and the code up to the caller's own wait. */
+#define FLPR_WAKE_TICKS      (150u * T10_PER_US)
+/* The shortest wait worth a doze, and worth asking the app core for a nap. */
+#define FLPR_DOZE_MIN_TICKS  (400u * T10_PER_US)
+#define FLPR_NAP_MIN_TICKS   (4000u * T10_PER_US)
+
+/** @brief Select sleep state SLEEP, the core's clock off in WFI
+ *         (VPRNORDICSLEEPCTRL, CSR 0x7C1), and arm the wake task. */
+static void flpr_sleep_init(void)
+{
+    __asm__ volatile ("csrw 0x7C1, %0" :: "r"(5u));
+    FLPR_CLICINT(TIKU_FLPR_WAKE_TASK) = FLPR_CLIC_ARMED;
+}
+
+/** @brief One WFI, which the wake task or an armed compare of TIMER10 ends;
+ *         the task is cleared after it, and the caller tests again what it
+ *         waits for. */
+static void flpr_wfi(void)
+{
+    __asm__ volatile ("wfi");
+    __asm__ volatile ("csrc 0x7E0, %0" :: "r"(1u << TIKU_FLPR_WAKE_TASK));
+    FLPR_CLICINT(TIKU_FLPR_WAKE_TASK) = FLPR_CLIC_ARMED;
+}
+
+/**
+ * @brief Sleep until FLPR_WAKE_TICKS before TIMER10 reads @p target, or
+ *        until a command is posted; TIMER10 and the HF clock run on.
+ */
+static void flpr_doze_until(const tiku_flpr_shared_t *sh, uint32_t target)
+{
+    NRF_TIMER_Type *t = NRF_TIMER10_NS;
+
+    target -= FLPR_WAKE_TICKS;
+    if ((int32_t)(target - t10_now()) < (int32_t)FLPR_DOZE_MIN_TICKS) {
+        return;
+    }
+    t->CC[T10_CC_WAKE] = target;
+    t->EVENTS_COMPARE[T10_CC_WAKE] = 0u;
+    FLPR_CLICINT(FLPR_IRQ_TIMER10) = FLPR_CLIC_ARMED;
+    t->INTENSET = 1u << (16u + T10_CC_WAKE);
+    while ((int32_t)(t10_now() - target) < 0 && sh->cmd == 0u) {
+        flpr_wfi();
+        t->EVENTS_COMPARE[T10_CC_WAKE] = 0u;
+        FLPR_CLICINT(FLPR_IRQ_TIMER10) = FLPR_CLIC_ARMED;
+    }
+    t->INTENCLR = 1u << (16u + T10_CC_WAKE);
+    FLPR_CLICINT(FLPR_IRQ_TIMER10) = FLPR_CLIC_OFF;
+}
+
+/**
+ * @brief Ask the app core for a nap until FLPR_WAKE_TICKS before TIMER10
+ *        would read @p target (see tiku_flpr_ipc.h): TIMER10, the crystal
+ *        and constant latency are off for it.
+ * @return the ticks to take off every TIMER10 time kept across the nap,
+ *         @p target included; 0 when there was no nap
+ */
+static uint32_t flpr_nap_until(tiku_flpr_shared_t *sh, uint32_t target)
+{
+    NRF_UARTE_Type *u = TIKU_RADIO_KICK_NS;
+    uint32_t seq, base, spin;
+    int32_t  slack;
+
+    target -= FLPR_WAKE_TICKS;
+    if (sh->cmd != 0u ||
+        (int32_t)(target - t10_now()) < (int32_t)FLPR_NAP_MIN_TICKS) {
+        return 0u;
+    }
+    /* The clock-request UARTE off: enabled, it draws current through the
+     * nap.  The next request enables it again. */
+    if (u->ENABLE != 0u) {
+        u->EVENTS_TXSTOPPED  = 0u;
+        u->TASKS_DMA.TX.STOP = 1u;
+        for (spin = 0u; spin < 8000u && u->EVENTS_TXSTOPPED == 0u; spin++) {
+        }
+        u->ENABLE = 0u;
+    }
+    sh->nap_target = target;
+    seq = sh->nap_req_seq + 1u;
+    sh->nap_req_seq = seq;
+    __asm__ volatile ("fence" ::: "memory");
+    flpr_doorbell_to_app();
+    while (sh->nap_ack_seq != seq) {
+        flpr_wfi();
+    }
+    base = sh->nap_base;
+    if (base != 0u) {
+        slack = (int32_t)((target - base) - t10_now());
+        if (slack < sh->nap_slack) {
+            sh->nap_slack = slack;
+        }
+    }
+    return base;
+}
+
 /** @brief Preamble plus access address on the current PHY, in us: the
  *         ADDRESS event's lag behind a packet's start. */
 static uint32_t conn_aa_us(uint32_t phy)
@@ -1078,6 +1187,9 @@ static void flpr_conn_hold(tiku_flpr_shared_t *sh)
     sh->conn_sub = 0u;
     sh->conn_widen_us = 0u; sh->conn_late = 0u;
     sh->conn_misses = 0u; sh->conn_tx_late = 0u; sh->conn_first = 0xFFFFu;
+    sh->nap_slack = 0x7FFFFFFF;
+    sh->conn_err_min = 0x7FFFFFFF;
+    sh->conn_err_max = -0x7FFFFFFF;
 
     r->BASE0   = aa << 8;                        /* BALEN=3: base in top 3 B */
     r->PREFIX0 = (aa >> 24) & 0xFFu;
@@ -1351,6 +1463,14 @@ static void flpr_conn_hold(tiku_flpr_shared_t *sh)
              * COMPARE[0] through DPPI, and the peripheral's answer is
              * listened for from the packet's end. */
             uint8_t got_rx = 0u;
+            /* Asleep until the anchor nears; a nap moves the timeline. */
+            {
+                uint32_t base = flpr_nap_until(sh, nominal -
+                                               CONN_TX_RAMP_TICKS);
+                nominal -= base;
+                last -= base;
+            }
+            flpr_doze_until(sh, nominal - CONN_TX_RAMP_TICKS);
             t->CC[0] = nominal - CONN_TX_RAMP_TICKS;
             t->EVENTS_COMPARE[0] = 0u;
             r->SHORTS = (1u << 0) | (1u << 19);  /* READY_START, PHYEND_DIS. */
@@ -1480,6 +1600,15 @@ static void flpr_conn_hold(tiku_flpr_shared_t *sh)
         open  = nominal - widen - CONN_RX_EARLY_US * T10_PER_US;
         close = nominal + span + widen +
                 (conn_aa_us(sh->conn_phy) + CONN_RX_LATE_US) * T10_PER_US;
+        /* Asleep until the window nears; a nap moves the timeline. */
+        {
+            uint32_t base = flpr_nap_until(sh, open);
+            nominal -= base;
+            last -= base;
+            open -= base;
+            close -= base;
+        }
+        flpr_doze_until(sh, open);
         for (;;) {
             now = t10_now();
             if ((int32_t)(now - open) >= 0) {
@@ -1584,6 +1713,15 @@ static void flpr_conn_hold(tiku_flpr_shared_t *sh)
             newdata = (uint8_t)(rc & 1u);
             /* The anchor: the packet's start, ahead of its ADDRESS. */
             last = t->CC[4] - conn_aa_us(sh->conn_phy) * T10_PER_US;
+            if (established) {
+                int32_t err = (int32_t)(last - nominal);
+                if (err < sh->conn_err_min) {
+                    sh->conn_err_min = err;
+                }
+                if (err > sh->conn_err_max) {
+                    sh->conn_err_max = err;
+                }
+            }
             nominal = last;
             span = 0u;
             if (!established) {
@@ -1796,6 +1934,7 @@ static void flpr_conn_adv(tiku_flpr_shared_t *sh)
     sh->adv_tifs = 0u;
     sh->adv_crcbad = 0u;
     sh->adv_connother = 0u;
+    sh->nap_slack = 0x7FFFFFFF;
     flpr_hfclk_kick();
     flpr_conn_adv_timing(r, (in->txen_ticks != 0u) ? in->txen_ticks
                                                    : FLPR_ADV_TXEN_TICKS);
@@ -1958,19 +2097,15 @@ static void flpr_conn_adv(tiku_flpr_shared_t *sh)
             chan = (uint8_t)((chan + 1u) % 3u);
             /* The gap, and the advDelay after each 3-channel event. */
             if (chan == 0u) {
-                uint32_t d;
+                uint32_t until;
                 lcg = lcg * 1103515245u + 12345u;
-                NRF_TIMER_Type *t = NRF_TIMER10_NS;
-                uint32_t start;
-                d = flpr_adv_gap_ticks(lcg);
-                t->TASKS_CAPTURE[1] = 1u;
-                start = t->CC[1];
-                do {
-                    if (sh->cmd != 0u) {
-                        break;
-                    }
-                    t->TASKS_CAPTURE[1] = 1u;
-                } while ((uint32_t)(t->CC[1] - start) < d);
+                /* Asleep for most of it: a nap with the clocks off, a doze
+                 * for what a nap leaves, then the poll to the tick. */
+                until = t10_now() + flpr_adv_gap_ticks(lcg);
+                until -= flpr_nap_until(sh, until);
+                flpr_doze_until(sh, until);
+                while ((int32_t)(t10_now() - until) < 0 && sh->cmd == 0u) {
+                }
             }
         }
         if (sh->cmd != 0u) {                     /* honour STOP / new cmd    */
@@ -2282,6 +2417,8 @@ void tiku_flpr_main(void)
      * may reset with the counters gated. */
     __asm__ volatile ("csrw 0x320, zero");
 
+    flpr_sleep_init();
+
     /* A start of the core the app core stopped in its park: the park is
      * left. */
     if (sh->rsp == TIKU_FLPR_RSP_PARKED) {
@@ -2293,10 +2430,9 @@ void tiku_flpr_main(void)
 
     for (;;) {
         /* Park (see tiku_flpr_ipc.h): the heartbeat stops while parked.
-         * The parked wait is a busy poll: no interrupt source is wired to
-         * the VPR, so a WFI here would never wake.  The app core stops and
-         * resets a parked core, and its start then runs this image again
-         * from its entry; RESUME ends the park of a core left running. */
+         * The app core stops and resets a parked core at once, and its
+         * start then runs this image again from its entry; the poll here is
+         * for a core it left running, whose park RESUME ends. */
         if (sh->cmd == TIKU_FLPR_CMD_PARK) {
             sh->rsp = TIKU_FLPR_RSP_PARKED;
             while (sh->cmd != TIKU_FLPR_CMD_RESUME) {
