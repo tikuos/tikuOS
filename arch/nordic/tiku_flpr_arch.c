@@ -58,6 +58,9 @@ static uint8_t flpr_sel;
 static void flpr_cmd_wait(void);
 static void flpr_cmd_go(uint32_t c);
 
+/* The last f2a fragment taken (f2a_seq then). */
+static uint32_t flpr_nus_rx_seen;
+
 /**
  * @brief Make the SRAM carve non-secure R+W+X with MPC00 override region 0.
  *
@@ -235,8 +238,8 @@ int tiku_flpr_arch_busy(void)
      * tiku_flpr_arch_beacon() bounds only by overflow; a connection
      * advertise (up to 4000 channel attempts) and the hold that follows a
      * CONNECT_IND (conn_state 1, until the link ends) do not advance it. */
-    if (flpr_beacon_posted) {
-        return 1;
+    if (flpr_beacon_posted || (flpr_conn_posted & 0x80u) != 0u) {
+        return 1;                               /* a beacon, or the scanner */
     }
     for (i = 0u; i < TIKU_FLPR_LINKS; i++) {
         st = TIKU_FLPR_SHARED->link[i].conn_state;
@@ -452,6 +455,7 @@ int tiku_flpr_arch_radio_shared(void)
 void tiku_flpr_arch_radio_want(int on)
 {
     flpr_loan_want = (uint8_t)(on != 0);
+    TIKU_FLPR_SHARED->loan_want = flpr_loan_want;   /* the scanner naps */
 }
 
 int32_t tiku_flpr_arch_radio_left_us(void)
@@ -498,6 +502,8 @@ int tiku_flpr_arch_radio_borrow(uint32_t need_us, uint32_t wait_ms)
         (tiku_clock_time_t)(((uint32_t)TIKU_CLOCK_SECOND * wait_ms) / 1000u);
     uint32_t spin = 0u;
 
+    /* A scanner naps while this waits, and a nap is what lends. */
+    TIKU_FLPR_SHARED->loan_want = 1u;
     for (;;) {
         uint32_t primask = flpr_irq_mask();
 
@@ -508,6 +514,7 @@ int tiku_flpr_arch_radio_borrow(uint32_t need_us, uint32_t wait_ms)
         if (flpr_nap_on && !flpr_loan_on) {
             flpr_loan_open();
             if (tiku_flpr_arch_radio_left_us() >= (int32_t)need_us) {
+                TIKU_FLPR_SHARED->loan_want = flpr_loan_want;
                 __asm__ volatile ("msr primask, %0" :: "r" (primask)
                                   : "memory");
                 return 0;
@@ -518,6 +525,7 @@ int tiku_flpr_arch_radio_borrow(uint32_t need_us, uint32_t wait_ms)
         if ((++spin & 0xFFFu) == 0u) {
             tiku_watchdog_kick();
             if ((tiku_clock_time_t)(tiku_clock_time() - start) >= dl) {
+                TIKU_FLPR_SHARED->loan_want = flpr_loan_want;
                 return -1;
             }
         }
@@ -1008,6 +1016,7 @@ int tiku_flpr_arch_conn_capture(const uint8_t *adv, uint32_t adv_len,
         in->adv[i] = adv[i];
     }
     flpr_conn_set_scanrsp(in, rsp, rsp_len);
+    in->ext = 0u;
     flpr_cmd_go(TIKU_FLPR_CMD_CONN_ADV);
     flpr_conn_posted |= (uint8_t)(1u << flpr_sel);
 
@@ -1459,6 +1468,55 @@ uint8_t tiku_flpr_arch_conn_rx_link(void)
     return (uint8_t)TIKU_FLPR_SHARED->f2a_link;
 }
 
+uint32_t tiku_flpr_arch_conn_rx_info(void)
+{
+    return TIKU_FLPR_SHARED->f2a_llid;
+}
+
+void tiku_flpr_arch_conn_rx_drop(void)
+{
+    flpr_nus_rx_seen = TIKU_FLPR_SHARED->f2a_seq;
+    __asm__ volatile ("dmb 0xF" ::: "memory");
+    TIKU_FLPR_SHARED->f2a_ack = flpr_nus_rx_seen;
+}
+
+/* The scanner's bit in flpr_conn_posted, above the links'. */
+#define FLPR_POSTED_SCAN  0x80u
+
+int tiku_flpr_arch_scan(uint8_t phys)
+{
+    uint32_t spin;
+
+    if (!tiku_flpr_arch_running()) {
+        return -1;
+    }
+    flpr_cmd_wait();
+    if (phys != 0u) {
+        if (flpr_conn_posted == 0u) {
+            tiku_flpr_arch_conn_rx_drop();     /* the mailbox starts free */
+        }
+        flpr_radio_ns(1);
+        flpr_conn_posted |= FLPR_POSTED_SCAN;
+    }
+    TIKU_FLPR_SHARED->scan_req = phys;
+    flpr_cmd_go(TIKU_FLPR_CMD_SCAN);
+    if (phys == 0u) {
+        /* Off the radio before it is taken back. */
+        for (spin = 0u; spin < 4000000u &&
+                        (TIKU_FLPR_SHARED->cmd != 0u ||
+                         TIKU_FLPR_SHARED->scan_on != 0u); spin++) {
+            if ((spin & 0x3FFFu) == 0u) {
+                tiku_watchdog_kick();
+            }
+        }
+        flpr_conn_posted &= (uint8_t)~FLPR_POSTED_SCAN;
+        if (flpr_conn_posted == 0u) {
+            flpr_radio_ns(0);
+        }
+    }
+    return 0;
+}
+
 /* Ask the FLPR to end the selected link or its job and wait for it; the
  * stop is sent while conn_state is 1, or 0 on a running FLPR.  The RADIO is
  * made secure again once no link's job is left. */
@@ -1496,7 +1554,36 @@ void tiku_flpr_arch_conn_stop(void)
 /* During a connection the mailbox carries L2CAP fragments: conn_recv pops
  * one the controller forwarded, conn_send hands one of the host's back for
  * TX. */
-static uint32_t flpr_nus_rx_seen;
+
+/* Extended advertising for the next conn_start: the kind (0 legacy) with
+ * its PHYs, secondary channel and ADI, taken by that call. */
+static uint8_t  flpr_ext_kind, flpr_ext_pri, flpr_ext_sec, flpr_ext_ch;
+static uint16_t flpr_ext_adi;
+
+int tiku_flpr_arch_conn_start_ext(const uint8_t *pdu, uint32_t len,
+                                  const uint8_t *addr, uint8_t connectable,
+                                  uint8_t pri_phy, uint8_t sec_phy,
+                                  uint8_t aux_ch, uint16_t adi)
+{
+    uint32_t i;
+
+    if (!tiku_flpr_arch_running() || len > TIKU_FLPR_DLE_BUF_SIZE ||
+        aux_ch > 36u) {
+        return -1;
+    }
+    /* The caller starts a set only with no advertiser's job running, so
+     * nothing reads the page's PDU while it is written. */
+    flpr_cmd_wait();
+    for (i = 0u; i < len; i++) {
+        TIKU_FLPR_SHARED->ext_pdu[i] = pdu[i];
+    }
+    flpr_ext_kind = connectable ? 2u : 1u;
+    flpr_ext_pri = pri_phy;
+    flpr_ext_sec = sec_phy;
+    flpr_ext_ch = aux_ch;
+    flpr_ext_adi = adi;
+    return tiku_flpr_arch_conn_start(pdu, 0u, (const uint8_t *)0, 0u, addr);
+}
 
 int tiku_flpr_arch_conn_start(const uint8_t *adv, uint32_t adv_len,
                               const uint8_t *rsp, uint32_t rsp_len,
@@ -1529,6 +1616,12 @@ int tiku_flpr_arch_conn_start(const uint8_t *adv, uint32_t adv_len,
         in->adv[i] = adv[i];
     }
     flpr_conn_set_scanrsp(in, rsp, rsp_len);
+    in->ext = flpr_ext_kind;
+    in->pri_phy = flpr_ext_pri;
+    in->sec_phy = flpr_ext_sec;
+    in->aux_ch = flpr_ext_ch;
+    in->adi = flpr_ext_adi;
+    flpr_ext_kind = 0u;
     flpr_cmd_go(TIKU_FLPR_CMD_CONN_ADV);
     flpr_conn_posted |= (uint8_t)(1u << flpr_sel);
     return 0;

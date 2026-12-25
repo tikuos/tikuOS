@@ -32,9 +32,11 @@
 #error "TIKU_BT_ADV_SET_MAX must be between 1 and 4"
 #endif
 
-/** @brief Extended GAP commands and reports on the P4/C6 radio profile. */
+/** @brief Extended GAP commands and reports: the P4/C6 radio profile and
+ *         the nRF54L FLPR's controller. */
 #ifndef TIKU_BT_EXTENDED
-#if defined(PLATFORM_ESP32P4) || defined(PLATFORM_ESP32C6)
+#if defined(PLATFORM_ESP32P4) || defined(PLATFORM_ESP32C6) || \
+    (TIKU_DRV_BLE_FLPR_ENABLE + 0)
 #define TIKU_BT_EXTENDED 1
 #else
 #define TIKU_BT_EXTENDED 0

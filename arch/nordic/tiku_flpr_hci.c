@@ -7,7 +7,7 @@
  *
  * tiku_flpr_hci.c - the FLPR as the host stack's HCI controller.
  *
- * Commands are answered on the M33, connectable advertising and the link
+ * Commands are answered on the M33; advertising, scanning and the links
  * are the FLPR's job, and ACL rides the mailbox's L2CAP fragments.
  *
  * SPDX-License-Identifier: Apache-2.0
@@ -20,16 +20,17 @@
 #include <interfaces/bluetooth/tiku_bt.h>
 #include <interfaces/bluetooth/tiku_bt_transport.h>
 #include <interfaces/bluetooth/tiku_ble_adv.h>   /* the radio's owner     */
-#include <kernel/timers/tiku_clock.h>            /* the scan's roll       */
+#include <kernel/timers/tiku_clock.h>            /* the scan's rounds     */
 #include <hal/tiku_cpu.h>                        /* the queues' atomics   */
 #include <arch/nordic/tiku_trng_arch.h>          /* a link's AA, CRC init */
 
 #include <string.h>
 
 /* The controller has no public address (the host sets a random static
- * one, or a resolvable private one with privacy on); the FLPR holds one
- * link in either role and runs LL encryption's start with the host's LTK.  Beacons stay with the broadcast facade on
- * the M33's radio, and a scan is that facade's observer. */
+ * one, or a resolvable private one with privacy on); the FLPR holds its
+ * links in either role, runs LL encryption's start with the host's LTK,
+ * advertises with legacy or extended PDUs and scans both kinds.  Beacons
+ * stay with the broadcast facade on the M33's radio. */
 
 /* HCI packet types, and the events this controller raises. */
 #define HCI_CMD                 0x01u
@@ -44,6 +45,7 @@
 #define EVT_LE_META             0x3Eu
 #define LE_CONN_COMPLETE        0x01u
 #define LE_ADV_REPORT           0x02u
+#define LE_EXT_ADV_REPORT       0x0Du
 #define LE_LTK_REQUEST          0x05u
 
 /* HCI status codes the commands answer with. */
@@ -55,6 +57,7 @@
 #define ST_INVALID_PARAMS       0x12u
 #define ST_UNSPECIFIED          0x1Fu
 #define ST_NOT_ESTABLISHED      0x3Eu
+#define ST_UNKNOWN_ADV_SET      0x42u
 
 /* The CONNECT_IND this central sends: the window's size and offset, the
  * hop, this clock's accuracy band (31..50 ppm) and how long it looks. */
@@ -73,7 +76,7 @@
 
 /* What waits for the host's recv(), whole: events and received ACL. */
 #define RXQ_SLOTS               8u
-#define RXQ_SLOT_LEN            48u
+#define RXQ_SLOT_LEN            64u
 
 /* The version this controller reports, as its LL_VERSION_IND does: Core
  * 5.3 (0x0C), company 0x0059, subversion 1. */
@@ -112,6 +115,20 @@ static uint8_t  s_adv_len;
 static uint8_t  s_rsp_data[31];
 static uint8_t  s_rsp_len;
 static uint8_t  s_adv_on;               /* the host has advertising on    */
+/* The extended commands' advertising set 0: used once the host has set
+ * its parameters, with the address it gave the set. */
+static uint8_t  s_adv_ext;
+static uint8_t  s_set_addr[6];
+/* A set that is no legacy ADV_IND: 1 not connectable, 2 connectable, with
+ * its PHYs (0 1M, 1 2M, 2 Coded) and SID, and its AUX_ADV_IND as the RADIO
+ * sends it, the AdvData from EXT_DATA_AT on. */
+#define EXT_DATA_AT             13u
+#define EXT_DATA_MAX            245u
+static uint8_t  s_ext_kind, s_ext_pri, s_ext_sec, s_ext_sid;
+static uint8_t  s_ext_pdu[EXT_DATA_AT + EXT_DATA_MAX];
+static uint8_t  s_ext_len;
+static uint16_t s_ext_did;              /* a new one for each AdvData     */
+static uint8_t  s_scan_ext;             /* the scan reports the long form */
 static uint8_t  s_claimed;              /* the FLPR holds the radio       */
 /* A link's slot, the same index as the FLPR's; the code works on slot
  * s_cur through the s_ names below, after slot_use(). */
@@ -134,15 +151,23 @@ static uint8_t  s_cur;
 #define s_cu_seen      (s_slot[s_cur].cu_seen)
 static uint8_t  s_flpr_ours;            /* power-on found the FLPR stopped */
 static uint8_t  s_len_default[4] = { 27u, 0u, 0x48u, 0x01u };  /* 27, 328 us */
-static uint8_t  s_scanning;             /* the observer runs for the host */
-static uint8_t  s_scan_sent;            /* its table's entries reported   */
-static uint16_t s_scan_named;           /* ... with their names, by index */
-static tiku_clock_time_t s_scan_roll;   /* when the observer starts again */
-
-/* The observer's table keeps the first devices it hears, so a scan starts
- * it again this often: a busy room's first dozen cannot keep the rest out,
- * and the host's own cache keeps the loudest. */
+static uint8_t  s_scanning;             /* the FLPR scans for the host    */
+static uint8_t  s_scan_phys = 0x01u;    /* on these: bit 0 1M, bit 2 Coded */
+static uint8_t  s_scan_dedup;           /* each advertiser once a round   */
+/* The scan report in hand: an advertising PDU's payload as the mailbox
+ * gave it at the FLPR's doorbell, with its info word, and how much of a
+ * long one has gone to the host. */
+static uint8_t  s_rep[255];
+static volatile uint8_t s_rep_have;
+static uint8_t  s_rep_len, s_rep_off;
+static uint32_t s_rep_info;
+/* The advertisers reported this round, by a hash of address and kind; a
+ * round is SCAN_ROLL long, so each is heard of again that often. */
+#define SCAN_SEEN               24u
 #define SCAN_ROLL               (TIKU_CLOCK_SECOND * 2u)
+static uint32_t s_seen[SCAN_SEEN];
+static uint8_t  s_seen_n;
+static tiku_clock_time_t s_scan_roll;   /* when the round ends            */
 
 /*---------------------------------------------------------------------------*/
 /* TO THE HOST                                                               */
@@ -359,104 +384,225 @@ link_down_event(uint8_t reason)
     rxq_push(e, 7u);
 }
 
-/**
- * @brief LE Advertising Report for one device the observer heard: its
- *        name as the AD data, the only field the observer keeps, and the
- *        address type its PDU gave.
- */
-static void
-scan_report(const tiku_ble_adv_report_t *r)
-{
-    /* PDU type -> HCI event type: ADV_IND, ADV_DIRECT_IND, ADV_NONCONN_IND,
-     * -, SCAN_RSP, -, ADV_SCAN_IND. */
-    static const uint8_t kind[7] = { 0x00u, 0x01u, 0x03u, 0x00u, 0x04u,
-                                     0x00u, 0x02u };
-    uint8_t e[RXQ_SLOT_LEN], nl = (uint8_t)strlen(r->name), at;
+static void flpr_idle(void);
+static uint8_t slot_any(void);
+static int radio_claim(void);
 
-    if (nl > (uint8_t)(RXQ_SLOT_LEN - 18u)) {
-        nl = (uint8_t)(RXQ_SLOT_LEN - 18u);
-    }
-    e[0] = HCI_EVT;
-    e[1] = EVT_LE_META;
-    e[3] = LE_ADV_REPORT;
-    e[4] = 1u;                              /* one report */
-    e[5] = (r->adv_type < 7u) ? kind[r->adv_type] : 0x00u;
-    e[6] = (r->addr_random != 0u) ? 1u : 0u;
-    memcpy(&e[7], r->addr, 6u);             /* e[7..12] */
-    at = 13u;
-    if (nl != 0u) {
-        e[at++] = (uint8_t)(2u + nl);       /* AD data length */
-        e[at++] = (uint8_t)(1u + nl);
-        e[at++] = 0x09u;                    /* Complete Local Name */
-        memcpy(&e[at], r->name, nl);
-        at = (uint8_t)(at + nl);
-    } else {
-        e[at++] = 0u;
-    }
-    e[at++] = (uint8_t)r->rssi;
-    e[2] = (uint8_t)(at - 3u);
-    rxq_push(e, at);
-}
-
-/** @brief Report what the observer added or named since the last call, as
- *         far as the host's queue has room; past SCAN_ROLL, start it over. */
-static void
-scan_follow(void)
+/** @brief Whether advertiser @p key was reported this round; one that
+ *         was not is noted, as far as the round has room. */
+static uint8_t
+scan_seen(uint32_t key)
 {
-    tiku_ble_adv_report_t r;
     uint8_t i;
 
-    if (!s_scanning) {
-        return;
+    if (!s_scan_dedup) {
+        return 0u;
     }
-    for (i = 0u; i < 16u && s_rxq_count < RXQ_SLOTS &&
-                 tiku_ble_adv_observe_get(i, &r); i++) {
-        uint16_t bit = (uint16_t)(1u << i);
+    for (i = 0u; i < s_seen_n; i++) {
+        if (s_seen[i] == key) {
+            return 1u;
+        }
+    }
+    if (s_seen_n >= SCAN_SEEN) {
+        return 1u;                          /* the next round's */
+    }
+    s_seen[s_seen_n++] = key;
+    return 0u;
+}
 
-        if (i >= s_scan_sent ||
-            (r.name[0] != '\0' && (s_scan_named & bit) == 0u)) {
-            scan_report(&r);
-            if (i >= s_scan_sent) {
-                s_scan_sent = (uint8_t)(i + 1u);
+/**
+ * @brief The report in hand as an HCI event in @p out: LE Advertising
+ *        Report for a legacy scan, else LE Extended Advertising Report,
+ *        229 octets of data an event.
+ *
+ * A report the host is not to have, or has had this round, makes none and
+ * is let go of; so is one once its last octets are out.
+ *
+ * @return The event's length, or 0
+ */
+static int
+scan_event(uint8_t *out, uint16_t out_max)
+{
+    /* Legacy PDU types as HCI event types, short form and long: ADV_IND,
+     * ADV_DIRECT_IND, ADV_NONCONN_IND, -, SCAN_RSP, -, ADV_SCAN_IND. */
+    static const uint8_t kind[7] = { 0x00u, 0x01u, 0x03u, 0xFFu, 0x04u,
+                                     0xFFu, 0x02u };
+    static const uint8_t ext_kind[7] = { 0x13u, 0x15u, 0x10u, 0xFFu, 0x1Bu,
+                                         0xFFu, 0x12u };
+    const uint8_t *adva = s_rep, *data = &s_rep[6];
+    const uint8_t *target = (const uint8_t *)0;
+    uint8_t  hdr = (uint8_t)s_rep_info, type = (uint8_t)(hdr & 0x0Fu);
+    uint8_t  pri = (uint8_t)(((s_rep_info >> 8) & 3u) + 1u);
+    uint8_t  sec = (uint8_t)((s_rep_info >> 10) & 3u);
+    uint8_t  sid = 0xFFu, txp = 0x7Fu, evt, more = 0u;
+    uint16_t dlen, n;
+    uint32_t key = 2166136261ul;
+    uint8_t  i;
+
+    sec = (uint8_t)((sec == 3u) ? 0u : sec + 1u);
+    if (type == 0x07u) {
+        /* Extended header: its length and the AdvMode, the flags, then
+         * AdvA, TargetA, CTEInfo, ADI, AuxPtr, SyncInfo and TxPower as
+         * flagged; the AdvData follows the header. */
+        uint8_t hl = (uint8_t)(s_rep[0] & 0x3Fu), fl = s_rep[1], at = 2u;
+
+        if (!s_scan_ext || s_rep_len < 8u || hl < 7u || hl >= s_rep_len ||
+            (fl & 0x01u) == 0u) {
+            goto drop;                      /* no AdvA: not reported */
+        }
+        adva = &s_rep[2];
+        at = 8u;
+        evt = (uint8_t)(s_rep[0] >> 6);     /* connectable 1, scannable 2 */
+        if (evt > 2u) {
+            goto drop;
+        }
+        if (fl & 0x02u) {
+            if (hl < 13u) {
+                goto drop;
             }
-            if (r.name[0] != '\0') {
-                s_scan_named |= bit;
+            evt |= 0x04u;                   /* directed, to TargetA */
+            target = &s_rep[at];
+            at = (uint8_t)(at + 6u);
+        }
+        if (fl & 0x04u) { at = (uint8_t)(at + 1u); }
+        if (fl & 0x08u) {
+            if ((uint8_t)(at + 2u) > (uint8_t)(1u + hl)) {
+                goto drop;
             }
+            sid = (uint8_t)(s_rep[at + 1u] >> 4);
+            key = (key ^ s_rep[at]) * 16777619ul;
+            key = (key ^ s_rep[at + 1u]) * 16777619ul;
+            at = (uint8_t)(at + 2u);
+        }
+        if (fl & 0x10u) { more = 0x40u; at = (uint8_t)(at + 3u); }
+        if (fl & 0x20u) { at = (uint8_t)(at + 18u); }
+        if ((fl & 0x40u) && at <= hl) { txp = s_rep[at]; }
+        data = &s_rep[1u + hl];
+        dlen = (uint16_t)(s_rep_len - 1u - hl);
+        key ^= 0x80u;
+    } else {
+        if (type > 6u || kind[type] == 0xFFu || s_rep_len < 6u ||
+            (type == 0x01u && s_rep_len < 12u)) {
+            goto drop;
+        }
+        dlen = (uint16_t)((type == 0x01u) ? 0u : s_rep_len - 6u);
+        evt = ext_kind[type];
+        if (type == 0x01u) {
+            target = &s_rep[6];             /* ADV_DIRECT_IND's TargetA */
         }
     }
-    if (TIKU_CLOCK_LT(s_scan_roll, tiku_clock_time())) {
-        tiku_ble_adv_observe_stop();
-        if (tiku_ble_adv_observe_start(0u) != 0) {
-            s_scanning = 0u;                /* the radio was taken */
-            return;
+    for (i = 0u; i < 6u; i++) {
+        key = (key ^ adva[i]) * 16777619ul;
+    }
+    key = (key ^ type) * 16777619ul;
+    if (s_rep_off == 0u && scan_seen(key)) {
+        goto drop;
+    }
+    if (!s_scan_ext) {
+        if (dlen > 31u || out_max < (uint16_t)(15u + dlen)) {
+            goto drop;
         }
-        s_scan_sent = 0u;
-        s_scan_named = 0u;
-        s_scan_roll = (tiku_clock_time_t)(tiku_clock_time() + SCAN_ROLL);
+        out[0] = HCI_EVT;
+        out[1] = EVT_LE_META;
+        out[2] = (uint8_t)(12u + dlen);
+        out[3] = LE_ADV_REPORT;
+        out[4] = 1u;
+        out[5] = kind[type];
+        out[6] = (uint8_t)((hdr >> 6) & 1u);
+        memcpy(&out[7], adva, 6u);
+        out[13] = (uint8_t)dlen;
+        memcpy(&out[14], data, dlen);
+        out[14u + dlen] = (uint8_t)(0u - ((s_rep_info >> 16) & 0x7Fu));
+        s_rep_off = 0u;
+        s_rep_have = 0u;
+        return (int)(15u + dlen);
+    }
+    /* What is left of the data, 229 octets an event: more to come, or the
+     * last, cut short when the advertiser chained more behind it. */
+    n = (uint16_t)(dlen - s_rep_off);
+    if (n > 229u) {
+        n = 229u;
+        evt |= 0x20u;
+    } else {
+        evt |= more;
+    }
+    if (out_max < (uint16_t)(29u + n)) {
+        goto drop;
+    }
+    memset(out, 0, 29u);
+    out[0] = HCI_EVT;
+    out[1] = EVT_LE_META;
+    out[2] = (uint8_t)(26u + n);
+    out[3] = LE_EXT_ADV_REPORT;
+    out[4] = 1u;
+    out[5] = evt;
+    out[7] = (uint8_t)((hdr >> 6) & 1u);
+    memcpy(&out[8], adva, 6u);
+    out[14] = pri;
+    out[15] = sec;
+    out[16] = sid;
+    out[17] = txp;
+    out[18] = (uint8_t)(0u - ((s_rep_info >> 16) & 0x7Fu));
+    if (target != (const uint8_t *)0) {
+        out[21] = (uint8_t)((hdr >> 7) & 1u);   /* RxAdd: its type */
+        memcpy(&out[22], target, 6u);
+    }
+    out[28] = (uint8_t)n;
+    memcpy(&out[29], &data[s_rep_off], n);
+    s_rep_off = (uint8_t)(s_rep_off + n);
+    if ((evt & 0x20u) == 0u) {
+        s_rep_off = 0u;
+        s_rep_have = 0u;
+    }
+    return (int)(29u + n);
+drop:
+    s_rep_off = 0u;
+    s_rep_have = 0u;
+    return 0;
+}
+
+/** @brief With no slot in use and no scan, give the radio back to the M33
+ *         and park the FLPR. */
+static void
+radio_idle(void)
+{
+    if (s_claimed && !slot_any() && !s_scanning) {
+        tiku_radio_arch_constlat_hold(0);
+        tiku_ble_adv_conn_release();
+        s_claimed = 0u;
+        flpr_idle();
     }
 }
 
-/** @brief LE Set Scan Enable: the observer, until the host stops it. */
+/** @brief LE Set Scan Enable: the FLPR's scanner on the PHYs set, until
+ *         the host stops it. */
 static uint8_t
 scan_enable(uint8_t on)
 {
     if (!on) {
         if (s_scanning) {
-            tiku_ble_adv_observe_stop();
+            (void)tiku_flpr_arch_scan(0u);
             s_scanning = 0u;
+            s_rep_have = 0u;
+            s_rep_off = 0u;
+            radio_idle();
         }
         return ST_OK;
     }
     if (s_scanning) {
         return ST_OK;
     }
-    if (tiku_ble_adv_observe_start(0u) != 0) {
+    if (radio_claim() != 0) {
         return ST_DISALLOWED;               /* the radio is someone's */
     }
     s_scanning = 1u;
-    s_scan_sent = 0u;
-    s_scan_named = 0u;
+    s_seen_n = 0u;
     s_scan_roll = (tiku_clock_time_t)(tiku_clock_time() + SCAN_ROLL);
+    if (tiku_flpr_arch_scan(s_scan_phys) != 0) {
+        s_scanning = 0u;
+        radio_idle();
+        return ST_UNSPECIFIED;
+    }
     return ST_OK;
 }
 
@@ -583,7 +729,7 @@ slot_job(uint8_t adv)
 /**
  * @brief Take the radio for the FLPR's first job: the arbiter's claim, the
  *        static link config, the clocks held, the FLPR out of its park.
- * @return 0, or -1 when a beacon or a scan has the radio.
+ * @return 0, or -1 when the M33's beacon or its own scan has the radio.
  */
 static int
 radio_claim(void)
@@ -613,12 +759,7 @@ radio_release(void)
         s_linked = 0u;
         s_initiating = 0u;
         s_advertising = 0u;
-        if (!slot_any()) {
-            tiku_radio_arch_constlat_hold(0);
-            tiku_ble_adv_conn_release();
-            s_claimed = 0u;
-            flpr_idle();
-        }
+        radio_idle();
     }
 }
 
@@ -648,6 +789,7 @@ static uint8_t
 adv_start(void)
 {
     uint8_t adv[48], rsp[48], advlen, rsplen, i = slot_free();
+    const uint8_t *own = s_adv_ext ? s_set_addr : s_addr;
 
     if (slot_job(1u) != 0xFFu || slot_job(0u) != 0xFFu) {
         return ST_OK;                         /* running, or after the job */
@@ -656,13 +798,40 @@ adv_start(void)
         return ST_DISALLOWED;                 /* no slot, or no radio */
     }
     slot_use(i);
-    advlen = tiku_radio_arch_adv_build(adv, s_addr, s_adv_data, s_adv_len);
+    if (s_adv_ext && s_ext_kind != 0u) {
+        /* AUX_ADV_IND, TxAdd random: extended header 9 with the AdvMode,
+         * AdvA and ADI, then the AdvData; on a data channel drawn now. */
+        uint8_t ch = 0u;
+
+        tiku_trng_arch_init();
+        (void)tiku_trng_arch_read_bytes(&ch, 1);
+        s_ext_pdu[0] = 0x47u;
+        s_ext_pdu[1] = (uint8_t)(10u + s_ext_len);
+        s_ext_pdu[3] = (uint8_t)(9u | ((s_ext_kind == 2u) ? 0x40u : 0x00u));
+        s_ext_pdu[2] = s_ext_pdu[3];
+        s_ext_pdu[4] = 0x09u;
+        memcpy(&s_ext_pdu[5], own, 6u);
+        s_ext_pdu[11] = (uint8_t)s_ext_did;
+        s_ext_pdu[12] = (uint8_t)(((s_ext_did >> 8) & 0x0Fu) |
+                                  (uint8_t)(s_ext_sid << 4));
+        s_advertising = 1u;
+        if (tiku_flpr_arch_conn_start_ext(
+                s_ext_pdu, (uint32_t)EXT_DATA_AT + s_ext_len, own,
+                (uint8_t)(s_ext_kind == 2u), s_ext_pri, s_ext_sec,
+                (uint8_t)(ch % 37u),
+                (uint16_t)(s_ext_pdu[11] |
+                           ((uint16_t)s_ext_pdu[12] << 8))) != 0) {
+            radio_release();
+            return ST_UNSPECIFIED;
+        }
+        return ST_OK;
+    }
+    advlen = tiku_radio_arch_adv_build(adv, own, s_adv_data, s_adv_len);
     adv[0] = (uint8_t)(s_own_type ? 0x40u : 0x00u);   /* ADV_IND, TxAdd */
-    rsplen = tiku_radio_arch_scanrsp_build(rsp, s_addr, s_rsp_data,
-                                           s_rsp_len);
+    rsplen = tiku_radio_arch_scanrsp_build(rsp, own, s_rsp_data, s_rsp_len);
     rsp[0] = (uint8_t)(s_own_type ? 0x44u : 0x04u);   /* SCAN_RSP */
     s_advertising = 1u;
-    if (tiku_flpr_arch_conn_start(adv, advlen, rsp, rsplen, s_addr) != 0) {
+    if (tiku_flpr_arch_conn_start(adv, advlen, rsp, rsplen, own) != 0) {
         radio_release();
         return ST_UNSPECIFIED;
     }
@@ -717,7 +886,7 @@ init_access_address(void)
  * @return ST_OK, or the HCI status saying why it did not start
  */
 static uint8_t
-init_start(const uint8_t *p)
+init_start(const uint8_t *p, uint8_t phys)
 {
     tiku_flpr_init_t in;
     uint8_t b[3], i = slot_free(), adv = slot_job(1u);
@@ -729,12 +898,11 @@ init_start(const uint8_t *p)
         return ST_UNSUPPORTED;                /* random address only */
     }
     if (adv != 0xFFu) {
-        /* The FLPR runs one job at a time: the advertising waits. */
+        /* The FLPR runs one job at a time: the advertising waits.  A
+         * scan goes on; its listening gives way to the initiator's. */
         slot_use(adv);
         tiku_flpr_arch_conn_stop();
         s_advertising = 0u;
-    } else {
-        (void)scan_enable(0u);                /* the radio is the FLPR's */
     }
     if (radio_claim() != 0) {
         return ST_DISALLOWED;
@@ -760,6 +928,7 @@ init_start(const uint8_t *p)
     in.hop = INIT_HOP;
     in.sca = INIT_SCA;
     in.ms = INIT_MS;
+    in.phys = phys;
     s_initiating = 1u;
     if (tiku_flpr_arch_conn_init(&in) != 0) {
         radio_release();
@@ -805,6 +974,19 @@ mailbox_serve(void)
         uint8_t link = tiku_flpr_arch_conn_rx_link(), llid = 2u;
         int n;
 
+        if (link == 0xFFu) {
+            /* A scan report: the one in hand is the host's first. */
+            if (!s_scanning || s_rep_have) {
+                tiku_flpr_arch_conn_rx_drop();
+                continue;
+            }
+            s_rep_info = tiku_flpr_arch_conn_rx_info();
+            n = tiku_flpr_arch_conn_recv(s_rep, sizeof s_rep, &llid);
+            s_rep_len = (uint8_t)((n > 0) ? n : 0);
+            s_rep_off = 0u;
+            s_rep_have = (uint8_t)(n > 0);
+            continue;
+        }
         if (link >= TIKU_FLPR_LINKS || !s_slot[link].linked) {
             break;
         }
@@ -863,6 +1045,7 @@ static void
 slot_follow(void)
 {
     uint32_t st = tiku_flpr_arch_conn_state();
+    uint8_t  ended = 0u;
 
     if (st == 1u && !s_linked) {
         s_enc_seen = 0u;
@@ -874,9 +1057,17 @@ slot_follow(void)
         } else {
             s_advertising = 0u;
             s_adv_on = 0u;                    /* a connection ends ADV_IND */
+            ended = s_adv_ext;
         }
         s_linked = 1u;
         link_up_event();
+        if (ended) {
+            /* LE Advertising Set Terminated: set 0, by this connection. */
+            uint8_t e[9] = { HCI_EVT, EVT_LE_META, 6u, 0x12u, ST_OK, 0u,
+                             (uint8_t)(HCI_HANDLE & 0xFFu),
+                             (uint8_t)(HCI_HANDLE >> 8), 0u };
+            rxq_push(e, 9u);
+        }
     } else if (st == 1u && s_linked) {
         uint32_t status;
         uint32_t seq = tiku_flpr_arch_phy_done(&status);
@@ -962,6 +1153,7 @@ cmd_uses_status(uint16_t op)
     case 0x0406u:                             /* Disconnect */
     case 0x041Du:                             /* Read Remote Version */
     case 0x200Du:                             /* LE Create Connection */
+    case 0x2043u:                             /* LE Extended Create Conn. */
     case 0x2013u:                             /* LE Connection Update */
     case 0x2016u:                             /* LE Read Remote Features */
     case 0x2019u:                             /* LE Enable Encryption */
@@ -1020,16 +1212,55 @@ command(uint16_t op, const uint8_t *p, uint8_t n)
     switch (op) {
     case 0x0C03u:                             /* Reset */
         s_adv_on = 0u;
+        s_adv_ext = 0u;
+        s_ext_kind = 0u;
+        s_ext_len = 0u;
         txq_clear();
         slots_drop();
         (void)scan_enable(0u);
         cmd_done(op, ST_OK);
         return;
     case 0x200Bu:                             /* LE Set Scan Parameters */
-        cmd_done(op, s_scanning ? ST_DISALLOWED : ST_OK);
+        if (s_scanning) {
+            cmd_done(op, ST_DISALLOWED);
+        } else {
+            s_scan_phys = 0x01u;              /* a legacy scan is on 1M */
+            cmd_done(op, ST_OK);
+        }
         return;
     case 0x200Cu:                             /* LE Set Scan Enable */
+        if (n >= 2u && p[0] && !s_scanning) {
+            s_scan_ext = 0u;
+            s_scan_phys = 0x01u;
+            s_scan_dedup = p[1];
+        }
         cmd_done(op, (n >= 1u) ? scan_enable(p[0]) : ST_INVALID_PARAMS);
+        return;
+    case 0x2041u:                             /* LE Set Ext Scan Parameters */
+        /* Own address type, filter, the PHYs to scan on (1M, Coded or
+         * both) and five octets a PHY; the scan is passive and listens
+         * whenever nothing else is due. */
+        if (n < 8u || (p[2] == 0x05u && n < 13u)) {
+            cmd_done(op, ST_INVALID_PARAMS);
+        } else if (p[2] != 0x01u && p[2] != 0x04u && p[2] != 0x05u) {
+            cmd_done(op, ST_UNSUPPORTED);
+        } else if (s_scanning) {
+            cmd_done(op, ST_DISALLOWED);
+        } else {
+            s_scan_phys = p[2];
+            cmd_done(op, ST_OK);
+        }
+        return;
+    case 0x2042u:                             /* LE Set Ext Scan Enable */
+        if (n < 6u) {
+            cmd_done(op, ST_INVALID_PARAMS);
+            return;
+        }
+        if (p[0] && !s_scanning) {
+            s_scan_ext = 1u;
+            s_scan_dedup = p[1];
+        }
+        cmd_done(op, scan_enable(p[0]));
         return;
     case 0x0C01u:                             /* Set Event Mask */
     case 0x2001u:                             /* LE Set Event Mask */
@@ -1093,8 +1324,105 @@ command(uint16_t op, const uint8_t *p, uint8_t n)
                 (uint32_t)(p[0] | ((uint32_t)p[1] << 8)) * 625u;
             s_adv_type = p[4];
             s_own_type = (uint8_t)(p[5] & 1u);
+            s_adv_ext = 0u;
+            s_ext_kind = 0u;
             cmd_done(op, ST_OK);
         }
+        return;
+    case 0x2036u:                             /* LE Set Ext Adv Parameters */
+        /* Handle, properties (2), interval min and max (3 each), channel
+         * map, own and peer address types, peer address, filter, TX power,
+         * primary PHY, skip, secondary PHY, SID, scan request notify. */
+        if (n < 25u) {
+            cmd_done(op, ST_INVALID_PARAMS);
+        } else if (p[0] != 0u) {
+            cmd_done(op, ST_UNKNOWN_ADV_SET);
+        } else if (s_adv_on) {
+            cmd_done(op, ST_DISALLOWED);
+        } else {
+            uint16_t props = (uint16_t)(p[1] | ((uint16_t)p[2] << 8));
+
+            tiku_flpr_arch_adv_gap_us =
+                ((uint32_t)p[3] | ((uint32_t)p[4] << 8) |
+                 ((uint32_t)p[5] << 16)) * 625u;
+            /* The FLPR sends an ADV_IND on 1M, or extended PDUs that are
+             * not scannable, their primary on 1M or Coded; any other set
+             * is refused when the host enables it. */
+            s_adv_type = 0xFFu;
+            s_ext_kind = 0u;
+            if (props == 0x0013u && p[20] == 0x01u) {
+                s_adv_type = 0x00u;
+            } else if (props <= 0x0001u && (p[20] == 1u || p[20] == 3u) &&
+                       p[22] >= 1u && p[22] <= 3u && p[23] <= 0x0Fu) {
+                s_adv_type = 0x00u;
+                s_ext_kind = (uint8_t)(1u + props);
+                s_ext_pri = (uint8_t)(p[20] - 1u);
+                s_ext_sec = (uint8_t)(p[22] - 1u);
+                s_ext_sid = p[23];
+            }
+            s_own_type = (uint8_t)(p[10] & 1u);
+            s_adv_ext = 1u;
+            r[0] = ST_OK;
+            r[1] = (uint8_t)tiku_radio_arch_txpower();
+            cmd_complete(op, r, 2u);
+        }
+        return;
+    case 0x2035u:                             /* LE Set Adv Set Random Addr */
+        if (n < 7u || ((p[6] & 0xC0u) != 0xC0u && (p[6] & 0xC0u) != 0x40u)) {
+            cmd_done(op, ST_INVALID_PARAMS);
+        } else if (p[0] != 0u) {
+            cmd_done(op, ST_UNKNOWN_ADV_SET);
+        } else if (s_adv_on) {
+            cmd_done(op, ST_DISALLOWED);
+        } else {
+            memcpy(s_set_addr, &p[1], 6u);
+            cmd_done(op, ST_OK);
+        }
+        return;
+    case 0x2037u:                             /* LE Set Ext Advertising Data */
+    case 0x2038u:                             /* LE Set Ext Scan Response */
+        /* Handle, operation, fragment preference, length, data: whole in
+         * one command (operation 3), as much as a legacy PDU carries, or
+         * as one AUX_ADV_IND does for a set that sends those. */
+        if (n < 4u || p[1] != 0x03u || (uint16_t)n < (uint16_t)(4u + p[3]) ||
+            p[3] > ((op == 0x2037u && s_ext_kind != 0u) ? EXT_DATA_MAX
+                                                         : 31u)) {
+            cmd_done(op, ST_INVALID_PARAMS);
+        } else if (p[0] != 0u) {
+            cmd_done(op, ST_UNKNOWN_ADV_SET);
+        } else if (op == 0x2037u && s_ext_kind != 0u) {
+            memcpy(&s_ext_pdu[EXT_DATA_AT], &p[4], p[3]);
+            s_ext_len = p[3];
+            s_ext_did++;
+            cmd_done(op, ST_OK);
+        } else if (op == 0x2037u) {
+            memcpy(s_adv_data, &p[4], p[3]);
+            s_adv_len = p[3];
+            cmd_done(op, ST_OK);
+        } else {
+            memcpy(s_rsp_data, &p[4], p[3]);
+            s_rsp_len = p[3];
+            cmd_done(op, ST_OK);
+        }
+        return;
+    case 0x2039u:                             /* LE Set Ext Adv Enable */
+        /* Enable, the number of sets, then handle, duration (2) and
+         * events a set; no set named stops them all. */
+        if (n < 2u || p[1] > 1u || n < (uint8_t)(2u + 4u * p[1]) ||
+            (p[0] && p[1] == 0u)) {
+            cmd_done(op, ST_INVALID_PARAMS);
+        } else if (p[1] == 1u && p[2] != 0u) {
+            cmd_done(op, ST_UNKNOWN_ADV_SET);
+        } else if (p[0] && (p[3] | p[4] | p[5]) != 0u) {
+            cmd_done(op, ST_UNSUPPORTED);     /* it runs until stopped */
+        } else {
+            cmd_done(op, adv_enable(p[0]));
+        }
+        return;
+    case 0x203Bu:                             /* LE Read Number of Adv Sets */
+        r[0] = ST_OK;
+        r[1] = 1u;
+        cmd_complete(op, r, 2u);
         return;
     case 0x2007u:                             /* LE Read Adv TX Power */
         r[0] = ST_OK;
@@ -1124,7 +1452,26 @@ command(uint16_t op, const uint8_t *p, uint8_t n)
             cmd_status(op, ST_INVALID_PARAMS);
             return;
         }
-        cmd_status(op, init_start(p));
+        cmd_status(op, init_start(p, 0x01u));
+        return;
+    case 0x2043u:                             /* LE Extended Create Conn. */
+        /* Filter, own and peer address types, peer address, the PHY to
+         * look on, then its scan interval and window and the link's
+         * parameters, as LE Create Connection gives them. */
+        if (n < 26u) {
+            cmd_status(op, ST_INVALID_PARAMS);
+        } else if (p[9] != 0x01u && p[9] != 0x04u) {
+            cmd_status(op, ST_UNSUPPORTED);   /* 1M, or Coded */
+        } else {
+            uint8_t q[25];
+
+            memset(q, 0, sizeof q);
+            q[5] = p[2];
+            memcpy(&q[6], &p[3], 6u);
+            q[12] = p[1];
+            memcpy(&q[13], &p[14], 8u);       /* interval to timeout */
+            cmd_status(op, init_start(q, p[9]));
+        }
         return;
     case 0x200Eu:                             /* LE Create Connection Cancel */
         if (slot_job(0u) == 0xFFu) {
@@ -1166,7 +1513,7 @@ command(uint16_t op, const uint8_t *p, uint8_t n)
     case 0x2003u:                             /* LE Read Local Features */
         memset(r, 0, 9u);
         r[1] = 0x21u;                         /* LE Encryption, data length */
-        r[2] = 0x09u;                         /* LE 2M PHY, LE Coded PHY */
+        r[2] = 0x19u;                         /* 2M, Coded, ext. advertising */
         cmd_complete(op, r, 9u);
         return;
     case 0x2013u:                             /* LE Connection Update */
@@ -1366,7 +1713,6 @@ hci_recv(uint8_t *out, uint16_t out_max)
         }
     }
     acl_drain();
-    scan_follow();
     if (s_rxq_count > 0u) {
         uint8_t len = s_rxq_len[s_rxq_head];
 
@@ -1377,6 +1723,24 @@ hci_recv(uint8_t *out, uint16_t out_max)
         s_rxq_head = (uint8_t)((s_rxq_head + 1u) % RXQ_SLOTS);
         s_rxq_count--;
         return (int)len;
+    }
+    if (s_scanning) {
+        if (TIKU_CLOCK_LT(s_scan_roll, tiku_clock_time())) {
+            s_seen_n = 0u;                    /* a new round */
+            s_scan_roll = (tiku_clock_time_t)(tiku_clock_time() + SCAN_ROLL);
+        }
+        /* The report in hand, and whatever waited behind it. */
+        while (s_rep_have) {
+            n = scan_event(out, out_max);
+            if (!s_rep_have) {
+                tiku_atomic_enter();
+                mailbox_serve();
+                tiku_atomic_exit();
+            }
+            if (n > 0) {
+                return n;
+            }
+        }
     }
     if (s_aclq_count == 0u) {
         return 0;
@@ -1454,6 +1818,10 @@ tiku_bt_controller_power(uint8_t on)
         return TIKU_DRV_ERR_NOT_PRESENT;
     }
     memset(s_addr, 0, sizeof s_addr);
+    s_adv_ext = 0u;
+    s_ext_kind = 0u;
+    s_ext_len = 0u;
+    s_scan_ext = 0u;
     s_rxq_head = 0u;
     s_rxq_count = 0u;
     txq_clear();

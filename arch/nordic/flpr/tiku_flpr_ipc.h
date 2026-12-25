@@ -342,6 +342,20 @@ typedef struct {
     volatile uint32_t cmd_link;
     volatile uint8_t  arg[TIKU_FLPR_ARG_BYTES];
     tiku_flpr_link_t  link[TIKU_FLPR_LINKS];
+    /* The AUX_ADV_IND of extended advertising as the RADIO sends it: S0,
+     * LENGTH, the S1 slot, then the payload.  The M33 writes it before
+     * TIKU_FLPR_CMD_CONN_ADV and leaves it alone while the job runs. */
+    volatile uint8_t  ext_pdu[TIKU_FLPR_DLE_BUF_SIZE];
+    /* The scanner: the PHYs the M33 wants scanned (bit 0 1M, bit 2 Coded,
+     * 0 none), taken at TIKU_FLPR_CMD_SCAN, and those the FLPR scans.  Its
+     * reports come through f2a with f2a_link 0xFF: an advertising PDU's
+     * payload, and in f2a_llid the header's first octet, the primary PHY
+     * << 8, the secondary << 10 (3: none) and the RSSI's magnitude << 16. */
+    volatile uint32_t scan_req;
+    volatile uint32_t scan_on;
+    /* Nonzero while the M33 waits for the radio: the scanner then naps
+     * where it would listen, and a nap is what lends the radio. */
+    volatile uint32_t loan_want;
 } tiku_flpr_shared_t;
 
 _Static_assert(sizeof(tiku_flpr_shared_t) <= TIKU_FLPR_PAGE_BYTES,
@@ -366,6 +380,15 @@ typedef struct {
     uint32_t gap_us;                    /* microseconds from one advertising */
                                         /* event to the next, before the     */
                                         /* 0..10 ms delay; 0 = 20000         */
+    /* Extended advertising: ADV_EXT_IND on the three primary channels
+     * points at the AUX_ADV_IND in the page's ext_pdu, sent on data channel
+     * aux_ch.  PHYs are 0 1M, 1 2M, 2 Coded. */
+    uint8_t  ext;                       /* 0 legacy, 1 not connectable,     */
+                                        /* 2 connectable                    */
+    uint8_t  pri_phy;                   /* primary: 0 or 2                  */
+    uint8_t  sec_phy;
+    uint8_t  aux_ch;                    /* 0..36                            */
+    uint16_t adi;                       /* DID, and the SID in the top 4    */
 } tiku_flpr_conn_t;
 
 /* TIKU_FLPR_CMD_CONN_INIT's argument in arg: the peer to connect to,
@@ -389,6 +412,8 @@ typedef struct {
     uint8_t  chm[5];                    /* channel map, 37 bits             */
     uint8_t  sca;                       /* this clock's accuracy, 0..7      */
     uint16_t ms;                        /* how long to look for the peer    */
+    uint8_t  phys;                      /* where to look: bit 0 1M, bit 2   */
+                                        /* Coded; 0 is 1M                   */
 } tiku_flpr_init_t;
 
 _Static_assert(sizeof(tiku_flpr_conn_t) <= TIKU_FLPR_ARG_BYTES &&
@@ -457,6 +482,10 @@ _Static_assert(sizeof(tiku_flpr_conn_t) <= TIKU_FLPR_ARG_BYTES &&
  */
 #define TIKU_FLPR_CMD_RESTART    10u
 #define TIKU_FLPR_CMD_CONN_INIT  11u
+/** @brief Take scan_req: listen on the advertising channels of those PHYs
+ *         whenever no link's or advertiser's event is due, and report what
+ *         is heard; with 0, stop. */
+#define TIKU_FLPR_CMD_SCAN       12u
 /** @brief Response words the firmware writes to rsp. */
 #define TIKU_FLPR_RSP_PARKED  1u
 /** @brief VEVIF task the app core triggers to end a WFI of the firmware;

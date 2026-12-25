@@ -380,6 +380,25 @@ uint32_t tiku_flpr_arch_conn_updates(uint32_t *chan_map, uint32_t *conn_upd);
 void tiku_flpr_arch_conn_stop(void);
 
 /**
+ * @brief Start extended advertising on the FLPR without blocking: its
+ *        ADV_EXT_INDs on the primary PHY point at @p pdu, the AUX_ADV_IND,
+ *        on data channel @p aux_ch and the secondary PHY.
+ *
+ * @param pdu          The AUX_ADV_IND as the RADIO sends it: S0, LENGTH,
+ *                     the S1 slot, the payload; @p len bytes in all
+ * @param addr         Its AdvA, which an AUX_CONNECT_REQ must name
+ * @param connectable  Nonzero to take a link from an AUX_CONNECT_REQ
+ * @param pri_phy      0 1M or 2 Coded
+ * @param sec_phy      0 1M, 1 2M or 2 Coded
+ * @param adi          The ADI both PDUs carry: DID, the SID in the top 4
+ * @return 0 handed over, -1 not running / bad args.  Poll conn_active().
+ */
+int tiku_flpr_arch_conn_start_ext(const uint8_t *pdu, uint32_t len,
+                                  const uint8_t *addr, uint8_t connectable,
+                                  uint8_t pri_phy, uint8_t sec_phy,
+                                  uint8_t aux_ch, uint16_t adi);
+
+/**
  * @brief Start advertising and holding a link on the FLPR without blocking.
  * @return 0 handed over, -1 not running / bad args.  Poll conn_active().
  */
@@ -434,8 +453,29 @@ uint8_t tiku_flpr_arch_link_select(uint8_t link);
 /** @brief Is a received L2CAP fragment waiting? (peek, no consume). */
 int tiku_flpr_arch_conn_rx_ready(void);
 
-/** @brief The link the waiting fragment came on. */
+/** @brief The link the waiting fragment came on, or 0xFF for a scan
+ *         report: an advertising PDU's payload. */
 uint8_t tiku_flpr_arch_conn_rx_link(void);
+
+/** @brief A waiting scan report's PDU header octet, with its primary PHY
+ *         << 8, its secondary << 10 (3: none) and the RSSI's magnitude
+ *         << 16; PHYs are 0 1M, 1 2M, 2 Coded. */
+uint32_t tiku_flpr_arch_conn_rx_info(void);
+
+/** @brief Let go of what waits in the mailbox, unread. */
+void tiku_flpr_arch_conn_rx_drop(void);
+
+/**
+ * @brief Start the FLPR's scanner on @p phys (bit 0 1M, bit 2 Coded), or
+ *        stop it with 0 and wait until it is off the radio.
+ *
+ * It listens whenever no link's or advertiser's event is due, and naps
+ * instead while the M33 waits for the radio; its reports come as
+ * conn_rx_link() 0xFF.
+ *
+ * @return 0, or -1 with the FLPR not running
+ */
+int tiku_flpr_arch_scan(uint8_t phys);
 
 /**
  * @brief 1 while the firmware holds the radio for a job, so that this core
