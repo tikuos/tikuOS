@@ -265,6 +265,11 @@ uint32_t tiku_flpr_arch_adv_tifs(void);
  *         to the controller at the next advertise; 0 = its own figure. */
 extern uint32_t tiku_flpr_arch_adv_txen_ticks;
 
+/** @brief Microseconds from one advertising event to the next that the next
+ *         advertise uses, before the 0..10 ms delay each event adds; 0 for
+ *         the firmware's 20 ms. */
+extern uint32_t tiku_flpr_arch_adv_gap_us;
+
 /** @brief Raw conn_state: 0 advertising, 1 connected, 2 gave up, 3 ended. */
 uint32_t tiku_flpr_arch_conn_state(void);
 

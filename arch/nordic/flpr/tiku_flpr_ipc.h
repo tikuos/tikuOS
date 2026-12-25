@@ -333,6 +333,9 @@ typedef struct {
     uint32_t txen_ticks;                /* TIMER10 ticks from a SCAN_REQ's  */
                                         /* end to the reply's TXEN; 0 =     */
                                         /* the controller's own figure      */
+    uint32_t gap_us;                    /* microseconds from one advertising */
+                                        /* event to the next, before the     */
+                                        /* 0..10 ms delay; 0 = 20000         */
 } tiku_flpr_conn_t;
 
 /* TIKU_FLPR_CMD_CONN_INIT's argument in a2f_buf: the peer to connect to,

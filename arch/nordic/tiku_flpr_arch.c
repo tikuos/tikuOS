@@ -716,6 +716,7 @@ int tiku_flpr_arch_rxprobe(uint32_t *addr_evts, uint32_t *crcok_evts,
 /*---------------------------------------------------------------------------*/
 
 uint32_t tiku_flpr_arch_adv_txen_ticks;      /* 0 = the controller's own */
+uint32_t tiku_flpr_arch_adv_gap_us;          /* 0 = the firmware's 20 ms  */
 
 /**
  * @brief Stage the SCAN_RSP and the reply timing for the next advertise.
@@ -730,6 +731,7 @@ static void flpr_conn_set_scanrsp(volatile tiku_flpr_conn_t *in,
     uint32_t i;
 
     in->txen_ticks = tiku_flpr_arch_adv_txen_ticks;
+    in->gap_us = tiku_flpr_arch_adv_gap_us;
 
     if (rsp == (const uint8_t *)0 || rsp_len == 0u ||
         rsp_len > sizeof(in->rsp)) {

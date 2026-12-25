@@ -870,7 +870,11 @@ command(uint16_t op, const uint8_t *p, uint8_t n)
         } else if (s_adv_on) {
             cmd_done(op, ST_DISALLOWED);
         } else {
-            s_adv_type = p[4];                /* interval: the FLPR's own */
+            /* The least interval asked for, 0.625 ms units; the FLPR
+             * adds the 0..10 ms delay to each event. */
+            tiku_flpr_arch_adv_gap_us =
+                (uint32_t)(p[0] | ((uint32_t)p[1] << 8)) * 625u;
+            s_adv_type = p[4];
             s_own_type = (uint8_t)(p[5] & 1u);
             cmd_done(op, ST_OK);
         }

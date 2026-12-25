@@ -1793,11 +1793,20 @@ static void flpr_conn_hold(tiku_flpr_shared_t *sh)
     sh->conn_state = 3u;                         /* link ended               */
 }
 
-/** @brief Advertising gap at 2 MHz: 20 ms plus a 0..10 ms delay. */
-static uint32_t flpr_adv_gap_ticks(uint32_t random)
+/** @brief Advertising gap at 2 MHz: @p gap_us, 20 ms at least, plus a
+ *         0..10 ms delay. */
+static uint32_t flpr_adv_gap_ticks(uint32_t gap_us, uint32_t random)
 {
-    return 40000u + ((random >> 8) % 20001u);
+    if (gap_us < 20000u) {
+        gap_us = 20000u;
+    }
+    return gap_us * T10_PER_US + ((random >> 8) % 20001u);
 }
+
+/* TIMER10 ticks after an ADV_IND's end by which a request's access address
+ * has arrived: T_IFS, the preamble and address at 1M, and 110 us to spare.
+ * The receiver is closed then if none has. */
+#define FLPR_ADV_RX_TICKS  ((150u + 40u + 110u) * T10_PER_US)
 
 /* TIMER10 times the SCAN_RSP.  Every PHYEND clears the timer over DPPI, and
  * COMPARE[0] fires the RADIO's TXEN FLPR_ADV_TXEN_TICKS ticks (2 MHz) after
@@ -1890,7 +1899,7 @@ static void flpr_conn_adv(tiku_flpr_shared_t *sh)
         (const volatile tiku_flpr_conn_t *)sh->a2f_buf;
     uint8_t  addr[6];
     uint32_t alen = in->adv_len, rlen, i, spin, attempt;
-    uint32_t lcg;
+    uint32_t lcg, gap_us = in->gap_us;
     uint8_t  chan = 0u, connected = 0u;
 
     /* advDelay: the Core spec requires a 0..10 ms pseudo-random delay per
@@ -1969,11 +1978,18 @@ static void flpr_conn_adv(tiku_flpr_shared_t *sh)
         r->EVENTS_END      = 0u;
         r->EVENTS_DISABLED = 0u;
         r->EVENTS_CRCOK    = 0u;
+        r->EVENTS_ADDRESS  = 0u;
         NRF_TIMER10_NS->EVENTS_COMPARE[0] = 0u;
         (void)r->EVENTS_PHYEND;
-        for (spin = 0u; spin < 20000u; spin++) {
-            if (r->EVENTS_PHYEND != 0u) {
-                break;                          /* a packet ended           */
+        /* The ADV_IND's end cleared TIMER10: a request's access address is
+         * in by FLPR_ADV_RX_TICKS, and only then is its end waited for. */
+        while (r->EVENTS_ADDRESS == 0u && t10_now() < FLPR_ADV_RX_TICKS) {
+        }
+        if (r->EVENTS_ADDRESS != 0u) {
+            for (spin = 0u; spin < 20000u; spin++) {
+                if (r->EVENTS_PHYEND != 0u) {
+                    break;                      /* a packet ended           */
+                }
             }
         }
         if (r->EVENTS_PHYEND != 0u) {
@@ -2101,7 +2117,7 @@ static void flpr_conn_adv(tiku_flpr_shared_t *sh)
                 lcg = lcg * 1103515245u + 12345u;
                 /* Asleep for most of it: a nap with the clocks off, a doze
                  * for what a nap leaves, then the poll to the tick. */
-                until = t10_now() + flpr_adv_gap_ticks(lcg);
+                until = t10_now() + flpr_adv_gap_ticks(gap_us, lcg);
                 until -= flpr_nap_until(sh, until);
                 flpr_doze_until(sh, until);
                 while ((int32_t)(t10_now() - until) < 0 && sh->cmd == 0u) {
