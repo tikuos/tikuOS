@@ -918,9 +918,13 @@ static void fll_handle_rx_central(const uint8_t *buf, uint8_t op)
             flpr_doorbell_to_app();
         }
     } else if (op == 0x0Du || op == 0x11u) {    /* LL_REJECT(_EXT)_IND      */
-        if (fll_enc == FLL_CENC_RSP) {          /* the peripheral has no key */
+        /* The peripheral has no key.  Its refusal follows its LL_ENC_RSP,
+         * so it ends a start in any state before LL_START_ENC_REQ. */
+        if (fll_enc == FLL_CENC_RSP || fll_enc == FLL_CENC_KEY ||
+            fll_enc == FLL_CENC_START) {
             ls->enc_fail = (op == 0x0Du) ? buf[4] : buf[5];
             fll_enc = FLL_ENC_OFF;
+            fll_cenc_req = 0u;
             flpr_doorbell_to_app();
         }
     } else if (op == 0x16u || (op == 0x17u && fll_phy_proc)) {
