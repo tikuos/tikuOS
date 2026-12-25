@@ -313,6 +313,13 @@ typedef struct {
                                          * nap's end, negative when late      */
     volatile int32_t  conn_err_min;     /* FLPR: a caught packet's start      */
     volatile int32_t  conn_err_max;     /*   against its nominal, in ticks    */
+    /* Packets past the first each way inside connection events: the link's
+     * count, and the most in one event. */
+    volatile uint32_t conn_more;        /* FLPR: exchanges past an event's    */
+                                        /* first                              */
+    volatile uint32_t conn_more_max;    /* FLPR: the most in one event        */
+    volatile uint32_t conn_more_late;   /* FLPR: events ended by a reply this */
+                                        /* side had no time left to arm       */
 } tiku_flpr_shared_t;
 
 _Static_assert(sizeof(tiku_flpr_shared_t) <= 0x400u,

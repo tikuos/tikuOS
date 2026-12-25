@@ -21,6 +21,7 @@
 #include <interfaces/bluetooth/tiku_bt_transport.h>
 #include <interfaces/bluetooth/tiku_ble_adv.h>   /* the radio's owner     */
 #include <kernel/timers/tiku_clock.h>            /* the scan's roll       */
+#include <hal/tiku_cpu.h>                        /* the queues' atomics   */
 #include <arch/nordic/tiku_trng_arch.h>          /* a link's AA, CRC init */
 
 #include <string.h>
@@ -68,6 +69,7 @@
 #define HCI_HANDLE              0x0000u
 #define ACL_LEN                 TIKU_FLPR_DLE_MAX_OCTETS
 #define ACL_BUFS                4u
+#define ACLQ_SLOTS              4u
 
 /* What waits for the host's recv(), whole: events and received ACL. */
 #define RXQ_SLOTS               8u
@@ -86,7 +88,16 @@ static uint8_t  s_rxq_head, s_rxq_count;
 static uint8_t  s_txq[ACL_BUFS][ACL_LEN];
 static uint8_t  s_txq_len[ACL_BUFS];
 static uint8_t  s_txq_llid[ACL_BUFS];
-static uint8_t  s_txq_head, s_txq_count;
+static volatile uint8_t s_txq_head, s_txq_count;
+static volatile uint8_t s_acl_done;     /* taken by the mailbox, unreported */
+
+/* Received fragments, taken from the mailbox at the FLPR's doorbell and
+ * held for recv().  The queues' indexes change in that interrupt: the
+ * transport touches them with interrupts masked. */
+static uint8_t  s_aclq[ACLQ_SLOTS][ACL_LEN];
+static uint8_t  s_aclq_len[ACLQ_SLOTS];
+static uint8_t  s_aclq_llid[ACLQ_SLOTS];
+static volatile uint8_t s_aclq_head, s_aclq_count;
 
 static uint8_t  s_up;                   /* registered, the FLPR running   */
 static uint8_t  s_addr[6];              /* the host's random address, LE  */
@@ -99,7 +110,7 @@ static uint8_t  s_rsp_data[31];
 static uint8_t  s_rsp_len;
 static uint8_t  s_adv_on;               /* the host has advertising on    */
 static uint8_t  s_claimed;              /* the FLPR holds the radio       */
-static uint8_t  s_linked;               /* LE Connection Complete sent    */
+static volatile uint8_t s_linked;       /* LE Connection Complete sent    */
 static uint8_t  s_initiating;           /* LE Create Connection in flight */
 static uint8_t  s_flpr_ours;            /* power-on found the FLPR stopped */
 static uint32_t s_enc_seen;             /* the FLPR's encryption starts   */
@@ -646,12 +657,66 @@ init_start(const uint8_t *p)
     return ST_OK;
 }
 
-/** @brief The rest of the host's ACL, dropped with the link it was for. */
+/** @brief Both ACL queues emptied; the caller has interrupts masked or is
+ *         the doorbell's handler. */
 static void
-txq_clear(void)
+aclq_reset(void)
 {
     s_txq_head = 0u;
     s_txq_count = 0u;
+    s_aclq_head = 0u;
+    s_aclq_count = 0u;
+}
+
+/** @brief The rest of the ACL, both ways, dropped with the link it was
+ *         for. */
+static void
+txq_clear(void)
+{
+    tiku_atomic_enter();
+    aclq_reset();
+    tiku_atomic_exit();
+}
+
+/**
+ * @brief Move ACL between the queues and the mailbox: received fragments
+ *        out while the queue has room, the host's in while the mailbox
+ *        takes them.  The FLPR's doorbell calls it from its handler; the
+ *        transport calls it with interrupts masked.
+ */
+static void
+mailbox_serve(void)
+{
+    if (!s_linked) {
+        return;
+    }
+    while (s_aclq_count < ACLQ_SLOTS && tiku_flpr_arch_conn_rx_ready()) {
+        uint8_t at = (uint8_t)((s_aclq_head + s_aclq_count) % ACLQ_SLOTS);
+        uint8_t llid = 2u;
+        int n = tiku_flpr_arch_conn_recv(s_aclq[at], ACL_LEN, &llid);
+
+        if (n <= 0) {
+            break;
+        }
+        s_aclq_len[at] = (uint8_t)n;
+        s_aclq_llid[at] = llid;
+        s_aclq_count++;
+    }
+    while (s_txq_count > 0u) {
+        int rc = tiku_flpr_arch_conn_send(s_txq[s_txq_head],
+                                          s_txq_len[s_txq_head],
+                                          s_txq_llid[s_txq_head]);
+        if (rc == -2) {
+            break;                            /* the slot is still full */
+        }
+        s_txq_head = (uint8_t)((s_txq_head + 1u) % ACL_BUFS);
+        s_txq_count--;
+        if (rc < 0) {
+            aclq_reset();                     /* the link has gone */
+            break;
+        }
+        s_acl_done++;
+    }
 }
 
 /**
@@ -714,28 +779,18 @@ link_follow(void)
     }
 }
 
-/** @brief Pass the host's ACL to the mailbox while it takes a fragment,
- *         counting each back to the host as completed. */
+/** @brief Serve the mailbox, and count back to the host each of its
+ *         fragments the mailbox has taken since the last call. */
 static void
 acl_drain(void)
 {
-    uint8_t done = 0u;
+    uint8_t done;
 
-    while (s_txq_count > 0u && s_linked) {
-        int rc = tiku_flpr_arch_conn_send(s_txq[s_txq_head],
-                                          s_txq_len[s_txq_head],
-                                          s_txq_llid[s_txq_head]);
-        if (rc == -2) {
-            break;                            /* the slot is still full */
-        }
-        s_txq_head = (uint8_t)((s_txq_head + 1u) % ACL_BUFS);
-        s_txq_count--;
-        if (rc < 0) {
-            txq_clear();                      /* the link has gone */
-            return;
-        }
-        done++;
-    }
+    tiku_atomic_enter();
+    mailbox_serve();
+    done = s_acl_done;
+    s_acl_done = 0u;
+    tiku_atomic_exit();
     if (done != 0u) {
         acl_completed(done);
     }
@@ -1087,11 +1142,13 @@ acl_from_host(const uint8_t *pkt, uint16_t len)
         !s_linked) {
         return -1;
     }
+    tiku_atomic_enter();
     at = (uint8_t)((s_txq_head + s_txq_count) % ACL_BUFS);
     memcpy(s_txq[at], &pkt[5], dlen);
     s_txq_len[at] = (uint8_t)dlen;
     s_txq_llid[at] = (pb == 0x01u) ? 1u : 2u;   /* continuation : start */
     s_txq_count++;
+    tiku_atomic_exit();
     acl_drain();
     return 0;
 }
@@ -1124,7 +1181,7 @@ hci_send(const uint8_t *pkt, uint16_t len)
 
 /**
  * @brief tiku_bt_transport_t recv: a queued event first, else the next
- *        fragment the FLPR received, as ACL.
+ *        received fragment in the queue, as ACL.
  */
 static int
 hci_recv(uint8_t *out, uint16_t out_max)
@@ -1153,13 +1210,20 @@ hci_recv(uint8_t *out, uint16_t out_max)
         s_rxq_count--;
         return (int)len;
     }
-    if (!s_linked || !tiku_flpr_arch_conn_rx_ready()) {
+    if (s_aclq_count == 0u) {
         return 0;
     }
-    n = tiku_flpr_arch_conn_recv(&out[5], (uint32_t)(out_max - 5u), &llid);
-    if (n <= 0) {
-        return 0;
+    n = (int)s_aclq_len[s_aclq_head];
+    if ((uint16_t)(5 + n) > out_max) {
+        return TIKU_DRV_ERR_INVALID;          /* stays for a larger buffer */
     }
+    llid = s_aclq_llid[s_aclq_head];
+    memcpy(&out[5], s_aclq[s_aclq_head], (size_t)n);
+    tiku_atomic_enter();
+    s_aclq_head = (uint8_t)((s_aclq_head + 1u) % ACLQ_SLOTS);
+    s_aclq_count--;
+    mailbox_serve();                          /* room for one that waited */
+    tiku_atomic_exit();
     out[0] = HCI_ACL;
     out[1] = (uint8_t)(HCI_HANDLE & 0xFFu);
     out[2] = (uint8_t)(((HCI_HANDLE >> 8) & 0x0Fu) |
@@ -1207,6 +1271,7 @@ tiku_bt_controller_power(uint8_t on)
             flpr_idle();
             s_flpr_ours = 0u;
             s_rxq_count = 0u;
+            tiku_flpr_arch_bell_set((void (*)(void))0);
             s_up = 0u;
         }
         return TIKU_DRV_OK;
@@ -1223,6 +1288,8 @@ tiku_bt_controller_power(uint8_t on)
     s_rxq_head = 0u;
     s_rxq_count = 0u;
     txq_clear();
+    s_acl_done = 0u;
+    tiku_flpr_arch_bell_set(mailbox_serve);
     s_up = 1u;
     (void)tiku_bt_register_transport(&flpr_hci_transport);
     rc = tiku_bt_init();

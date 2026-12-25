@@ -357,10 +357,18 @@ static void flpr_nap_service(void)
     __asm__ volatile ("msr primask, %0" :: "r" (primask) : "memory");
 }
 
+/* The link's owner's call at each doorbell, or NULL. */
+static void (*flpr_bell)(void);
+
+void tiku_flpr_arch_bell_set(void (*fn)(void))
+{
+    flpr_bell = fn;
+}
+
 /**
  * @brief VPR00 doorbell ISR (IRQ 76): clear the event, take a nap request,
- *        and copy the f2a message into flpr_reply.  tiku_flpr_arch_poll()
- *        also calls it.
+ *        call the link's owner, and copy the f2a message into flpr_reply.
+ *        tiku_flpr_arch_poll() also calls it.
  */
 void tiku_nordic_flpr_isr(void)
 {
@@ -368,6 +376,9 @@ void tiku_nordic_flpr_isr(void)
 
     NRF_VPR00_NS->EVENTS_TRIGGERED[TIKU_FLPR_DOORBELL_EVENT] = 0u;
     flpr_nap_service();
+    if (flpr_bell != (void (*)(void))0) {
+        flpr_bell();
+    }
     if (len > TIKU_FLPR_MSG_CAP) {
         len = TIKU_FLPR_MSG_CAP;
     }

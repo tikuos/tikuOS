@@ -296,7 +296,17 @@ static uint8_t flpr_ll_ack(uint8_t *sn, uint8_t *nesn, uint8_t rx_sn,
  * forwarded unchanged to the M33 host over f2a; the host's fragments come
  * back over a2f and are queued as data PDUs.  ATT/GATT runs on the M33
  * (tiku_bt, through the HCI shim). */
-static uint8_t  fll_tx[TIKU_FLPR_DLE_BUF_SIZE]; /* [hdr][len][S1][pay]     */
+/* The pending PDU, [hdr][len][S1][pay], in one of two buffers; the other
+ * holds a data PDU staged behind a pending one, built and encrypted, that
+ * becomes the pending PDU when that one is acknowledged. */
+static uint8_t  fll_txbuf[2][TIKU_FLPR_DLE_BUF_SIZE]
+                __attribute__((aligned(4)));
+static uint8_t *fll_tx;
+static uint8_t  fll_txi;                /* the pending PDU's buffer         */
+static uint8_t  fll_txn_len;            /* the staged PDU's len; 0 = none   */
+static uint8_t  fll_txn_llid;
+static uint8_t  fll_slot_busy;          /* events in a row begun with a PDU */
+                                        /* pending, 255 the most            */
 static uint8_t  fll_tx_len;             /* payload len; 0 = none            */
 static uint8_t  fll_tx_sent;            /* the last packet sent carried it  */
 static uint8_t  fll_tx_llid;            /* 2 L2CAP / 3 control              */
@@ -480,28 +490,51 @@ static uint8_t flpr_ccm(uint8_t decrypt, uint8_t dir, uint32_t ctr,
     return ok;
 }
 
-static void fll_queue_raw(uint8_t llid, const uint8_t *p, uint8_t plen)
+/** @brief Write a PDU of @p llid with the @p plen bytes at @p p into @p b,
+ *         encrypted under the session's next count when the link encrypts.
+ *  @return The PDU's length, or 0 when the engine failed. */
+static uint8_t fll_load(uint8_t *b, uint8_t llid, const uint8_t *p,
+                        uint8_t plen)
 {
     uint8_t i;
+    b[1] = plen;
+    b[2] = p[0];                        /* S1 = payload[0] (erratum-49)     */
+    for (i = 0u; i < plen; i++) {
+        b[3u + i] = p[i];
+    }
+    if (fll_tx_enc) {                   /* the session's next count, MIC on */
+        if (!flpr_ccm(0u, fll_central, fll_tx_ctr, llid, &b[3], plen)) {
+            return 0u;                  /* the engine failed: nothing sent  */
+        }
+        plen = (uint8_t)(plen + 4u);
+        b[1] = plen;
+        b[2] = b[3];
+        fll_tx_ctr++;
+    }
+    return plen;
+}
+
+static void fll_queue_raw(uint8_t llid, const uint8_t *p, uint8_t plen)
+{
     if (fll_tx_len != 0u || plen == 0u) {
         return;                         /* one PDU in flight                */
     }
     fll_tx_llid = llid;
-    fll_tx[1] = plen;
-    fll_tx[2] = p[0];                   /* S1 = payload[0] (erratum-49)     */
-    for (i = 0u; i < plen; i++) {
-        fll_tx[3u + i] = p[i];
+    fll_tx_len = fll_load(fll_tx, llid, p, plen);
+}
+
+/** @brief The pending PDU was acknowledged: the staged one takes its
+ *         place, or none is pending. */
+static void fll_landed(void)
+{
+    fll_tx_sent = 0u;
+    fll_tx_len = fll_txn_len;
+    if (fll_txn_len != 0u) {
+        fll_txi ^= 1u;
+        fll_tx = fll_txbuf[fll_txi];
+        fll_tx_llid = fll_txn_llid;
+        fll_txn_len = 0u;
     }
-    if (fll_tx_enc) {                   /* the session's next count, MIC on */
-        if (!flpr_ccm(0u, fll_central, fll_tx_ctr, llid, &fll_tx[3], plen)) {
-            return;                     /* the engine failed: nothing sent  */
-        }
-        plen = (uint8_t)(plen + 4u);
-        fll_tx[1] = plen;
-        fll_tx[2] = fll_tx[3];
-        fll_tx_ctr++;
-    }
-    fll_tx_len = plen;
 }
 
 /* Control PDUs that found a PDU in flight wait here in order and go out
@@ -568,6 +601,91 @@ static uint16_t fll_build_tx(uint8_t *out)
     out[1] = 0u;
     out[2] = out[0];
     return 3u;
+}
+
+/** @brief 1 while the host's data may go out: no encryption start or key
+ *         change is under way. */
+static uint8_t fll_host_ok(void)
+{
+    return (uint8_t)((fll_enc == FLL_ENC_OFF && !fll_enc_refresh) ||
+                     fll_enc == FLL_ENC_ON);
+}
+
+/* Events in a row begun with a PDU pending after which the host's data
+ * waits: the pending slot then empties, and a control PDU gets it at the
+ * next event before the data flows again. */
+#define FLL_SLOT_BUSY_MAX  8u
+
+/** @brief 1 when the host has a fragment in a2f that fll_feed() would
+ *         take now, or after the pending PDU is acknowledged. */
+static uint8_t fll_host_waits(const tiku_flpr_shared_t *sh)
+{
+    return (uint8_t)(sh->a2f_seq != fll_a2f_seen && fll_host_ok() &&
+                     fll_slot_busy < FLL_SLOT_BUSY_MAX && fll_cw_n == 0u &&
+                     !fll_term_sent &&
+                     !(fll_tx_len != 0u && fll_tx_llid == 3u));
+}
+
+/**
+ * @brief Take the host's next L2CAP fragment from a2f, when one waits: as
+ *        the pending PDU when none is, else staged behind a pending data
+ *        PDU.  The slot is freed and the M33 rung to fill it again.
+ */
+static void fll_feed(tiku_flpr_shared_t *sh)
+{
+    uint32_t n;
+    uint8_t  llid;
+
+    if (!fll_host_waits(sh) || (fll_tx_len != 0u && fll_txn_len != 0u)) {
+        return;
+    }
+    n = sh->a2f_len;
+    if (n > fll_len_tx) {
+        n = fll_len_tx;                         /* the link's PDU payload    */
+    }
+    llid = (uint8_t)sh->a2f_llid;               /* 2 start / 1 continuation  */
+    if (fll_tx_len == 0u) {
+        fll_queue_raw(llid, (const uint8_t *)(uintptr_t)sh->a2f_buf,
+                      (uint8_t)n);
+    } else if (n != 0u) {
+        fll_txn_len = fll_load(fll_txbuf[fll_txi ^ 1u], llid,
+                               (const uint8_t *)(uintptr_t)sh->a2f_buf,
+                               (uint8_t)n);
+        fll_txn_llid = llid;
+    }
+    fll_a2f_seen = sh->a2f_seq;
+    sh->a2f_ack = sh->a2f_seq;                  /* slot free for the host    */
+    flpr_doorbell_to_app();
+}
+
+static uint8_t conn_empty[4] __attribute__((aligned(4)));
+
+/**
+ * @brief The packet to send now, with the current SN and NESN: the pending
+ *        PDU in place, or an empty one.  More Data is set when @p more and
+ *        a PDU is staged or the host's next fragment waits.
+ *
+ * @param sent  Set to 1 when the packet carries the pending PDU.
+ * @return The packet, for PACKETPTR.
+ */
+static uint8_t *conn_pick(const tiku_flpr_shared_t *sh, uint8_t more,
+                          uint8_t *sent)
+{
+    uint8_t h = (uint8_t)((fll_nesn << 2) | (fll_sn << 3));
+
+    if (more && (fll_txn_len != 0u || fll_host_waits(sh))) {
+        h |= 0x10u;                             /* MD                        */
+    }
+    if (fll_tx_len != 0u) {
+        fll_tx[0] = (uint8_t)((fll_tx_llid & 0x03u) | h);
+        *sent = 1u;
+        return fll_tx;
+    }
+    conn_empty[0] = (uint8_t)(0x01u | h);
+    conn_empty[1] = 0u;
+    conn_empty[2] = conn_empty[0];
+    *sent = 0u;
+    return conn_empty;
 }
 
 /** @brief Tell the M33 a PHY update ended, or a switch happened, with
@@ -1101,6 +1219,188 @@ static uint8_t conn_wait(volatile uint32_t *ev, uint32_t n)
     return 0u;
 }
 
+static uint8_t conn_datrx2[TIKU_FLPR_DLE_BUF_SIZE] __attribute__((aligned(4)));
+
+/** @brief Take a new packet's payload from @p b: decrypted when the link
+ *         encrypts, then LL control handled here or the L2CAP fragment
+ *         passed to the host.
+ *  @return 0, or 1 with fll_reason set when the MIC does not match. */
+static uint8_t conn_take(uint8_t *b, tiku_flpr_shared_t *sh)
+{
+    if (fll_rx_enc) {
+        uint8_t n = b[1];
+        if (n < 5u || !flpr_ccm(1u, (uint8_t)!fll_central, fll_rx_ctr, b[0],
+                                &b[3], (uint8_t)(n - 4u))) {
+            sh->mic_info = (uint32_t)b[0] | ((uint32_t)n << 8) |
+                           (fll_rx_ctr << 16);
+            fll_reason = 0x3Du;                 /* MIC failure               */
+            return 1u;
+        }
+        b[1] = (uint8_t)(n - 4u);
+        fll_rx_ctr++;
+    }
+    fll_handle_rx(b, sh);
+    return 0u;
+}
+
+/** @brief TIMER10 count past which an event whose next anchor is @p next
+ *         takes no further packet: the longest packet each way on @p phy,
+ *         the turnarounds, and the wake ahead of that anchor. */
+static uint32_t conn_more_limit(uint32_t next, uint32_t phy)
+{
+    return next - (2u * ((phy == 1u) ? 1064u : 2120u) + 300u + 1500u)
+                  * T10_PER_US;
+}
+
+/** @brief 1 while an event may go on past a packet: before @p limit, on
+ *         1M or 2M, with no control PDU pending or waiting, no encryption
+ *         start under way and no end of the link asked for. */
+static uint8_t conn_more_ok(const tiku_flpr_shared_t *sh, uint32_t limit)
+{
+    return (uint8_t)(fll_host_ok() && !fll_term_sent && !fll_terminate &&
+                     fll_cw_n == 0u && sh->conn_term == 0u &&
+                     !(fll_tx_len != 0u && fll_tx_llid == 3u) &&
+                     sh->conn_phy != 2u && sh->cmd == 0u &&
+                     (int32_t)(limit - t10_now()) > 0);
+}
+
+/* A pending PDU this long is on air long enough for the next to be staged
+ * meanwhile. */
+#define CONN_STAGE_MIN_LEN  64u
+
+/**
+ * @brief Carry a connection event on past its first packet each way, this
+ *        side's next packet armed on COMPARE[0] or @p started.
+ *
+ * Each good packet from the peer is answered, by the central only while
+ * either side has more, until @p limit, a silence, a bad CRC or a control
+ * PDU; payloads are taken and fed while the radio turns around.
+ *
+ * @param prev    The packet whose payload is still to be taken, or NULL.
+ * @param sent    1 when the armed packet carries the pending PDU.
+ * @param expect  1 to listen after the armed packet.
+ * @return 0, or 1 when a MIC did not match (fll_reason is set).
+ */
+static uint8_t conn_more(tiku_flpr_shared_t *sh, uint32_t limit,
+                         uint8_t *prev, uint8_t sent, uint8_t expect,
+                         uint8_t started)
+{
+    NRF_RADIO_Type *r = NRF_RADIO_NS;
+    NRF_TIMER_Type *t = NRF_TIMER10_NS;
+    NRF_DPPIC_Type *d = NRF_DPPIC10_NS;
+    uint32_t n = 0u, t_end, close;
+    uint8_t *rxb, *txp, got, h, rc, ok;
+
+    for (;;) {
+        if (!started) {
+            if (!conn_wait(&r->EVENTS_READY, 20000u)) {
+                d->CHENCLR = (1u << FLPR_DPPI_CH_TXEN);
+                r->TASKS_DISABLE = 1u;          /* TXEN never came           */
+                sh->conn_tx_late = sh->conn_tx_late + 1u;
+                (void)conn_wait(&r->EVENTS_DISABLED, 8000u);
+                break;
+            }
+            fll_tx_sent = sent;                 /* what the peer acks next   */
+        }
+        started = 0u;
+        if (sent && fll_tx_len >= CONN_STAGE_MIN_LEN) {
+            fll_feed(sh);                       /* staged while it is on air */
+        }
+        (void)conn_wait(&r->EVENTS_DISABLED, CONN_PKT_SPINS);
+        d->CHENCLR = (1u << FLPR_DPPI_CH_TXEN);
+        if (!expect) {
+            break;
+        }
+        t_end = t->CC[3];                       /* this packet's end         */
+        rxb = (prev == conn_datrx) ? conn_datrx2 : conn_datrx;
+        r->PACKETPTR = (uint32_t)rxb;
+        r->EVENTS_ADDRESS  = 0u;
+        r->EVENTS_PHYEND   = 0u;
+        r->EVENTS_DISABLED = 0u;
+        r->EVENTS_CRCOK    = 0u;
+        r->EVENTS_CRCERROR = 0u;
+        (void)r->EVENTS_DISABLED;
+        r->TASKS_RXEN = 1u;
+        if (prev != (uint8_t *)0) {
+            if (conn_take(prev, sh)) {
+                r->TASKS_DISABLE = 1u;
+                (void)conn_wait(&r->EVENTS_DISABLED, 8000u);
+                return 1u;
+            }
+            prev = (uint8_t *)0;
+        }
+        fll_feed(sh);
+        close = t_end + (150u + conn_aa_us(sh->conn_phy) + CONN_RX_LATE_US)
+                        * T10_PER_US;
+        got = 0u;
+        while ((int32_t)(t10_now() - close) < 0) {
+            if (r->EVENTS_ADDRESS != 0u) {
+                break;
+            }
+        }
+        got = (uint8_t)(r->EVENTS_ADDRESS != 0u);
+        if (!got) {
+            r->TASKS_DISABLE = 1u;              /* the peer ended the event  */
+            (void)conn_wait(&r->EVENTS_DISABLED, 8000u);
+            break;
+        }
+        (void)conn_wait(&r->EVENTS_PHYEND, CONN_PKT_SPINS);
+        t_end = t->CC[3];
+        t->CC[0] = t_end + CONN_REPLY_TICKS;
+        t->EVENTS_COMPARE[0] = 0u;
+        r->EVENTS_READY = 0u;
+        d->CHENSET = (1u << FLPR_DPPI_CH_TXEN);
+        (void)conn_wait(&r->EVENTS_DISABLED, 8000u);
+        r->EVENTS_DISABLED = 0u;
+        __asm__ volatile ("fence iorw, iorw" ::: "memory");
+        if ((int32_t)(t->CC[0] - t10_now()) < 8) {
+            /* The work above outlasted the packet: no time to answer. */
+            d->CHENCLR = (1u << FLPR_DPPI_CH_TXEN);
+            r->TASKS_DISABLE = 1u;
+            sh->conn_more_late = sh->conn_more_late + 1u;
+            break;
+        }
+        if (r->EVENTS_CRCOK == 0u) {
+            d->CHENCLR = (1u << FLPR_DPPI_CH_TXEN);
+            break;                              /* the peer sends it again   */
+        }
+        n++;
+        h = rxb[0];
+        rc = flpr_ll_ack(&fll_sn, &fll_nesn, (uint8_t)((h >> 3) & 1u),
+                         (uint8_t)((h >> 2) & 1u), (uint8_t)(rxb[1] != 0u),
+                         (uint8_t)(rxb[1] == 0u || (h & 0x03u) == 0x03u ||
+                                   sh->f2a_ack == sh->f2a_seq));
+        if ((rc & 2u) && fll_tx_sent) {
+            fll_landed();
+        }
+        if (rc & 1u) {
+            prev = rxb;
+        }
+        ok = (uint8_t)(conn_more_ok(sh, limit) &&
+                       !((h & 0x03u) == 0x03u && rxb[1] != 0u));
+        txp = conn_pick(sh, ok, &sent);
+        if (fll_central) {
+            if (!ok || !((h & 0x10u) || fll_tx_len != 0u ||
+                         fll_host_waits(sh))) {
+                d->CHENCLR = (1u << FLPR_DPPI_CH_TXEN);
+                break;                          /* neither side has more     */
+            }
+            expect = 1u;
+        } else {
+            expect = (uint8_t)(ok && ((h & 0x10u) || (txp[0] & 0x10u)));
+        }
+        r->PACKETPTR = (uint32_t)txp;
+    }
+    sh->conn_more = sh->conn_more + n;
+    if (n > sh->conn_more_max) {
+        sh->conn_more_max = n;
+    }
+    if (prev != (uint8_t *)0 && conn_take(prev, sh)) {
+        return 1u;
+    }
+    return 0u;
+}
+
 /**
  * @brief Hold the connection captured in the conn_* fields until
  *        TIKU_FLPR_CMD_CONN_STOP, LL_TERMINATE_IND, a supervision timeout, or
@@ -1147,6 +1447,8 @@ static void flpr_conn_hold(tiku_flpr_shared_t *sh)
     sh->mic_info = 0u;
     /* Reset the LL / L2CAP-transport state for this connection. */
     fll_tx_len = 0u; fll_tx_llid = 0u; fll_sent_vers = 0u; fll_tx_sent = 0u;
+    fll_txn_len = 0u; fll_slot_busy = 0u;
+    fll_txi = 0u; fll_tx = fll_txbuf[0];
     fll_cw_head = 0u; fll_cw_n = 0u;             /* no control PDU waiting    */
     fll_sn = 0u; fll_nesn = 0u;
     fll_a2f_seen = sh->a2f_seq;
@@ -1189,6 +1491,7 @@ static void flpr_conn_hold(tiku_flpr_shared_t *sh)
     sh->conn_sub = 0u;
     sh->conn_widen_us = 0u; sh->conn_late = 0u;
     sh->conn_misses = 0u; sh->conn_tx_late = 0u; sh->conn_first = 0xFFFFu;
+    sh->conn_more = 0u; sh->conn_more_max = 0u; sh->conn_more_late = 0u;
     sh->nap_slack = 0x7FFFFFFF;
     sh->conn_err_min = 0x7FFFFFFF;
     sh->conn_err_max = -0x7FFFFFFF;
@@ -1198,8 +1501,8 @@ static void flpr_conn_hold(tiku_flpr_shared_t *sh)
     r->CRCINIT = crcinit & 0x00FFFFFFu;
 
     for (;;) {
-        uint32_t open, close, now, widen, t_end;
-        uint8_t  got = 0u, newdata, send_pend;
+        uint32_t open, close, now, widen, t_end, limit = 0u;
+        uint8_t  got = 0u, newdata, send_pend, expect = 0u;
 
         /* Updates at their Instant (wrap-safe >=): the channel map before
          * this event's CSA#1 pick, a connection update's transmit window
@@ -1250,6 +1553,11 @@ static void flpr_conn_hold(tiku_flpr_shared_t *sh)
             fll_phy_done(sh, 0u);
         }
 
+        if (fll_tx_len == 0u) {
+            fll_slot_busy = 0u;
+        } else if (fll_slot_busy < 255u) {
+            fll_slot_busy++;
+        }
         /* A control PDU that waited goes out first, when the slot is free
          * and no encryption start is under way (the gate host data uses). */
         if (fll_tx_len == 0u && fll_cw_n != 0u &&
@@ -1434,23 +1742,9 @@ static void flpr_conn_hold(tiku_flpr_shared_t *sh)
                 fll_queue_ctrl(0x14u, d, 8u);    /* LL_LENGTH_REQ             */
             }
         }
-        /* The host's next L2CAP fragment, when the pending slot is free
-         * (at most 32 bytes, with its a2f_llid); a2f_ack frees the slot.
-         * The encryption start holds data back until it ends. */
-        if (fll_tx_len == 0u && sh->a2f_seq != fll_a2f_seen &&
-            ((fll_enc == FLL_ENC_OFF && !fll_enc_refresh) ||
-             fll_enc == FLL_ENC_ON)) {
-            uint32_t n = sh->a2f_len;
-            fll_a2f_seen = sh->a2f_seq;
-            if (n > fll_len_tx) {
-                n = fll_len_tx;                   /* the link's PDU payload   */
-            }
-            /* Copied into the pending PDU before a2f_ack frees the slot. */
-            fll_queue_raw((uint8_t)sh->a2f_llid,
-                          (const uint8_t *)(uintptr_t)sh->a2f_buf,
-                          (uint8_t)n);            /* 2 start / 1 cont         */
-            sh->a2f_ack = sh->a2f_seq;            /* slot free for the host   */
-        }
+        /* The host's next L2CAP fragment, pending or staged.  The
+         * encryption start holds data back until it ends. */
+        fll_feed(sh);
 
         k = flpr_csa1_next(&last_un, hop, chmap);
         r->FREQUENCY = flpr_data_freq(k);
@@ -1472,7 +1766,20 @@ static void flpr_conn_hold(tiku_flpr_shared_t *sh)
                 nominal -= base;
                 last -= base;
             }
+            /* What the host handed over meanwhile, pending or staged. */
+            if (fll_host_waits(sh)) {
+                fll_feed(sh);
+                (void)fll_build_tx(conn_txb);
+            }
             flpr_doze_until(sh, nominal - CONN_TX_RAMP_TICKS);
+            limit = conn_more_limit(nominal + ci, sh->conn_phy);
+            if (conn_more_ok(sh, limit) &&
+                (fll_txn_len != 0u || fll_host_waits(sh))) {
+                conn_txb[0] |= 0x10u;            /* MD: more follows        */
+                if (conn_txb[1] == 0u) {
+                    conn_txb[2] = conn_txb[0];
+                }
+            }
             t->CC[0] = nominal - CONN_TX_RAMP_TICKS;
             t->EVENTS_COMPARE[0] = 0u;
             r->SHORTS = (1u << 0) | (1u << 19);  /* READY_START, PHYEND_DIS. */
@@ -1530,6 +1837,7 @@ static void flpr_conn_hold(tiku_flpr_shared_t *sh)
             if (got_rx) {
                 (void)conn_wait(&r->EVENTS_PHYEND,
                                 CONN_PKT_SPINS);
+                t_end = t->CC[3];                /* the answer's end       */
             }
             r->TASKS_DISABLE = 1u;
             (void)conn_wait(&r->EVENTS_DISABLED, 8000u);
@@ -1546,8 +1854,7 @@ static void flpr_conn_hold(tiku_flpr_shared_t *sh)
                                          (uint8_t)((h >> 2) & 1u),
                                          (uint8_t)(conn_datrx[1] != 0u), room);
                 if ((rc & 2u) && fll_tx_sent) {
-                    fll_tx_len = 0u;             /* the pending PDU landed */
-                    fll_tx_sent = 0u;
+                    fll_landed();                /* the pending PDU landed */
                     if (fll_term_sent) {
                         fll_terminate = 1u;
                     }
@@ -1558,24 +1865,28 @@ static void flpr_conn_hold(tiku_flpr_shared_t *sh)
                     sh->conn_first = cec;
                 }
                 established = 1u;
+                /* The event goes on while either side has more. */
+                if (conn_more_ok(sh, limit) &&
+                    !((h & 0x03u) == 0x03u && conn_datrx[1] != 0u) &&
+                    ((h & 0x10u) || fll_tx_len != 0u || fll_host_waits(sh))) {
+                    uint8_t *txp = conn_pick(sh, 1u, &send_pend);
+                    t->CC[0] = t_end + CONN_REPLY_TICKS;
+                    t->EVENTS_COMPARE[0] = 0u;
+                    r->EVENTS_READY = 0u;
+                    r->PACKETPTR = (uint32_t)txp;
+                    d->CHENSET = (1u << FLPR_DPPI_CH_TXEN);
+                    if (conn_more(sh, limit,
+                                  newdata ? conn_datrx : (uint8_t *)0,
+                                  send_pend, 1u, 0u)) {
+                        break;
+                    }
+                    newdata = 0u;
+                }
             } else {
                 sh->conn_misses = sh->conn_misses + 1u;
             }
-            if (newdata) {
-                if (fll_rx_enc) {
-                    uint8_t n = conn_datrx[1];
-                    if (n < 5u || !flpr_ccm(1u, 0u, fll_rx_ctr, conn_datrx[0],
-                                            &conn_datrx[3],
-                                            (uint8_t)(n - 4u))) {
-                        sh->mic_info = (uint32_t)conn_datrx[0] |
-                                       ((uint32_t)n << 8) | (fll_rx_ctr << 16);
-                        fll_reason = 0x3Du;      /* MIC failure            */
-                        break;
-                    }
-                    conn_datrx[1] = (uint8_t)(n - 4u);
-                    fll_rx_ctr++;
-                }
-                fll_handle_rx(conn_datrx, sh);
+            if (newdata && conn_take(conn_datrx, sh)) {
+                break;
             }
             sh->conn_events = ++event;
             nominal += ci;
@@ -1609,6 +1920,11 @@ static void flpr_conn_hold(tiku_flpr_shared_t *sh)
             last -= base;
             open -= base;
             close -= base;
+        }
+        /* What the host handed over meanwhile, pending or staged. */
+        if (fll_host_waits(sh)) {
+            fll_feed(sh);
+            (void)fll_build_tx(conn_txb);
         }
         flpr_doze_until(sh, open);
         for (;;) {
@@ -1691,13 +2007,9 @@ static void flpr_conn_hold(tiku_flpr_shared_t *sh)
                                      (uint8_t)(conn_datrx[1] != 0u), room);
             if ((rc & 2u) && fll_tx_sent) {
                 /* The pending PDU landed (an ack of an empty PDU sent
-                 * before it was queued leaves it pending): this reply is
-                 * an empty PDU, and the next PDU goes at the next event. */
-                fll_tx_len = 0u;
-                fll_tx_sent = 0u;
-                send_pend = 0u;
-                conn_txb[1] = 0u;
-                conn_txb[0] = 0x01u;
+                 * before it was queued leaves it pending): the staged one
+                 * is pending now, or none is. */
+                fll_landed();
                 if (fll_term_sent) {
                     fll_terminate = 1u;          /* the TERMINATE_IND landed */
                 }
@@ -1706,11 +2018,6 @@ static void flpr_conn_hold(tiku_flpr_shared_t *sh)
                     fll_enc_refresh = 0u;
                     sh->enc_on = sh->enc_on + 1u;   /* a start, or a refresh */
                 }
-            }
-            conn_txb[0] = (uint8_t)((conn_txb[0] & 0x03u) |
-                                    (fll_nesn << 2) | (fll_sn << 3));
-            if (conn_txb[1] == 0u) {
-                conn_txb[2] = conn_txb[0];
             }
             newdata = (uint8_t)(rc & 1u);
             /* The anchor: the packet's start, ahead of its ADDRESS. */
@@ -1733,6 +2040,17 @@ static void flpr_conn_hold(tiku_flpr_shared_t *sh)
             if (sh->conn_phy != 0u) {
                 sh->conn_phy_crcok = sh->conn_phy_crcok + 1u;
             }
+            /* The reply, and whether the event goes on after it: while
+             * either side has more. */
+            limit = conn_more_limit(nominal + ci, sh->conn_phy);
+            expect = (uint8_t)(conn_more_ok(sh, limit) &&
+                               !((h & 0x03u) == 0x03u && conn_datrx[1] != 0u));
+            {
+                uint8_t *txp = conn_pick(sh, expect, &send_pend);
+                r->PACKETPTR = (uint32_t)txp;
+                expect = (uint8_t)(expect &&
+                                   ((h & 0x10u) || (txp[0] & 0x10u)));
+            }
         }
         if (sh->conn_phy != 0u) {                /* ADDRESS off the 1M PHY    */
             sh->conn_phy_addr = sh->conn_phy_addr + 1u;
@@ -1740,31 +2058,27 @@ static void flpr_conn_hold(tiku_flpr_shared_t *sh)
         if (!conn_wait(&r->EVENTS_READY, 20000u)) {
             r->TASKS_DISABLE = 1u;               /* TXEN never came          */
             sh->conn_tx_late = sh->conn_tx_late + 1u;
+            expect = 0u;
         } else {
             fll_tx_sent = send_pend;             /* what the peer acks next  */
             if (send_pend && fll_enc == FLL_ENC_START) {
                 fll_rx_enc = 1u;                 /* START_ENC_REQ is out     */
             }
         }
-        (void)conn_wait(&r->EVENTS_DISABLED, 40000u);
-        d->CHENCLR = (1u << FLPR_DPPI_CH_TXEN);
-        /* The received payload, now that the reply is out: LL control is
-         * answered at the next event, L2CAP goes to the M33 host. */
-        if (newdata) {
-            if (fll_rx_enc) {                    /* decrypted, or the end   */
-                uint8_t n = conn_datrx[1];
-                if (n < 5u || !flpr_ccm(1u, (uint8_t)!fll_central, fll_rx_ctr,
-                                        conn_datrx[0], &conn_datrx[3],
-                                        (uint8_t)(n - 4u))) {
-                    sh->mic_info = (uint32_t)conn_datrx[0] |
-                                   ((uint32_t)n << 8) | (fll_rx_ctr << 16);
-                    fll_reason = 0x3Du;          /* MIC failure             */
-                    break;
-                }
-                conn_datrx[1] = (uint8_t)(n - 4u);
-                fll_rx_ctr++;
+        if (expect) {
+            /* More packets in this event; the payload is taken there. */
+            if (conn_more(sh, limit, newdata ? conn_datrx : (uint8_t *)0,
+                          send_pend, 1u, 1u)) {
+                break;
             }
-            fll_handle_rx(conn_datrx, sh);
+        } else {
+            (void)conn_wait(&r->EVENTS_DISABLED, 40000u);
+            d->CHENCLR = (1u << FLPR_DPPI_CH_TXEN);
+            /* The received payload, now that the reply is out: LL control
+             * is answered at the next event, L2CAP goes to the M33 host. */
+            if (newdata && conn_take(conn_datrx, sh)) {
+                break;
+            }
         }
         sh->conn_events = ++event;
         nominal += ci;

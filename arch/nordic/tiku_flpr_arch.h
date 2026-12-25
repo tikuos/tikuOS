@@ -425,6 +425,16 @@ int tiku_flpr_arch_conn_subscribed(void);
 int tiku_flpr_arch_conn_rx_ready(void);
 
 /**
+ * @brief Set the call made at each doorbell of the FLPR, from its interrupt
+ *        handler, or NULL for none.
+ *
+ * The firmware rings when it has passed a received fragment on and when it
+ * has taken the host's, so the call can empty and fill the mailbox inside
+ * a connection event.
+ */
+void tiku_flpr_arch_bell_set(void (*fn)(void));
+
+/**
  * @brief Pop the L2CAP fragment the controller forwarded; count (0 if none).
  * @param llid out (may be NULL): 2 = start of an L2CAP PDU, 1 = continuation.
  */
