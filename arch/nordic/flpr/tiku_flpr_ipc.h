@@ -89,7 +89,7 @@ typedef struct {
     volatile uint32_t a2f_len;
     volatile uint8_t  a2f_buf[TIKU_FLPR_MAILBOX_BYTES];
 
-    /* flpr -> app mailbox (doorbell: VPR EVENTS_TRIGGERED[16] -> IRQ 76) */
+    /* flpr -> app mailbox (doorbell: VPR EVENTS_TRIGGERED[20] -> IRQ 76) */
     volatile uint32_t f2a_seq;
     volatile uint32_t f2a_len;
     volatile uint8_t  f2a_buf[TIKU_FLPR_MAILBOX_BYTES];
@@ -403,6 +403,9 @@ typedef struct {
 #define TIKU_FLPR_CMD_CONN_INIT  11u
 /** @brief Response words the firmware writes to rsp. */
 #define TIKU_FLPR_RSP_PARKED  1u
+/** @brief VEVIF event the firmware raises as its doorbell to the app core:
+ *         the one VPR00 event with an interrupt enable (INTEN bit 20). */
+#define TIKU_FLPR_DOORBELL_EVENT  20u
 #define TIKU_FLPR_RSP_PULSE_DONE 2u
 #define TIKU_FLPR_RSP_BEACON_STOPPED 3u
 #define TIKU_FLPR_RSP_SPIN_DONE      4u

@@ -24,11 +24,11 @@
 
 /* Outward doorbell: bus writes to EVENTS_TRIGGERED[n] are ignored; the VPR
  * raises the events through its VEVIF CSR (VPRCSR_NORDIC_EVENTS = 0x7E2,
- * bit n = channel n).  Only channels 16..22 have INTEN bits toward the app
- * core, so the app doorbell is channel 16. */
-#define FLPR_DOORBELL_CH   16u
+ * bit n = event n).  Event 20 is the one with an INTEN bit toward the app
+ * core, so it is the doorbell. */
+#define FLPR_DOORBELL_CH   TIKU_FLPR_DOORBELL_EVENT
 
-/** @brief Raise doorbell channel 16 toward the app core. */
+/** @brief Raise the doorbell event toward the app core. */
 static inline void flpr_doorbell_to_app(void)
 {
     /* The VEVIF EVENTS CSR (0x7E2).  A bus access to the VPR00 VEVIF
@@ -2219,7 +2219,7 @@ void tiku_flpr_fault(void)
 
 /**
  * @brief Echo service: mirror a new app->flpr message back and raise
- *        doorbell channel 16 to the app core.
+ *        the doorbell to the app core.
  */
 static void flpr_echo_pump(tiku_flpr_shared_t *sh, uint32_t *last_seq)
 {

@@ -119,8 +119,10 @@ int tiku_flpr_arch_start(void)
                     /* The reset cleared the doorbell's enable with the rest
                      * of the VEVIF half: armed again now that the firmware
                      * has that half enabled. */
-                    NRF_VPR00_NS->EVENTS_TRIGGERED[16] = 0u;
-                    NRF_VPR00_NS->INTENSET = (1u << 16);
+                    NRF_VPR00_NS->EVENTS_TRIGGERED[TIKU_FLPR_DOORBELL_EVENT]
+                        = 0u;
+                    NRF_VPR00_NS->INTENSET =
+                        (1u << TIKU_FLPR_DOORBELL_EVENT);
                     return 0;
                 }
             }
@@ -142,9 +144,9 @@ int tiku_flpr_arch_start(void)
     /* The doorbell is armed after the firmware's magic appears: VPR00's
      * VEVIF half (tasks, events, INTEN; offsets below 0x800) reads zero and
      * ignores writes, from bus and probe alike, until the firmware enables
-     * its RT-peripheral interface (keyed VPRNORDICCTRL CSR).  Only channels
-     * 16..22 carry INTEN bits toward this core; the firmware raises channel
-     * 16 through its VEVIF EVENTS CSR. */
+     * its RT-peripheral interface (keyed VPRNORDICCTRL CSR).  Event
+     * TIKU_FLPR_DOORBELL_EVENT is the one with an INTEN bit toward this
+     * core; the firmware raises it through its VEVIF EVENTS CSR. */
     {
         uint32_t spin;
         for (spin = 0u; spin < 2000000u; spin++) {
@@ -153,8 +155,8 @@ int tiku_flpr_arch_start(void)
             }
         }
     }
-    NRF_VPR00_NS->EVENTS_TRIGGERED[16] = 0u;
-    NRF_VPR00_NS->INTENSET = (1u << 16);
+    NRF_VPR00_NS->EVENTS_TRIGGERED[TIKU_FLPR_DOORBELL_EVENT] = 0u;
+    NRF_VPR00_NS->INTENSET = (1u << TIKU_FLPR_DOORBELL_EVENT);
     tiku_nordic_nvic_enable(TIKU_NORDIC_IRQ_VPR00);
     flpr_booted = 1u;
     return 0;
@@ -245,7 +247,7 @@ void tiku_nordic_flpr_isr(void)
 {
     uint32_t len = TIKU_FLPR_SHARED->f2a_len;
 
-    NRF_VPR00_NS->EVENTS_TRIGGERED[16] = 0u;
+    NRF_VPR00_NS->EVENTS_TRIGGERED[TIKU_FLPR_DOORBELL_EVENT] = 0u;
     if (len > TIKU_FLPR_MSG_CAP) {
         len = TIKU_FLPR_MSG_CAP;
     }
@@ -266,13 +268,9 @@ int tiku_flpr_arch_send(const void *data, uint32_t len)
     return 0;
 }
 
-/* Polled pull.  The doorbell interrupt does not reach this core on this
- * silicon: the VPR00 VEVIF half (registers below 0x800) reads zero and drops
- * writes from both cores, through the CSR EVENTS trigger, an MMIO event
- * write on channels 16..22, and INTENSET from either side, with or without
- * the RT-peripheral enable; INITPC/CPURUN (0x800 and up) work.  Consumers
- * therefore pull: this checks the mailbox seq and captures as the ISR does.
- * The ISR stays wired; a doorbell that does fire captures first. */
+/* Polled pull, for a consumer that does not wait on the doorbell: this
+ * checks the mailbox seq and captures as the ISR does.  A doorbell that has
+ * fired captured first. */
 static uint32_t flpr_pulled_seq;
 
 void tiku_flpr_arch_poll(void)
