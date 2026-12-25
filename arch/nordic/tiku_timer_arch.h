@@ -95,4 +95,27 @@ int                    tiku_clock_arch_fine_max(void);
 #define TIKU_CLOCK_ARCH_TICKS_TO_MS(ticks) \
     ((unsigned long)(((ticks) * 1000) / TIKU_CLOCK_ARCH_SECOND))
 
+/** @brief The GRTC's SYSCOUNTER now, in microseconds.  Safe in an ISR. */
+uint64_t               tiku_nordic_grtc_now(void);
+
+/**
+ * @brief Arm the one GRTC alarm: @p fn is called in the GRTC's interrupt at
+ *        SYSCOUNTER value @p at, at once when that is past.  A null @p fn
+ *        disarms it.
+ * @note With the TIMER10 tick (TIKU_NORDIC_TICK_GRTC 0) there is no alarm:
+ *       tiku_nordic_grtc_alarm_available() says which.
+ */
+void                   tiku_nordic_grtc_alarm(uint64_t at, void (*fn)(void));
+
+/** @brief 1 when the build has the GRTC alarm. */
+int                    tiku_nordic_grtc_alarm_available(void);
+
+/**
+ * @brief 1 when the tick's compare or the alarm's is due within @p us
+ *        microseconds or past, or the counter cannot be read yet.
+ * @note For the idle hooks, with interrupts masked: the GRTC misses a
+ *       compare that comes due while it goes to sleep with the CPU.
+ */
+int                    tiku_nordic_grtc_due_within(uint32_t us);
+
 #endif /* TIKU_NORDIC_TIMER_ARCH_H_ */

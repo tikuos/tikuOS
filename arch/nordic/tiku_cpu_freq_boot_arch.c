@@ -19,6 +19,7 @@
 #include <arch/nordic/tiku_nordic_mdk.h>
 #include <arch/nordic/tiku_power_arch.h>
 #include <arch/nordic/tiku_nordic_core.h>   /* TIKU_SCB */
+#include <arch/nordic/tiku_timer_arch.h>    /* tiku_nordic_grtc_due_within() */
 #include <arch/nordic/tiku_device_select.h> /* TIKU_BOARD_DEEP_IDLE */
 
 #define TIKU_NORDIC_XOSTART_SPIN 1000000UL   /* ~loop bound, not wall-clock */
@@ -200,6 +201,11 @@ void tiku_nordic_hf_want(int on)
 #endif
 }
 
+/* Microseconds before a GRTC compare inside which the CPU does not go to
+ * sleep: the GRTC's low-frequency timer takes some LFCLK cycles to take
+ * over, and a compare due inside them is missed, with every later one. */
+#define NORDIC_GRTC_GUARD_US  500u
+
 void tiku_cpu_boot_nordic_power_wfi_enter(void)
 {
 #if (TIKU_BOARD_DEEP_IDLE + 0)
@@ -208,6 +214,9 @@ void tiku_cpu_boot_nordic_power_wfi_enter(void)
         nordic_hf_released = 0u;
     }
 #endif
+    if (tiku_nordic_grtc_due_within(NORDIC_GRTC_GUARD_US)) {
+        return;
+    }
     __asm__ volatile ("dsb 0xF" ::: "memory");
     __asm__ volatile ("wfi" ::: "memory");
 }
@@ -251,6 +260,9 @@ static void nordic_deep_enter(void)
         (NRF_SPU10_S->PERIPH[NORDIC_SPU10_RADIO].PERM & NORDIC_SPU_SECURE)
             == 0U) {
         tiku_cpu_boot_nordic_power_wfi_enter();
+        return;
+    }
+    if (tiku_nordic_grtc_due_within(NORDIC_GRTC_GUARD_US)) {
         return;
     }
     if (nordic_hf_released == 0u) {
