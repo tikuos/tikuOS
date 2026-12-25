@@ -15,10 +15,11 @@
  */
 /*
  * Carve layout (the app linker scripts and tiku_flpr.ld match it), at
- * 0x2003C000 on the nRF54L15 and nRF54LM20A/B, 0x2002B000 on the nRF54LV10A:
+ * 0x2003A000 on the nRF54L15 and nRF54LM20A/B, 0x20029000 on the nRF54LV10A
+ * and nRF54L10:
  *   base           FLPR .text/.rodata/.data/.bss   (image, loader-placed)
  *   ...            FLPR stack (grows down from the shared page)
- *   base + 0x3C00  tiku_flpr_shared_t              (this header)
+ *   base + 0x5C00  tiku_flpr_shared_t              (this header)
  *
  * SRAM is uncached for both masters.  A sender writes the payload, then a
  * barrier, then the sequence word or flag; every field is volatile.
@@ -35,11 +36,11 @@
  * Makefile hands tiku_flpr.ld repeat these values and must match.  The base
  * is 4 KB-aligned: MPC00 overrides it at 4 KB granularity. */
 #if defined(TIKU_DEVICE_NRF54LV10A) || defined(TIKU_DEVICE_NRF54L10)
-#define TIKU_FLPR_RAM_BASE   0x2002B000u
+#define TIKU_FLPR_RAM_BASE   0x20029000u
 #else
-#define TIKU_FLPR_RAM_BASE   0x2003C000u
+#define TIKU_FLPR_RAM_BASE   0x2003A000u
 #endif
-#define TIKU_FLPR_RAM_SIZE   0x4000u                     /* 16 KB carve    */
+#define TIKU_FLPR_RAM_SIZE   0x6000u                     /* 24 KB carve    */
 #define TIKU_FLPR_SHARED_ADDR (TIKU_FLPR_RAM_BASE + TIKU_FLPR_RAM_SIZE \
                                - 0x400u)                 /* top 1 KB       */
 

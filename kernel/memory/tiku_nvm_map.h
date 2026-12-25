@@ -137,7 +137,7 @@ typedef tiku_nvm_region_t     tiku_fram_region_t;
  * @brief SRAM the application can use, for memory reports.
  *
  * Smaller than the bank where part of it is held back before the link (the
- * nRF54L parts keep 16 KB of the primary bank for the FLPR coprocessor).  A
+ * nRF54L parts keep 24 KB of the primary bank for the FLPR coprocessor).  A
  * device that gives the application its whole bank need not set it.
  */
 #ifndef TIKU_DEVICE_RAM_USABLE
