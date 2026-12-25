@@ -21,6 +21,7 @@
 #include <arch/nordic/tiku_radio_arch.h>
 #if (TIKU_FLPR_ENABLE + 0)
 #include <arch/nordic/tiku_flpr_arch.h>    /* beacon offload               */
+#include <hal/tiku_ieee154_hal.h>          /* its listen gives way         */
 #endif
 #include <arch/nordic/tiku_timer_arch.h>   /* TIKU_CLOCK_ARCH_SECOND        */
 #include <kernel/timers/tiku_clock.h>
@@ -84,12 +85,25 @@ const char *tiku_ble_adv_owner_str(void)
     return names[radio_owner];
 }
 
+/* 1 while 802.15.4 runs beside the FLPR's Bluetooth job: its claim was
+ * given under CONN, or CONN was given over it. */
+static uint8_t radio_154_beside;
+
 /* The FLPR serial link claims the whole radio (NonSecure, on the
  * coprocessor) for the connection's lifetime -- no time-division with a
- * beacon/observer.  Claim only from IDLE; the beacon/observe starts refuse
- * while CONN is held (below). */
+ * beacon/observer.  Claim from IDLE, or over 802.15.4 where the firmware
+ * lends that the radio in its naps; the beacon/observe starts refuse while
+ * CONN is held (below). */
 int tiku_ble_adv_conn_claim(void)
 {
+#if (TIKU_FLPR_ENABLE + 0) && (TIKU_HAS_154 + 0)
+    if (radio_owner == TIKU_BLE_ADV_OWNER_154) {
+        tiku_ieee154_arch_yield();          /* its listen opens in the naps */
+        radio_154_beside = 1u;
+        radio_owner = (uint8_t)TIKU_BLE_ADV_OWNER_CONN;
+        return 0;
+    }
+#endif
     if (radio_owner != TIKU_BLE_ADV_OWNER_IDLE) {
         return -1;
     }
@@ -100,15 +114,27 @@ int tiku_ble_adv_conn_claim(void)
 void tiku_ble_adv_conn_release(void)
 {
     if (radio_owner == TIKU_BLE_ADV_OWNER_CONN) {
-        radio_owner = (uint8_t)TIKU_BLE_ADV_OWNER_IDLE;
+        /* 802.15.4 beside the job keeps the radio after it. */
+        radio_owner = (uint8_t)(radio_154_beside ? TIKU_BLE_ADV_OWNER_154
+                                                 : TIKU_BLE_ADV_OWNER_IDLE);
+        radio_154_beside = 0u;
     }
 }
 
 /* 802.15.4 mode-switches the shared RADIO wholesale, so it takes the same
- * exclusive claim -- refusing while a beacon/observer/connection holds it,
- * and blocking them while it runs (same IDLE gate below). */
+ * exclusive claim -- refusing while a beacon or the observer holds it, and
+ * blocking them while it runs (same IDLE gate below).  Under the FLPR's job
+ * it is given beside it, where the driver borrows the radio in the
+ * firmware's naps. */
 int tiku_ble_adv_154_claim(void)
 {
+#if (TIKU_FLPR_ENABLE + 0)
+    if (radio_owner == TIKU_BLE_ADV_OWNER_CONN && !radio_154_beside &&
+        tiku_flpr_arch_radio_shared()) {
+        radio_154_beside = 1u;
+        return 0;
+    }
+#endif
     if (radio_owner != TIKU_BLE_ADV_OWNER_IDLE) {
         return -1;
     }
@@ -118,7 +144,9 @@ int tiku_ble_adv_154_claim(void)
 
 void tiku_ble_adv_154_release(void)
 {
-    if (radio_owner == TIKU_BLE_ADV_OWNER_154) {
+    if (radio_154_beside) {
+        radio_154_beside = 0u;
+    } else if (radio_owner == TIKU_BLE_ADV_OWNER_154) {
         radio_owner = (uint8_t)TIKU_BLE_ADV_OWNER_IDLE;
     }
 }

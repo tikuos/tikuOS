@@ -360,6 +360,11 @@ void tiku_radio_arch_hfclk_kick(void)
     radio_hfclk_kick();
 }
 
+void tiku_radio_arch_kick_end(void)
+{
+    radio_kick_end();
+}
+
 /* Decode the live RADIO.MODE for /sys/radio/mode: "ieee802154" while the
  * 15.4 PHY owns the radio, "ble-1m" at rest. */
 const char *tiku_radio_arch_mode_str(void)

@@ -286,6 +286,13 @@ void tiku_radio_arch_constlat_hold(int on);
  */
 void tiku_radio_arch_hfclk_kick(void);
 
+/**
+ * @brief End a clock request tiku_radio_arch_hfclk_kick() made: its UARTE
+ *        stopped and disabled.  For a user that hands that UARTE on, which
+ *        the next request then finds off.
+ */
+void tiku_radio_arch_kick_end(void);
+
 /** @brief Live RADIO.MODE decoded ("ble-1m" / "ieee802154" / ...). */
 const char *tiku_radio_arch_mode_str(void);
 

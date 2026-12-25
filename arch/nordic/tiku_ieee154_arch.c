@@ -21,6 +21,10 @@
 #include <arch/nordic/tiku_timer_arch.h>    /* tick rate, before clock.h */
 #include <kernel/timers/tiku_clock.h>       /* RX wall-clock timeout */
 #include <kernel/cpu/tiku_watchdog.h>       /* kick during a long listen */
+#include <hal/tiku_cpu.h>                   /* the take's atomic section */
+#if (TIKU_FLPR_ENABLE + 0)
+#include <arch/nordic/tiku_flpr_arch.h>     /* the radio borrowed in a nap */
+#endif
 #include <string.h>
 
 #define RADIO  NRF_RADIO_S
@@ -34,7 +38,89 @@
 static uint8_t tx_frame[1u + TIKU_154_MAX_FRAME] __attribute__((aligned(4)));
 static uint8_t rx_frame[1u + TIKU_154_MAX_FRAME] __attribute__((aligned(4)));
 static uint8_t cur_chan = TIKU_154_CHAN_MIN;
-static uint8_t listening;                   /* background RX armed       */
+static volatile uint8_t listening;          /* background RX armed       */
+static uint8_t in_154;                      /* between mode_154 and leave */
+
+/*
+ * Beside the FLPR's Bluetooth.  While the firmware holds the radio for a
+ * job, each operation here borrows it inside a nap of the firmware
+ * (tiku_flpr_arch_radio_borrow()), sets the 15.4 link config, and gives it
+ * back before the nap ends; a receive that outlasts a nap goes on in the
+ * next.  The background listen opens with each nap and is shut at its end,
+ * from interrupt handlers, and keeps the frame it had for the take.
+ */
+#if (TIKU_FLPR_ENABLE + 0)
+static uint8_t lent;                        /* an operation has the loan */
+#endif
+static uint8_t listen_want;                 /* listen() since the last op */
+static volatile uint8_t held;               /* 1 good, 2 bad CRC         */
+static uint8_t held_frame[1u + TIKU_154_MAX_FRAME];
+static int8_t  held_rssi;
+
+/* Microseconds of a nap an operation needs, by kind. */
+#define R154_NEED_TX_US     6000u           /* the longest frame, ramps  */
+#define R154_NEED_SHORT_US  3000u           /* CCA, energy detect        */
+#define R154_NEED_RX_US     1500u           /* a receive worth arming    */
+/* Longest wait for such a nap, in milliseconds. */
+#define R154_WAIT_MS        2000u
+
+/** @brief 1 while the FLPR's firmware holds the radio. */
+static int r154_shared(void)
+{
+#if (TIKU_FLPR_ENABLE + 0)
+    return tiku_flpr_arch_radio_shared();
+#else
+    return 0;
+#endif
+}
+
+static void radio_154_linkcfg(uint8_t channel);
+
+/**
+ * @brief The radio for one operation: borrowed from the firmware when it
+ *        holds it, and in the 15.4 link config.
+ * @return 0, or -1 when no nap of @p need_us came within @p wait_ms.
+ */
+static int r154_take(uint32_t need_us, uint32_t wait_ms)
+{
+#if (TIKU_FLPR_ENABLE + 0)
+    if (tiku_flpr_arch_radio_shared()) {
+        if (tiku_flpr_arch_radio_borrow(need_us, wait_ms) != 0) {
+            return -1;
+        }
+        lent = 1u;
+        radio_154_linkcfg(cur_chan);
+        return 0;
+    }
+#else
+    (void)need_us; (void)wait_ms;
+#endif
+    if (RADIO->MODE != RADIO_MODE_MODE_Ieee802154_250Kbit) {
+        radio_154_linkcfg(cur_chan);        /* a Bluetooth job has ended */
+    }
+    return 0;
+}
+
+/** @brief Give a borrowed radio back; the radio is disabled. */
+static void r154_give(void)
+{
+#if (TIKU_FLPR_ENABLE + 0)
+    if (lent) {
+        lent = 0u;
+        tiku_flpr_arch_radio_return();
+    }
+#endif
+}
+
+/** @brief 1 when a borrowed radio is due back. */
+static int r154_over(void)
+{
+#if (TIKU_FLPR_ENABLE + 0)
+    return lent && tiku_flpr_arch_radio_left_us() <= 0;
+#else
+    return 0;
+#endif
+}
 
 int tiku_ieee154_arch_available(void)
 {
@@ -87,6 +173,13 @@ static void listen_end(void)
 {
     uint32_t spin;
 
+    listen_want = 0u;
+#if (TIKU_FLPR_ENABLE + 0)
+    if (tiku_flpr_arch_radio_shared()) {
+        tiku_flpr_arch_radio_listen(0);     /* shut, if a nap has it open */
+        return;
+    }
+#endif
     if (!listening) {
         return;
     }
@@ -106,6 +199,15 @@ static void listen_end(void)
 int tiku_ieee154_arch_mode_154(uint8_t channel)
 {
     listen_end();
+    in_154 = 1u;
+#if (TIKU_FLPR_ENABLE + 0)
+    if (tiku_flpr_arch_radio_shared()) {
+        /* The link config is set at each loan; the naps keep the clocks. */
+        tiku_ieee154_arch_set_channel(channel);
+        tiku_flpr_arch_radio_want(1);
+        return 0;
+    }
+#endif
     radio_154_linkcfg(channel);
     return 0;
 }
@@ -113,11 +215,22 @@ int tiku_ieee154_arch_mode_154(uint8_t channel)
 void tiku_ieee154_arch_leave(void)
 {
     listen_end();
+    in_154 = 0u;
+    held = 0u;
+#if (TIKU_FLPR_ENABLE + 0)
+    tiku_flpr_arch_radio_want(0);
+    if (tiku_flpr_arch_radio_shared()) {
+        return;                                 /* its config is restored    */
+    }
+#endif
     tiku_radio_arch_init();                     /* restore BLE link config    */
 }
 
 void tiku_ieee154_arch_hold(int on)
 {
+    if (r154_shared()) {
+        return;                                 /* the firmware's job holds   */
+    }
     tiku_radio_arch_constlat_hold(on);          /* erratum 20 around TXEN     */
 }
 
@@ -138,17 +251,24 @@ void tiku_ieee154_arch_set_channel(uint8_t channel)
         channel = TIKU_154_CHAN_MAX;
     }
     cur_chan = channel;
+    if (r154_shared()) {
+        return;                                 /* tuned at the next loan     */
+    }
     RADIO->FREQUENCY = 5u + (5u * (uint32_t)(channel - TIKU_154_CHAN_MIN));
 }
 
 int tiku_ieee154_arch_tx(const uint8_t *psdu, uint8_t len)
 {
     uint32_t spin;
+    int rc;
 
     if (len > TIKU_154_MAX_PSDU) {
         return -1;
     }
     listen_end();
+    if (r154_take(R154_NEED_TX_US, R154_WAIT_MS) != 0) {
+        return -2;
+    }
     tx_frame[0] = (uint8_t)(len + 2u);          /* PHR: payload + 2-byte FCS  */
     if (len != 0u) {
         memcpy(&tx_frame[1], psdu, len);
@@ -166,7 +286,9 @@ int tiku_ieee154_arch_tx(const uint8_t *psdu, uint8_t len)
             break;
         }
     }
-    return (RADIO->EVENTS_DISABLED != 0u) ? 0 : -2;
+    rc = (RADIO->EVENTS_DISABLED != 0u) ? 0 : -2;
+    r154_give();
+    return rc;
 }
 
 int tiku_ieee154_arch_rx(uint8_t *buf, uint8_t cap, uint32_t timeout_ms,
@@ -177,51 +299,68 @@ int tiku_ieee154_arch_rx(uint8_t *buf, uint8_t cap, uint32_t timeout_ms,
         (tiku_clock_time_t)(((uint32_t)TIKU_CLOCK_SECOND * timeout_ms) /
                             1000u);
     uint32_t spin = 0u;
-    uint8_t  got = 0u;
+    uint8_t  got = 0u, done = 0u, crcok = 0u;
 
     listen_end();
-    RADIO->PACKETPTR = (uint32_t)rx_frame;
-    /* RSSI is measured at the frame's start delimiter (ADDRESS), so the
-     * sample read after END belongs to the frame. */
-    RADIO->SHORTS = ((uint32_t)1u << RADIO_SHORTS_READY_START_Pos) |
-                    ((uint32_t)1u << RADIO_SHORTS_ADDRESS_RSSISTART_Pos);
-    RADIO->EVENTS_END      = 0u;
-    RADIO->EVENTS_CRCOK    = 0u;
-    RADIO->EVENTS_CRCERROR = 0u;
-    RADIO->EVENTS_DISABLED = 0u;
-
-    tiku_radio_arch_hfclk_kick();
-    RADIO->TASKS_RXEN = 1u;
-
-    for (;;) {
-        if (RADIO->EVENTS_END != 0u) {
-            got = 1u;
-            break;
+    /* One listen, or one in each nap the firmware lends until the frame or
+     * the timeout. */
+    while (!got && !done) {
+        if (r154_take(R154_NEED_RX_US, timeout_ms) != 0) {
+            return 0;                           /* no nap in the time         */
         }
-        spin++;
-        if ((spin & 0xFFFFu) == 0u) {           /* ~every 64k iters           */
-            tiku_radio_arch_hfclk_kick();       /* re-arm HFXO across listen  */
-            tiku_watchdog_kick();
-            if ((tiku_clock_time_t)(tiku_clock_time() - start) >= dl) {
-                break;                          /* listen window elapsed      */
+        RADIO->PACKETPTR = (uint32_t)rx_frame;
+        /* RSSI is measured at the frame's start delimiter (ADDRESS), so
+         * the sample read after END belongs to the frame. */
+        RADIO->SHORTS = ((uint32_t)1u << RADIO_SHORTS_READY_START_Pos) |
+                        ((uint32_t)1u << RADIO_SHORTS_ADDRESS_RSSISTART_Pos);
+        RADIO->EVENTS_END      = 0u;
+        RADIO->EVENTS_CRCOK    = 0u;
+        RADIO->EVENTS_CRCERROR = 0u;
+        RADIO->EVENTS_DISABLED = 0u;
+
+        tiku_radio_arch_hfclk_kick();
+        RADIO->TASKS_RXEN = 1u;
+
+        for (;;) {
+            if (RADIO->EVENTS_END != 0u) {
+                got = 1u;
+                break;
+            }
+            spin++;
+            if ((spin & 0xFFu) == 0u && r154_over()) {
+                break;                          /* the loan is due back       */
+            }
+            if ((spin & 0xFFFFu) == 0u) {       /* ~every 64k iters           */
+                tiku_radio_arch_hfclk_kick();   /* re-arm HFXO across listen  */
+                tiku_watchdog_kick();
+                if ((tiku_clock_time_t)(tiku_clock_time() - start) >= dl) {
+                    done = 1u;                  /* listen window elapsed      */
+                    break;
+                }
             }
         }
-    }
-    if (rssi != 0) {
-        *rssi = (int8_t)(-(int)(RADIO->RSSISAMPLE & 0x7Fu));
-    }
-    RADIO->SHORTS = 0u;
-    RADIO->EVENTS_DISABLED = 0u;
-    RADIO->TASKS_DISABLE = 1u;
-    for (spin = 0u; spin < 200000u; spin++) {
-        if (RADIO->EVENTS_DISABLED != 0u) {
-            break;
+        if (rssi != 0) {
+            *rssi = (int8_t)(-(int)(RADIO->RSSISAMPLE & 0x7Fu));
+        }
+        RADIO->SHORTS = 0u;
+        RADIO->EVENTS_DISABLED = 0u;
+        RADIO->TASKS_DISABLE = 1u;
+        for (spin = 0u; spin < 200000u; spin++) {
+            if (RADIO->EVENTS_DISABLED != 0u) {
+                break;
+            }
+        }
+        crcok = (uint8_t)(RADIO->CRCSTATUS ==
+                          RADIO_CRCSTATUS_CRCSTATUS_CRCOk);
+        r154_give();
+        if ((tiku_clock_time_t)(tiku_clock_time() - start) >= dl) {
+            done = 1u;
         }
     }
     if (!got) {
         return 0;                               /* timeout                    */
     }
-    if (RADIO->CRCSTATUS != RADIO_CRCSTATUS_CRCSTATUS_CRCOk) {
+    if (!crcok) {
         return -1;                              /* frame with bad FCS         */
     }
     {
@@ -243,6 +382,9 @@ int tiku_ieee154_arch_ed(uint8_t channel, int8_t *dbm)
     int lvl = -1;
 
     listen_end();
+    if (r154_take(R154_NEED_SHORT_US, R154_WAIT_MS) != 0) {
+        return -1;
+    }
     radio_154_linkcfg(channel);
     /* EDPERIOD is fixed at 0x20 (128 us) on this silicon (Min==Max==Default);
      * leaving it 0 makes every ED period zero-length and EDEND never fires. */
@@ -279,6 +421,7 @@ int tiku_ieee154_arch_ed(uint8_t channel, int8_t *dbm)
         }
     }
     RADIO->SHORTS = 0u;
+    r154_give();
     if (lvl >= 0 && dbm != 0) {
         *dbm = (int8_t)(-94 + lvl);             /* approx nRF ED level -> dBm */
     }
@@ -300,41 +443,54 @@ int tiku_ieee154_arch_rx_ack(uint8_t *buf, uint8_t cap, uint32_t timeout_ms,
         (tiku_clock_time_t)(((uint32_t)TIKU_CLOCK_SECOND * timeout_ms) /
                             1000u);
     uint32_t spin = 0u;
-    uint8_t  got = 0u, ack = 0u;
+    uint8_t  got = 0u, ack = 0u, done = 0u, crcok;
 
     listen_end();
-    RADIO->TIFS = 192u;                          /* aTurnaroundTime (12 sym)  */
-    RADIO->PACKETPTR = (uint32_t)rx_frame;
-    /* RX with the turnaround pre-armed; commit or abort inside the window. */
-    RADIO->SHORTS = ((uint32_t)1u << RADIO_SHORTS_READY_START_Pos) |
-                    ((uint32_t)1u << RADIO_SHORTS_ADDRESS_RSSISTART_Pos) |
-                    ((uint32_t)1u << RADIO_SHORTS_PHYEND_DISABLE_Pos) |
-                    ((uint32_t)1u << 2);         /* DISABLED_TXEN             */
-    RADIO->EVENTS_END      = 0u;
-    RADIO->EVENTS_PHYEND   = 0u;
-    RADIO->EVENTS_CRCOK    = 0u;
-    RADIO->EVENTS_CRCERROR = 0u;
-    RADIO->EVENTS_DISABLED = 0u;
-
-    tiku_radio_arch_hfclk_kick();
-    RADIO->TASKS_RXEN = 1u;
-
+    /* One listen, or one in each nap the firmware lends until the frame or
+     * the timeout. */
     for (;;) {
-        if (RADIO->EVENTS_END != 0u) {
-            got = 1u;
-            break;
+        if (r154_take(R154_NEED_RX_US, timeout_ms) != 0) {
+            return 0;                            /* no nap in the time        */
         }
-        spin++;
-        if ((spin & 0xFFFFu) == 0u) {
-            tiku_radio_arch_hfclk_kick();
-            tiku_watchdog_kick();
-            if ((tiku_clock_time_t)(tiku_clock_time() - start) >= dl) {
+        RADIO->TIFS = 192u;                      /* aTurnaroundTime (12 sym)  */
+        RADIO->PACKETPTR = (uint32_t)rx_frame;
+        /* RX with the turnaround pre-armed; commit or abort inside the
+         * window. */
+        RADIO->SHORTS = ((uint32_t)1u << RADIO_SHORTS_READY_START_Pos) |
+                        ((uint32_t)1u << RADIO_SHORTS_ADDRESS_RSSISTART_Pos) |
+                        ((uint32_t)1u << RADIO_SHORTS_PHYEND_DISABLE_Pos) |
+                        ((uint32_t)1u << 2);     /* DISABLED_TXEN             */
+        RADIO->EVENTS_END      = 0u;
+        RADIO->EVENTS_PHYEND   = 0u;
+        RADIO->EVENTS_CRCOK    = 0u;
+        RADIO->EVENTS_CRCERROR = 0u;
+        RADIO->EVENTS_DISABLED = 0u;
+
+        tiku_radio_arch_hfclk_kick();
+        RADIO->TASKS_RXEN = 1u;
+
+        for (;;) {
+            if (RADIO->EVENTS_END != 0u) {
+                got = 1u;
                 break;
             }
+            spin++;
+            if ((spin & 0xFFu) == 0u && r154_over()) {
+                break;                           /* the loan is due back      */
+            }
+            if ((spin & 0xFFFFu) == 0u) {
+                tiku_radio_arch_hfclk_kick();
+                tiku_watchdog_kick();
+                if ((tiku_clock_time_t)(tiku_clock_time() - start) >= dl) {
+                    done = 1u;
+                    break;
+                }
+            }
         }
-    }
-    if (!got) {                                  /* timeout: cancel the arm   */
-        RADIO->SHORTS = 0u;
+        if (got) {
+            break;
+        }
+        RADIO->SHORTS = 0u;                      /* cancel the arm            */
         RADIO->EVENTS_DISABLED = 0u;
         RADIO->TASKS_DISABLE = 1u;
         for (spin = 0u; spin < 200000u; spin++) {
@@ -343,7 +499,11 @@ int tiku_ieee154_arch_rx_ack(uint8_t *buf, uint8_t cap, uint32_t timeout_ms,
             }
         }
         RADIO->TIFS = 0u;
-        return 0;
+        r154_give();
+        if (done ||
+            (tiku_clock_time_t)(tiku_clock_time() - start) >= dl) {
+            return 0;
+        }
     }
     /* T_IFS window (~192 us): the auto-TXEN is pending.  Commit an ACK only
      * for a CRC-OK DATA frame with AR set whose destination PAN and short
@@ -386,10 +546,12 @@ int tiku_ieee154_arch_rx_ack(uint8_t *buf, uint8_t cap, uint32_t timeout_ms,
     }
     RADIO->SHORTS = 0u;
     RADIO->TIFS = 0u;
+    crcok = (uint8_t)(RADIO->CRCSTATUS == RADIO_CRCSTATUS_CRCSTATUS_CRCOk);
+    r154_give();
     if (did_ack != 0) {
         *did_ack = ack;
     }
-    if (RADIO->CRCSTATUS != RADIO_CRCSTATUS_CRCSTATUS_CRCOk) {
+    if (!crcok) {
         return -1;
     }
     {
@@ -411,6 +573,9 @@ int tiku_ieee154_arch_cca(void)
     int idle = 0;
 
     listen_end();
+    if (r154_take(R154_NEED_SHORT_US, R154_WAIT_MS) != 0) {
+        return 0;                               /* no nap: taken as busy     */
+    }
     /* Energy-detect CCA against a fixed ED threshold of 20; the
      * RXREADY_CCASTART short starts the measurement when the ramp ends. */
     RADIO->CCACTRL =
@@ -440,6 +605,7 @@ int tiku_ieee154_arch_cca(void)
             break;
         }
     }
+    r154_give();
     return idle;
 }
 
@@ -449,12 +615,10 @@ int tiku_ieee154_arch_cca(void)
  * copies it and starts the next, so a frame that ends before the take is
  * not received.
  */
-int tiku_ieee154_arch_listen(void)
+/** @brief Arm the background receive; the radio is in the 15.4 link
+ *         config and disabled. */
+static void listen_arm(void)
 {
-    if (RADIO->MODE != RADIO_MODE_MODE_Ieee802154_250Kbit) {
-        return -1;
-    }
-    listen_end();
     RADIO->PACKETPTR = (uint32_t)rx_frame;
     RADIO->SHORTS = ((uint32_t)1u << RADIO_SHORTS_READY_START_Pos) |
                     ((uint32_t)1u << RADIO_SHORTS_ADDRESS_RSSISTART_Pos);
@@ -463,37 +627,125 @@ int tiku_ieee154_arch_listen(void)
     tiku_radio_arch_hfclk_kick();
     RADIO->TASKS_RXEN = 1u;
     listening = 1u;
+}
+
+/** @brief Keep the frame the listen has ended on, good or bad, for the
+ *         take; the caller has interrupts masked. */
+static void listen_keep(void)
+{
+    if (held == 0u && RADIO->EVENTS_END != 0u) {
+        RADIO->EVENTS_END = 0u;
+        if (RADIO->CRCSTATUS == RADIO_CRCSTATUS_CRCSTATUS_CRCOk) {
+            memcpy(held_frame, rx_frame, sizeof held_frame);
+            held_rssi = (int8_t)(-(int)(RADIO->RSSISAMPLE & 0x7Fu));
+            held = 1u;
+        } else {
+            held = 2u;
+        }
+    }
+}
+
+#if (TIKU_FLPR_ENABLE + 0)
+/** @brief The firmware's nap has lent the radio: listen through it. */
+static void listen_open(void)
+{
+    radio_154_linkcfg(cur_chan);
+    listen_arm();
+}
+
+/** @brief The loan ends: keep a frame received, and stop. */
+static void listen_shut(void)
+{
+    listen_keep();
+    listening = 0u;
+}
+#endif
+
+int tiku_ieee154_arch_listen(void)
+{
+    if (!in_154) {
+        return -1;
+    }
+    listen_end();
+    listen_want = 1u;
+#if (TIKU_FLPR_ENABLE + 0)
+    if (tiku_flpr_arch_radio_shared()) {
+        tiku_flpr_arch_radio_listener(listen_open, listen_shut);
+        tiku_flpr_arch_radio_listen(1);
+        return 0;
+    }
+#endif
+    if (RADIO->MODE != RADIO_MODE_MODE_Ieee802154_250Kbit) {
+        radio_154_linkcfg(cur_chan);            /* a Bluetooth job has ended  */
+    }
+    listen_arm();
     return 0;
 }
 
 int tiku_ieee154_arch_listen_take(uint8_t *buf, uint8_t cap, int8_t *rssi)
 {
-    int n = -1;
+    int n = 0;
+    uint8_t was;
 
-    if (!listening || RADIO->EVENTS_END == 0u) {
-        return 0;
+    /* A listen that a Bluetooth job's start or end stopped goes on, the
+     * way the radio is held now. */
+    if (listen_want && !listening && held == 0u) {
+#if (TIKU_FLPR_ENABLE + 0)
+        if (tiku_flpr_arch_radio_shared()) {
+            tiku_flpr_arch_radio_want(1);
+            tiku_flpr_arch_radio_listener(listen_open, listen_shut);
+            tiku_flpr_arch_radio_listen(1);
+        } else
+#endif
+        {
+            if (RADIO->MODE != RADIO_MODE_MODE_Ieee802154_250Kbit) {
+                radio_154_linkcfg(cur_chan);
+            }
+            listen_arm();
+        }
     }
-    RADIO->EVENTS_END = 0u;
-    if (RADIO->CRCSTATUS == RADIO_CRCSTATUS_CRCSTATUS_CRCOk) {
-        uint8_t phr  = rx_frame[0];
+    /* The listen may be shut by an interrupt handler: the radio is read
+     * with interrupts masked, and only while it listens. */
+    tiku_atomic_enter();
+    if (listening) {
+        listen_keep();
+        if (held != 0u) {
+            tiku_radio_arch_hfclk_kick();
+            RADIO->TASKS_START = 1u;            /* RXIDLE -> RX: next frame  */
+        }
+    }
+    was = held;
+    if (was == 1u) {
+        uint8_t phr  = held_frame[0];
         uint8_t plen = (phr >= 2u) ? (uint8_t)(phr - 2u) : 0u;
         if (plen > cap) {
             plen = cap;
         }
         if (plen != 0u) {
-            memcpy(buf, &rx_frame[1], plen);
+            memcpy(buf, &held_frame[1], plen);
         }
         if (rssi != 0) {
-            *rssi = (int8_t)(-(int)(RADIO->RSSISAMPLE & 0x7Fu));
+            *rssi = held_rssi;
         }
         n = (int)plen;
+    } else if (was == 2u) {
+        n = -1;
     }
-    tiku_radio_arch_hfclk_kick();
-    RADIO->TASKS_START = 1u;                    /* RXIDLE -> RX: next frame  */
+    held = 0u;
+    tiku_atomic_exit();
     return n;
 }
 
 void tiku_ieee154_arch_listen_stop(void)
 {
     listen_end();
+    held = 0u;
+}
+
+void tiku_ieee154_arch_yield(void)
+{
+    uint8_t want = listen_want;
+
+    listen_end();
+    listen_want = want;
 }

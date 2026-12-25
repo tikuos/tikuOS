@@ -30,6 +30,7 @@
 #include <arch/nordic/flpr/tiku_flpr_ipc.h>
 #include <arch/nordic/tiku_crypto_arch.h>      /* AES-ECB for the session key */
 #include <arch/nordic/tiku_trng_arch.h>        /* SKDs/IVs entropy            */
+#include <stddef.h>
 #include <string.h>
 
 #define TIKU_NORDIC_IRQ_VPR00  76             /* MDK IRQn enum value       */
@@ -266,6 +267,18 @@ static uint32_t flpr_nap_seen;          /* the request last answered         */
 static uint32_t flpr_nap_t0;            /* TIMER10 and GRTC at one moment    */
 static uint64_t flpr_nap_g0;            /*   before the nap                  */
 static uint64_t flpr_nap_at;            /* the alarm's time                  */
+static uint8_t  flpr_nap_kept;          /* the nap kept the session's clocks */
+
+/* The radio lent to this core inside a nap (tiku_flpr_arch_radio_*). */
+static volatile uint8_t flpr_loan_want; /* a borrower uses the naps          */
+static volatile uint8_t flpr_loan_on;   /* the radio is this core's now      */
+static volatile uint8_t flpr_loan_soft; /* ... for a listen that can be shut */
+static volatile uint8_t flpr_loan_due;  /* the nap's end waits for its return */
+static volatile uint8_t flpr_listen_on; /* a listen opens with each nap      */
+static void (*flpr_listen_open)(void);
+static void (*flpr_listen_shut)(void);
+static void flpr_loan_open(void);
+static void flpr_loan_shut(void);
 
 /** @brief Mask interrupts; the return value restores them. */
 static uint32_t flpr_irq_mask(void)
@@ -297,11 +310,22 @@ static void flpr_nap_end(void)
     uint64_t g1;
     uint32_t took, base;
 
-    if (flpr_nap_on) {
+    if (flpr_nap_on && flpr_loan_on && flpr_loan_soft) {
+        flpr_listen_shut();                 /* the listen gives way          */
+        flpr_loan_shut();
+    }
+    if (flpr_nap_on && flpr_loan_on) {
+        /* An operation holds the radio: the nap ends at its return, and
+         * the firmware finds the time it then is. */
+        flpr_loan_due = 1u;
+    } else if (flpr_nap_on) {
         flpr_nap_on = 0u;
         tiku_nordic_grtc_alarm(0u, (void (*)(void))0);
-        tiku_nordic_hf_nap(0);
-        tiku_radio_arch_constlat_hold(1);
+        if (!flpr_nap_kept) {
+            tiku_nordic_hf_nap(0);
+            tiku_radio_arch_constlat_hold(1);
+        }
+        flpr_nap_kept = 0u;
         /* A first read waits for the SYSCOUNTER to run again after the
          * wake, so that the read beside the timer's start takes no time. */
         (void)tiku_nordic_grtc_now();
@@ -315,6 +339,187 @@ static void flpr_nap_end(void)
         TIKU_FLPR_SHARED->nap_count = TIKU_FLPR_SHARED->nap_count + 1u;
         base = flpr_nap_t0 + (uint32_t)(g1 - flpr_nap_g0) * FLPR_T10_PER_US;
         flpr_nap_ack(base != 0u ? base : 1u);   /* 0 says no nap */
+    }
+    __asm__ volatile ("msr primask, %0" :: "r" (primask) : "memory");
+}
+
+/*---------------------------------------------------------------------------*/
+/* The radio lent to this core inside a nap                                  */
+/*---------------------------------------------------------------------------*/
+/*
+ * While the firmware naps it drives no radio, and this core may: the RADIO
+ * and the clock-request UARTE come back secure for the loan, with the
+ * firmware's RADIO settings saved, and go back as they were before the nap
+ * ends.  An operation that outlasts the nap delays its end, and the
+ * firmware then finds a connection event missed; a listen is shut by the
+ * nap's end instead.
+ */
+
+/* Microseconds before the nap's alarm that a loan counts as over. */
+#define FLPR_LOAN_BACK_US        200u
+/* The shortest nap a listen is opened in, past the nap's lead. */
+#define FLPR_LOAN_LISTEN_MIN_US  2000u
+
+/* The RADIO registers this core's radio code sets, as byte offsets. */
+static const uint16_t flpr_loan_off[] = {
+    offsetof(NRF_RADIO_Type, SHORTS),    offsetof(NRF_RADIO_Type, FREQUENCY),
+    offsetof(NRF_RADIO_Type, TXPOWER),   offsetof(NRF_RADIO_Type, MODE),
+    offsetof(NRF_RADIO_Type, PCNF0),     offsetof(NRF_RADIO_Type, PCNF1),
+    offsetof(NRF_RADIO_Type, BASE0),     offsetof(NRF_RADIO_Type, BASE1),
+    offsetof(NRF_RADIO_Type, PREFIX0),   offsetof(NRF_RADIO_Type, PREFIX1),
+    offsetof(NRF_RADIO_Type, TXADDRESS), offsetof(NRF_RADIO_Type, RXADDRESSES),
+    offsetof(NRF_RADIO_Type, CRCCNF),    offsetof(NRF_RADIO_Type, CRCPOLY),
+    offsetof(NRF_RADIO_Type, CRCINIT),   offsetof(NRF_RADIO_Type, TIFS),
+    offsetof(NRF_RADIO_Type, DATAWHITE), offsetof(NRF_RADIO_Type, SFD),
+    offsetof(NRF_RADIO_Type, CCACTRL),   offsetof(NRF_RADIO_Type, EDCTRL),
+    offsetof(NRF_RADIO_Type, PACKETPTR),
+};
+#define FLPR_LOAN_REGS  (sizeof flpr_loan_off / sizeof flpr_loan_off[0])
+static uint32_t flpr_loan_saved[FLPR_LOAN_REGS];
+
+/** @brief The RADIO register at byte offset @p off of the secure alias. */
+static volatile uint32_t *flpr_loan_reg(uint16_t off)
+{
+    return (volatile uint32_t *)((uintptr_t)NRF_RADIO_S + off);
+}
+
+/** @brief Take the radio for this core; the caller has interrupts masked
+ *         and a nap is on. */
+static void flpr_loan_open(void)
+{
+    uint32_t i;
+
+    if (!flpr_nap_kept) {
+        tiku_nordic_hf_nap(0);
+        tiku_radio_arch_constlat_hold(1);
+        flpr_nap_kept = 1u;
+    }
+    NRF_SPU10_S->PERIPH[10].PERM |= (1u << 4) | (1u << 5);
+    NRF_SPU20_S->PERIPH[TIKU_RADIO_KICK_SPU20].PERM |= (1u << 4) | (1u << 5);
+    __asm__ volatile ("dsb 0xF" ::: "memory");
+    for (i = 0u; i < FLPR_LOAN_REGS; i++) {
+        flpr_loan_saved[i] = *flpr_loan_reg(flpr_loan_off[i]);
+    }
+    flpr_loan_soft = 0u;
+    flpr_loan_on = 1u;
+}
+
+/** @brief Give the radio back as it was lent, disabled; the caller has
+ *         interrupts masked. */
+static void flpr_loan_shut(void)
+{
+    uint32_t i, spin;
+
+    if (NRF_RADIO_S->STATE != 0u) {
+        NRF_RADIO_S->SHORTS = 0u;
+        NRF_RADIO_S->EVENTS_DISABLED = 0u;
+        NRF_RADIO_S->TASKS_DISABLE = 1u;
+        for (spin = 0u; spin < 20000u &&
+                        NRF_RADIO_S->EVENTS_DISABLED == 0u; spin++) {
+        }
+    }
+    for (i = 0u; i < FLPR_LOAN_REGS; i++) {
+        *flpr_loan_reg(flpr_loan_off[i]) = flpr_loan_saved[i];
+    }
+    tiku_radio_arch_kick_end();             /* off before it goes back      */
+    NRF_SPU20_S->PERIPH[TIKU_RADIO_KICK_SPU20].PERM &= ~((1u << 4) | (1u << 5));
+    NRF_SPU10_S->PERIPH[10].PERM &= ~((1u << 4) | (1u << 5));
+    __asm__ volatile ("dsb 0xF" ::: "memory");
+    flpr_loan_on = 0u;
+    flpr_loan_soft = 0u;
+}
+
+int tiku_flpr_arch_radio_shared(void)
+{
+    return (flpr_loan_on ||
+            (NRF_SPU10_S->PERIPH[10].PERM & (1u << 4)) == 0u) ? 1 : 0;
+}
+
+void tiku_flpr_arch_radio_want(int on)
+{
+    flpr_loan_want = (uint8_t)(on != 0);
+}
+
+int32_t tiku_flpr_arch_radio_left_us(void)
+{
+    if (!flpr_loan_on) {
+        return 0;
+    }
+    return (int32_t)(flpr_nap_at - tiku_nordic_grtc_now()) -
+           (int32_t)FLPR_LOAN_BACK_US;
+}
+
+void tiku_flpr_arch_radio_listener(void (*open)(void), void (*shut)(void))
+{
+    uint32_t primask = flpr_irq_mask();
+
+    flpr_listen_open = open;
+    flpr_listen_shut = shut;
+    __asm__ volatile ("msr primask, %0" :: "r" (primask) : "memory");
+}
+
+void tiku_flpr_arch_radio_listen(int on)
+{
+    uint32_t primask = flpr_irq_mask();
+
+    flpr_listen_on = (uint8_t)(on != 0);
+    if (flpr_listen_on && flpr_nap_on && !flpr_loan_on &&
+        flpr_listen_open != (void (*)(void))0 &&
+        (int32_t)(flpr_nap_at - tiku_nordic_grtc_now()) >
+            (int32_t)FLPR_LOAN_LISTEN_MIN_US) {
+        flpr_loan_open();                   /* the nap under way            */
+        flpr_loan_soft = 1u;
+        flpr_listen_open();
+    } else if (!flpr_listen_on && flpr_loan_on && flpr_loan_soft) {
+        flpr_listen_shut();
+        flpr_loan_shut();
+    }
+    __asm__ volatile ("msr primask, %0" :: "r" (primask) : "memory");
+}
+
+int tiku_flpr_arch_radio_borrow(uint32_t need_us, uint32_t wait_ms)
+{
+    tiku_clock_time_t start = tiku_clock_time();
+    tiku_clock_time_t dl =
+        (tiku_clock_time_t)(((uint32_t)TIKU_CLOCK_SECOND * wait_ms) / 1000u);
+    uint32_t spin = 0u;
+
+    for (;;) {
+        uint32_t primask = flpr_irq_mask();
+
+        if (flpr_nap_on && flpr_loan_on && flpr_loan_soft) {
+            flpr_listen_shut();             /* an operation comes first      */
+            flpr_loan_shut();
+        }
+        if (flpr_nap_on && !flpr_loan_on) {
+            flpr_loan_open();
+            if (tiku_flpr_arch_radio_left_us() >= (int32_t)need_us) {
+                __asm__ volatile ("msr primask, %0" :: "r" (primask)
+                                  : "memory");
+                return 0;
+            }
+            flpr_loan_shut();               /* too little of this nap left   */
+        }
+        __asm__ volatile ("msr primask, %0" :: "r" (primask) : "memory");
+        if ((++spin & 0xFFFu) == 0u) {
+            tiku_watchdog_kick();
+            if ((tiku_clock_time_t)(tiku_clock_time() - start) >= dl) {
+                return -1;
+            }
+        }
+    }
+}
+
+void tiku_flpr_arch_radio_return(void)
+{
+    uint32_t primask = flpr_irq_mask();
+
+    if (flpr_loan_on) {
+        flpr_loan_shut();
+        if (flpr_loan_due) {
+            flpr_loan_due = 0u;
+            flpr_nap_end();
+        }
     }
     __asm__ volatile ("msr primask, %0" :: "r" (primask) : "memory");
 }
@@ -350,9 +555,20 @@ static void flpr_nap_service(void)
         flpr_nap_g0 = g0;
         flpr_nap_at = g0 + (uint32_t)gap_us - FLPR_NAP_LEAD_US;
         flpr_nap_on = 1u;
-        tiku_radio_arch_constlat_hold(0);
-        tiku_nordic_hf_nap(1);
+        /* A borrower of the radio keeps the crystal and constant latency
+         * through the nap. */
+        flpr_nap_kept = flpr_loan_want;
+        if (!flpr_nap_kept) {
+            tiku_radio_arch_constlat_hold(0);
+            tiku_nordic_hf_nap(1);
+        }
         tiku_nordic_grtc_alarm(flpr_nap_at, flpr_nap_end);
+        if (flpr_listen_on && flpr_listen_open != (void (*)(void))0 &&
+            gap_us > (int32_t)(FLPR_NAP_LEAD_US + FLPR_LOAN_LISTEN_MIN_US)) {
+            flpr_loan_open();
+            flpr_loan_soft = 1u;
+            flpr_listen_open();
+        }
     }
     __asm__ volatile ("msr primask, %0" :: "r" (primask) : "memory");
 }

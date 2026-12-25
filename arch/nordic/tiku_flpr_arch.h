@@ -425,6 +425,52 @@ int tiku_flpr_arch_conn_subscribed(void);
 int tiku_flpr_arch_conn_rx_ready(void);
 
 /**
+ * @brief 1 while the firmware holds the radio for a job, so that this core
+ *        reaches it through tiku_flpr_arch_radio_borrow() alone.
+ */
+int tiku_flpr_arch_radio_shared(void);
+
+/**
+ * @brief Say that a borrower uses the firmware's naps (@p on 1) or no
+ *        longer does: while it does, a nap keeps the crystal and constant
+ *        latency on.
+ */
+void tiku_flpr_arch_radio_want(int on);
+
+/**
+ * @brief Borrow the radio inside a nap of the firmware, for an operation.
+ *
+ * It comes secure, disabled and set as the firmware left it, and goes back
+ * with tiku_flpr_arch_radio_return() before tiku_flpr_arch_radio_left_us()
+ * runs out: a later return delays the firmware's next radio event.
+ *
+ * @param need_us  Least microseconds of the nap the operation needs.
+ * @param wait_ms  Longest wait for such a nap.
+ * @return 0 with the radio, -1 when no nap offered it in time.
+ */
+int tiku_flpr_arch_radio_borrow(uint32_t need_us, uint32_t wait_ms);
+
+/** @brief Give a borrowed radio back, disabled, with the firmware's
+ *         settings restored. */
+void tiku_flpr_arch_radio_return(void);
+
+/** @brief Microseconds of the loan left, negative when overdue, 0 with no
+ *         loan. */
+int32_t tiku_flpr_arch_radio_left_us(void);
+
+/**
+ * @brief Set the two calls of a background listen: @p open with the radio
+ *        just borrowed, to start receiving, and @p shut to stop before it
+ *        goes back.  Both run with interrupts masked, @p open from the
+ *        doorbell's handler and @p shut from the nap alarm's as well.
+ */
+void tiku_flpr_arch_radio_listener(void (*open)(void), void (*shut)(void));
+
+/** @brief Turn the background listen on, opened in each nap from the one
+ *         under way, or off, shutting one that is open. */
+void tiku_flpr_arch_radio_listen(int on);
+
+/**
  * @brief Set the call made at each doorbell of the FLPR, from its interrupt
  *        handler, or NULL for none.
  *

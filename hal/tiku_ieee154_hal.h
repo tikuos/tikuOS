@@ -109,6 +109,15 @@ int tiku_ieee154_arch_rx_ack(uint8_t *buf, uint8_t cap, uint32_t timeout_ms,
                              uint8_t *did_ack);
 
 /**
+ * @brief Stop a background listen at once and leave the radio disabled, for
+ *        another user that takes the radio over; the listen goes on at the
+ *        next tiku_ieee154_arch_listen_take().
+ *
+ * Only a port that shares its radio in time has it.
+ */
+void tiku_ieee154_arch_yield(void);
+
+/**
  * @brief Listen on the current channel in the background and return at once.
  *
  * Keeps one frame for tiku_ieee154_arch_listen_take().  Needs 15.4 mode and a
