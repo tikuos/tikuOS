@@ -113,9 +113,9 @@ typedef uint8_t tiku_nvm_tear_t;
 /**
  * @brief The medium under one NVM extent.
  *
- * `unit` is the program granule: a 16-byte line on RRAM and MRAM, the
- * architecture word on FRAM, a page on flash, where `erase_unit` is the
- * sector erased before a rewrite.
+ * `unit` is the program granule: a line on RRAM and MRAM (16 bytes, 32 on
+ * the RA8P1), the architecture word on FRAM, a page on flash, where
+ * `erase_unit` is the sector erased before a rewrite.
  */
 typedef struct {
     uint16_t unit;        /**< program granule in bytes, a power of two        */

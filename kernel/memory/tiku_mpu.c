@@ -60,6 +60,8 @@ void tiku_mpu_set_permissions(tiku_mpu_seg_t seg, tiku_mpu_perm_t perm)
  *                       durable span read-only); the trap handler records it.
  *   ESP32-C6            store access fault (PMA entries 13 and 14); the trap
  *                       handler records it and enters native abort.
+ *   ESP32-S31           store access fault (PMA entries 1 and 2); the trap
+ *                       handler prints it on the console and halts.
  *   ESP32-P4            store access fault (PMA entries 0 and 1); the trap
  *                       entry latches flags, a count and the address, skips
  *                       the store and resumes.

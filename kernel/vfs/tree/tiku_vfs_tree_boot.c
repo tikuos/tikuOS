@@ -390,13 +390,15 @@ boot_clock_fault_read(char *buf, size_t max)
  *                reports them from its fault record and RP2350 and Ambiq
  *                from the NOLOAD .mpu_diag region, both of which survive
  *                the reset a violation causes and not a power-off;
- *                MSP430 latches them in SRAM for the current boot; the
- *                other ports report 0.
+ *                MSP430 and the ESP32-P4 latch them in SRAM for the current
+ *                boot; the other ports report 0.
  *   count      — violations counted across fault-triggered resets, kept in
- *                the NOLOAD .mpu_diag region on RP2350 and Ambiq; 0 on the
- *                other ports.  Decimal.
+ *                the NOLOAD .mpu_diag region on RP2350 and Ambiq, and since
+ *                the last reset on the ESP32-P4; 0 on the other ports.
+ *                Decimal.
  *   last_addr  — fault address of the most recent violation: the MMFAR
- *                snapshot on RP2350 and Ambiq, 0 on the other ports.  Hex.
+ *                snapshot on RP2350 and Ambiq, the skipped store's address
+ *                on the ESP32-P4, 0 on the other ports.  Hex.
  */
 
 /**
@@ -437,9 +439,9 @@ boot_mpu_count_read(char *buf, size_t max)
 /**
  * @brief Read handler for /sys/boot/mpu/last_addr.
  *
- * Renders the faulting address of the most recent violation as eight hex
- * digits ("0x20003ffc\n"): the MMFAR snapshot on RP2350 and Ambiq.  Reads 0
- * before any violation is recorded and on the other ports.
+ * Eight hex digits ("0x20003ffc\n"): the MMFAR snapshot on RP2350 and Ambiq,
+ * the skipped store's address on the ESP32-P4.  Reads 0 before any violation
+ * is recorded and on the other ports.
  *
  * @param buf  Output buffer for the rendered text
  * @param max  Capacity of @p buf in bytes

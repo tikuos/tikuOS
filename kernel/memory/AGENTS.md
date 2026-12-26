@@ -46,15 +46,24 @@ first free slot after its own, and a new file starts after the last one
 placed, or after a mount past the highest live one; one-slot files stay
 below the lowest longer file.  The new entry's
 gate is the commit point, and a mount clears an old entry a cut left live.
-Elsewhere a file takes the lowest free entry and slot.  Writes to `TIKU_DURABLE`
-data sit inside `tiku_mpu_unlock_nvm()`/`tiku_mpu_lock_nvm()`; an
-unbracketed write is silently dropped on MSP430, a bus fault on nRF54L, a
-MemManage reset on RP2350, Ambiq and RA8P1, a store access fault that halts
-on the ESP32-C5 and one the trap entry latches, counts and skips on the
-ESP32-P4; STM32N6 and ESP32-C61 enforce nothing, and the write reaches the
-mirror only when a later window closes (the table in `tiku_mpu.c`).  `tools/check_durable_placement.sh` (`make lint`) rejects raw
-section attributes in `kernel/`, `interfaces/`, `drivers/`, `boot/`, `hal/`,
-`apps/`, `services/`, `shell/` and `basic/`, except in `tiku_mem.h` and the
+Elsewhere a file takes the lowest free entry and slot.
+
+A single-word cell write leaves the cell's gate valid.  On the nRF54L and
+RA8P1 it programs a whole line, and a cut during it can garble that line, so
+the cell can read back a wrong value under a valid gate; a value that must
+survive a cut goes in a ring.
+
+Writes to `TIKU_DURABLE` data sit inside
+`tiku_mpu_unlock_nvm()`/`tiku_mpu_lock_nvm()`; an unbracketed write is
+silently dropped on MSP430, a bus fault on nRF54L and a MemManage reset on
+RP2350, Ambiq and RA8P1.  On the ESP32s it is a store access fault: the C5
+records it and resets, the C6 enters native abort, the S31 prints it and
+halts, and the P4 latches it, counts it and skips the store.  STM32N6 and
+ESP32-C61 enforce nothing, and the write reaches the mirror only when a
+later window closes (the table in `tiku_mpu.c`).
+`tools/check_durable_placement.sh` (`make lint`) rejects raw section
+attributes in `kernel/`, `interfaces/`, `drivers/`, `boot/`, `hal/`,
+`services/`, `shell/` and `basic/`, except in `tiku_mem.h` and the
 `mrambench` command; it does not scan `arch/`.
 
 The C6 firmware profile with `C6_STORAGE=1` uses PMA entries 13 and 14 to
@@ -66,15 +75,17 @@ recovery record at the linker-defined offset; application data uses
 Its retained SRAM survives ROM software reset within the same linked image;
 EN-driven restart is excluded from that retention contract.
 
-The S31 firmware profile reserves flash `0xe40000..0xff7fff` for the NVM
-region and two durable mirrors. Its PSRAM read shadow occupies
-`0x50000000..0x501b7fff` outside the allocatable PSRAM tier. PMA entries 1
-and 2 guard durable SRAM with 4 KiB-aligned bounds; an unbracketed store
-enters the native fault halt. The fixed layout prefix starts at offset 0,
-the 4,112-byte sector undo record at offset 256, and ordinary durable
-objects at offset 8,192. A mirror holds the bytes up to the last object
-(`__uninit_used`), and its flush erases only the sectors those reach. Each
-journalled write to the region flushes a mirror twice, before and after
+The S31 firmware profile reserves flash `0x400000..0xffdfff` for the NVM
+region and two durable mirrors; the flash MMU maps the region at
+`0x41000000`, and the mirrors' read shadow takes the first 32 KiB of PSRAM.
+`S31_FLASH_LAYOUT=factory` reserves `0xe40000..0xff7fff` and shadows both in
+`0x50000000..0x501b7fff`. The shadow lies outside the allocatable PSRAM
+tier. PMA entries 1 and 2 guard durable SRAM with 4 KiB-aligned bounds; an
+unbracketed store enters the native fault halt. The fixed layout prefix
+starts at offset 0, the 4,112-byte sector undo record at offset 256, and
+ordinary durable objects at offset 8,192. A mirror holds the bytes up to
+the last object (`__uninit_used`), and its flush erases only the sectors
+those reach. Each journalled write to the region flushes a mirror twice, before and after
 the sector. Boot replays pending sector undo before cell
 migration and layout admission. Retained SRAM survives ROM software reset
 within the same linked image; EN restart and power loss are excluded.

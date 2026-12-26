@@ -23,7 +23,6 @@
 /** @brief Reservation kind of a pool control block. */
 #define TIKU_BACKING_POOL  2u
 
-
 /**
  * @brief Link attribute of the hooks: strong in tiku_tier.c, weak elsewhere.
  *

@@ -309,14 +309,13 @@ int tiku_persist_wear_check(tiku_persist_store_t *store,
  * hooks (ECC scrub, cache maintenance) see every cell write; the
  * opaque cross-TU call also acts as a compiler barrier that pins
  * the data-before-gate store order.  The gate stamps and the 4-byte
- * write_u32 path are direct uint32_t stores: on 32-bit ports one aligned
- * word store, which a power cut cannot tear where the HAL's byte loop can
- * be torn; on MSP430 two 16-bit stores, which a cut can split.  Durability
- * is platform-owned either way: the relock (tiku_mpu_lock_nvm_status())
- * calls tiku_mem_arch_nvm_flush_status(), which commits everything
- * written inside the window (a mirror snapshot on the mirror platforms,
- * the MRAM write buffer on RA8P1); direct stores and HAL writes are
- * equally covered.
+ * write_u32 path are direct uint32_t stores: one aligned word store on the
+ * 32-bit ports, two 16-bit stores, which a cut can split, on MSP430.
+ * Durability is platform-owned either way: the relock
+ * (tiku_mpu_lock_nvm_status()) calls tiku_mem_arch_nvm_flush_status(),
+ * which commits everything written inside the window (a mirror snapshot on
+ * the mirror platforms, the MRAM write buffer on RA8P1); direct stores and
+ * HAL writes are equally covered.
  */
 
 /* A direct aligned store into a cell: a program of the medium where
@@ -369,9 +368,10 @@ static uint8_t cell_primed;
  * cell_commit run the crash-consistent protocol: invalidate the gate,
  * write the value, revalidate.  A cut mid-value then leaves an invalid
  * gate, and the next boot re-primes the default.  A value no wider than
- * unsigned int skips the protocol and leaves the gate as it was; it is still
- * copied through the HAL, whose byte loop a cut can split where `.persistent`
- * is written in place.
+ * unsigned int skips the protocol and leaves the gate as it was.  Where
+ * `.persistent` is written in place a cut can spoil that value under a valid
+ * gate: the HAL's byte loop splits on MSP430, and the nRF54L and RA8P1
+ * program a whole line, which TIKU_NVM_TEAR_LINE lets a cut garble.
  *
  * On a mirror port (one whose arch layer defines
  * tiku_mem_arch_nvm_restore_status()) all three steps land in SRAM inside
@@ -379,7 +379,7 @@ static uint8_t cell_primed;
  * relock; there the equivalent hole is a torn flush, which the mirror's V2
  * CRC (tiku_nvm_mirror.h) detects at boot restore.  Where `.persistent` is
  * written in place (MSP430 FRAM, nRF54L RRAM, RA8P1 MRAM) each step is
- * durable on its own and the protocol alone prevents the tear. */
+ * durable on its own, and the gate is what reports the tear. */
 #define CELL_CAN_TEAR(len)  ((len) > sizeof(unsigned int))
 
 uint8_t tiku_persist_cell_init(const tiku_persist_cell_t *c)
@@ -501,12 +501,11 @@ tiku_mem_err_t tiku_persist_cell_write_u32_status(const tiku_persist_cell_t *c,
     tiku_atomic_enter();
     saved = tiku_mpu_unlock_nvm();
     if (c->size == sizeof(uint32_t)) {
-        /* A direct aligned store is power-cut-atomic at word
-         * granularity on 32-bit parts.  On MSP430 a uint32_t is two
-         * 16-bit word stores and can tear, so the gate protocol
-         * brackets it there (CELL_CAN_TEAR(4) is false on 32-bit
-         * parts).  The store assumes the cell's variable is 4-byte
-         * aligned; TIKU_PERSIST_CELL does not check it. */
+        /* One aligned store on 32-bit parts.  On MSP430 a uint32_t is
+         * two 16-bit word stores, which a cut can split, so the gate
+         * protocol brackets it there (CELL_CAN_TEAR(4) is false on
+         * 32-bit parts).  The store assumes the cell's variable is
+         * 4-byte aligned; TIKU_PERSIST_CELL does not check it. */
         if (CELL_CAN_TEAR(sizeof(uint32_t))) {
             *c->gate = 0;
             CELL_STORED(sizeof(uint32_t));

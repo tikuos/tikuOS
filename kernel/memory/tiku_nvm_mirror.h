@@ -104,8 +104,11 @@ static inline uint32_t tiku_nvm_crc32(const void *data, size_t len)
  * @brief The image a mirror holds, or NULL when it holds none that checks.
  *
  * Only a V2 mirror qualifies: its length must fit in @p cap, the mirror's size
- * with the header, and its CRC must match.  The boot restores and the layout
- * service's search for an older image's record both use this check.
+ * with the header, and its CRC must match.
+ *
+ * @note On the ports that keep this header tiku_mem_arch_durable() returns
+ *       the stored image after this check.  Their boot restores make it too,
+ *       except the STM32N6's, which repeats its tests.
  */
 static inline const uint8_t *
 tiku_nvm_mirror_image(const uint32_t *hdr, size_t cap, size_t *len)

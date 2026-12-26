@@ -85,8 +85,8 @@
  * Durable and retained data is placed through these macros.
  * tools/check_durable_placement.sh (make lint) rejects a raw section
  * attribute naming `.persistent`, `.retained` or `.uninit` in the .c, .h and
- * .inl files under kernel/, interfaces/, drivers/, boot/, hal/, apps/,
- * services/, shell/ and basic/; it allows this header and
+ * .inl files under kernel/, interfaces/, drivers/, boot/, hal/, services/,
+ * shell/ and basic/; it allows this header and
  * shell/commands/tiku_shell_cmd_mrambench.c, and does not scan arch/.
  *
  *   TIKU_DURABLE        survives a power cycle
@@ -153,11 +153,14 @@
  *   STM32N6      SRAM mirrored to XSPI NOR          16 KB  at relock
  *   ESP32-C61    SRAM mirrored to flash             16 KB  at relock
  *   ESP32-C5     SRAM mirrored to flash             16 KB  at relock
+ *   ESP32-C6     SRAM mirrored to flash              8 KB  at relock
  *   ESP32-P4     SRAM mirrored to flash             16 KB  at relock
+ *   ESP32-S31    SRAM mirrored to flash             16 KB  at relock
  *   host         ordinary section, never durable
  *
  * A mirror's budget loses 16 bytes to the mirror header; Ambiq 4l/4p is held
- * to the 8 KB MPU region that write-protects it.
+ * to the 8 KB MPU region that write-protects it.  The C6 and the S31 place a
+ * layout prefix and a 4,112-byte sector undo record in theirs.
  */
 
 /** @brief 1 where a store to TIKU_DURABLE data programs the medium itself
@@ -760,9 +763,8 @@ void *tiku_pool_alloc(tiku_pool_t *pool);
  * @return TIKU_MEM_OK; TIKU_MEM_ERR_INVALID for a NULL, out-of-buffer,
  *         off-boundary or already free pointer, an invalid pool, a pool with
  *         no block allocated or one whose last reset failed;
- *         TIKU_MEM_ERR_BUSY while reclaim holds the owner or IPC retains
- *         the backing; or
- *         the tiku_tier_nvm_write() error of an NVM pool
+ *         TIKU_MEM_ERR_BUSY while reclaim holds the owner; or the
+ *         tiku_tier_nvm_write() error of an NVM pool
  */
 tiku_mem_err_t tiku_pool_free(tiku_pool_t *pool, void *ptr);
 
@@ -789,8 +791,9 @@ tiku_mem_err_t tiku_pool_stats(const tiku_pool_t *pool,
  *
  * @param pool   Pool to reset
  * @return TIKU_MEM_OK; TIKU_MEM_ERR_INVALID for an invalid pool;
- *         TIKU_MEM_ERR_BUSY while a reclaim job holds the pool's owner; or
- *         the tiku_tier_nvm_write() error of an NVM pool
+ *         TIKU_MEM_ERR_BUSY while a reclaim job holds the pool's owner or an
+ *         IPC buffer pins its backing; or the tiku_tier_nvm_write() error
+ *         of an NVM pool
  */
 tiku_mem_err_t tiku_pool_reset(tiku_pool_t *pool);
 
@@ -995,17 +998,23 @@ int tiku_persist_wear_check(tiku_persist_store_t *store,
  *                      cut mid-prime leaves "virgin", never
  *                      "valid-looking garbage"
  *
- * Atomicity: the unit of power-cut atomicity is the architecture
- * word (16 bits on MSP430, 32 bits on 32-bit ports).  A wider update
- * (uint32_t on MSP430, blobs anywhere) can tear between word stores, so
- * cell_write() and cell_commit() clear the gate first and stamp it after the
- * value: a cut leaves an invalid gate and the cell re-primes.  A single-word
- * cell_write() leaves the gate alone; cell_commit() stamps it either way.
- * Values are copied through tiku_mem_arch_nvm_write(), which stores byte by
- * byte on MSP430 and RA8P1, so there a cut can tear even a single-word
- * cell_write(); on the nRF54L it programs whole 16-byte lines.  The gate
- * stores and the 4-byte path of tiku_persist_cell_write_u32() are direct
- * uint32_t stores.
+ * Power cuts: a value wider than the architecture word (16 bits on MSP430,
+ * 32 bits elsewhere) takes several stores, so cell_write() and cell_commit()
+ * clear the gate first and stamp it after the value: a cut leaves an invalid
+ * gate and the cell re-primes.  A single-word cell_write() leaves the gate
+ * alone; cell_commit() stamps it either way.  Values are copied through
+ * tiku_mem_arch_nvm_write(), which stores byte by byte on MSP430 and RA8P1;
+ * the gate stores and the 4-byte path of tiku_persist_cell_write_u32() are
+ * direct uint32_t stores.
+ *
+ * Where a store programs the medium itself, a cut can spoil a single-word
+ * cell_write() under a gate that still validates.  On MSP430 the HAL's byte
+ * loop can stop between the two bytes.  On the nRF54L and RA8P1 the medium
+ * programs a whole line (TIKU_NVM_MEDIA_UNIT bytes), and its descriptor
+ * (tiku_nvm_media.h) lets a cut leave anything in that line, the other
+ * variables placed there included.  A value that must survive a cut goes in
+ * a ring (TIKU_PERSIST_RING), whose slots share no line and carry a check
+ * word.
  *
  * Reads are plain variable reads: cells are memory-mapped, so a read
  * never opens the MPU window.
@@ -1630,22 +1639,24 @@ uint16_t tiku_mpu_get_violation_flags(void);
 /**
  * @brief Clear all MPU violation flags.
  *
- * tiku_mpu_get_violation_flags() then reads 0 until a new violation.  MSP430
- * zeroes its latch and MPUCTL1 flags and sets MPUSEGIE; RA8P1 clears the
- * fault record its flags come from; RP2350 and Ambiq zero a flag word.
+ * MSP430 zeroes its latch and MPUCTL1 flags and sets MPUSEGIE; RA8P1 clears
+ * the fault record its flags come from; RP2350, Ambiq and the ESP32-P4 zero
+ * a flag word.  The flags then read 0 until a new violation.
  *
  * @note On a port that latches no flags this does nothing.
  */
 void tiku_mpu_clear_violation_flags(void);
 
 /**
- * @brief Count of MPU violations since the last cold boot.
+ * @brief Count of MPU violations.
  *
- * On RP2350 and Ambiq, the arch layer's count, kept in a section that
- * survives the fault reset.  Every other port returns 0, RA8P1 included,
- * whose fault record (arch/ra8p1/tiku_fault_arch.c) is not read here.
+ * On RP2350 and Ambiq, those since the last cold boot, in a section that
+ * survives the fault reset.  On the ESP32-P4, whose trap entry skips the
+ * store and resumes, those since the last reset.
  *
- * @return MPU violations since the last cold boot, or 0 on other ports
+ * @return The count, or 0 on a port that keeps none
+ * @note RA8P1 returns 0: its fault record (arch/ra8p1/tiku_fault_arch.c) is
+ *       not read here.
  */
 uint32_t tiku_mpu_get_violation_count(void);
 
@@ -1653,11 +1664,11 @@ uint32_t tiku_mpu_get_violation_count(void);
  * @brief Address that triggered the most recent MPU violation.
  *
  * On RP2350 and Ambiq, the fault address (MMFAR) the fault handler recorded,
- * which survives the reset so the next boot can report it.  Every other port
- * returns 0, RA8P1 included.
+ * which survives the reset so the next boot can report it.  On the ESP32-P4,
+ * the address of the last store skipped since the last reset.
  *
- * @return Last faulting address, or 0 if no fault has been recorded or the
- *         port is not RP2350 or Ambiq.
+ * @return Last faulting address, or 0 if none is recorded; 0 on the other
+ *         ports, RA8P1 included
  */
 uint32_t tiku_mpu_get_last_fault_addr(void);
 
@@ -2104,9 +2115,10 @@ tiku_mem_err_t tiku_tier_span_stats(tiku_mem_tier_t tier, uint8_t index,
  * @param src  Source bytes.
  * @param len  Byte count.
  * @return TIKU_MEM_OK; TIKU_MEM_ERR_INVALID on a NULL argument, a range
- *         outside the region or tier, a board with no NVM tier, or a caller
- *         outside kernel context; TIKU_MEM_ERR_IO when the backend write or
- *         the relock flush fails.
+ *         outside the region or tier, a board with no carved region, or a
+ *         caller outside kernel context; TIKU_MEM_ERR_NOT_FOUND in a build
+ *         with TIKU_MEM_NVM_ENABLE=0; TIKU_MEM_ERR_IO when the backend write
+ *         or the relock flush fails.
  * @note Opens and closes the NVM window itself.
  */
 tiku_mem_err_t tiku_tier_nvm_write(void *dst, const void *src,

@@ -175,7 +175,6 @@ static tier_pool_state_t *tier_span(tiku_mem_tier_t tier, uint8_t index)
     return NULL;
 }
 
-
 /**
  * @brief Raise the span's peak, and the combined SRAM peak, to the bytes now
  *        reserved; free alignment gaps do not count.
@@ -222,6 +221,7 @@ typedef struct {
 static backing_record_t reservations[TIKU_MEM_MAX_RESERVATIONS];
 
 #if TIKU_IPC_ENABLE
+/** @brief Non-zero while a pinned reservation is in @p span; NULL: any span. */
 static int span_pinned(const tier_pool_state_t *span)
 {
     unsigned i;
@@ -487,7 +487,7 @@ tiku_mem_err_t tiku_tier_attach_psram(void *base, tiku_mem_arch_size_t size)
     }
     tier_state[TIKU_MEM_PSRAM].buf         = (uint8_t *)base;
     tier_state[TIKU_MEM_PSRAM].capacity    = size;
-    tier_state[TIKU_MEM_PSRAM].used      = 0;
+    tier_state[TIKU_MEM_PSRAM].used        = 0;
     tier_state[TIKU_MEM_PSRAM].peak        = 0;
     tier_state[TIKU_MEM_PSRAM].alloc_count = 0;
     tier_state[TIKU_MEM_PSRAM].fail_count  = 0;
@@ -515,7 +515,7 @@ tiku_mem_err_t tiku_tier_detach_psram(int force)
     tier_state[TIKU_MEM_PSRAM].initialized = 0;
     tier_state[TIKU_MEM_PSRAM].buf         = NULL;
     tier_state[TIKU_MEM_PSRAM].capacity    = 0;
-    tier_state[TIKU_MEM_PSRAM].used      = 0;
+    tier_state[TIKU_MEM_PSRAM].used        = 0;
     psram_suspended = 0;
     return TIKU_MEM_OK;
 }
@@ -547,12 +547,12 @@ static void tier_wire_all(void)
     tier_state[TIKU_MEM_PSRAM].initialized = 0;
     tier_state[TIKU_MEM_PSRAM].buf         = NULL;
     tier_state[TIKU_MEM_PSRAM].capacity    = 0;
-    tier_state[TIKU_MEM_PSRAM].used      = 0;
+    tier_state[TIKU_MEM_PSRAM].used        = 0;
     psram_suspended = 0;
 
     tier_state[TIKU_MEM_SRAM].buf         = TIER_SRAM_BUF;
     tier_state[TIKU_MEM_SRAM].capacity    = TIER_SRAM_CAP;
-    tier_state[TIKU_MEM_SRAM].used      = 0;
+    tier_state[TIKU_MEM_SRAM].used        = 0;
     tier_state[TIKU_MEM_SRAM].peak        = 0;
     tier_state[TIKU_MEM_SRAM].alloc_count = 0;
     tier_state[TIKU_MEM_SRAM].fail_count  = 0;
@@ -623,7 +623,7 @@ static void tier_wire_all(void)
     }
 #endif
 #endif
-    tier_state[TIKU_MEM_NVM].used      = 0;
+    tier_state[TIKU_MEM_NVM].used        = 0;
     tier_state[TIKU_MEM_NVM].peak        = 0;
     tier_state[TIKU_MEM_NVM].alloc_count = 0;
     tier_state[TIKU_MEM_NVM].fail_count  = 0;
@@ -631,7 +631,7 @@ static void tier_wire_all(void)
 #if TIKU_TIER_HIFRAM_AVAILABLE
     tier_state[TIKU_MEM_HIFRAM].buf         = tier_hifram_buf;
     tier_state[TIKU_MEM_HIFRAM].capacity    = TIKU_TIER_HIFRAM_SIZE;
-    tier_state[TIKU_MEM_HIFRAM].used      = 0;
+    tier_state[TIKU_MEM_HIFRAM].used        = 0;
     tier_state[TIKU_MEM_HIFRAM].peak        = 0;
     tier_state[TIKU_MEM_HIFRAM].alloc_count = 0;
     tier_state[TIKU_MEM_HIFRAM].fail_count  = 0;
@@ -663,7 +663,6 @@ tiku_mem_err_t tiku_tier_reset(void)
     tier_wire_all();
     return TIKU_MEM_OK;
 }
-
 
 /*---------------------------------------------------------------------------*/
 /* CHECKED RESERVATIONS                                                      */
@@ -908,7 +907,6 @@ static tiku_mem_err_t create_check(void *descriptor, tiku_mem_tier_t tier,
         return TIKU_MEM_ERR_INVALID;
     if (!working && *flags != 0u) return TIKU_MEM_ERR_INVALID;
     if (tiku_backing_busy(descriptor)) return TIKU_MEM_ERR_BUSY;
-    (void)cls;
     return TIKU_MEM_OK;
 }
 

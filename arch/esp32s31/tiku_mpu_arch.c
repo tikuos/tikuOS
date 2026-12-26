@@ -155,7 +155,7 @@ void tiku_mpu_arch_lock_nvm(uint16_t saved)
 uint16_t tiku_mpu_arch_get_violation_flags(void)
 {
     /* A blocked store is a store access fault, which the trap handler
-     * records (`diag fault`); no flags latch. */
+     * reports on the console; no flags latch. */
     return 0;
 }
 void tiku_mpu_arch_clear_violation_flags(void)

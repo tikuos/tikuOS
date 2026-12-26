@@ -21,18 +21,34 @@
 #error Invalid IPC buffer table size
 #endif
 
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
+/** @brief The blocks behind the buffers, reserved by the first allocation. */
 static tiku_pool_t pool;
+/** @brief Non-zero once tiku_ipc_buffer_init() has run. */
 static uint8_t initialized;
+/** @brief One buffer slot; data is NULL while the slot is free. */
 static struct {
-    struct tiku_process *owner;
-    uint32_t instance, generation;
-    void *data;
-    uint16_t length;
-    uint8_t caller, loan, valid, quarantined;
+    struct tiku_process *owner;     /**< process that allocated it          */
+    uint32_t instance;              /**< the owner's instance at that time  */
+    uint32_t generation;            /**< the use count times 4, plus 2      */
+    void *data;                     /**< block of the pool                  */
+    uint16_t length;                /**< bytes asked for                    */
+    uint8_t caller;                 /**< the owner holds its reference      */
+    uint8_t loan;                   /**< 0, or the direction lent plus 1    */
+    uint8_t valid;                  /**< the bytes may be read              */
+    uint8_t quarantined;            /**< lent to a peer that may still use it */
 } buffers[TIKU_IPC_BUFFERS_MAX];
+
+/*---------------------------------------------------------------------------*/
+/* SLOTS                                                                     */
+/*---------------------------------------------------------------------------*/
 
 void tiku_ipc_buffer_init(void) { initialized = 1; }
 
+/** @brief Slot of a live handle, or -1, counted as a rejected handle. */
 static int buffer_index(tiku_ipc_buffer_t h)
 {
     unsigned i;
@@ -43,6 +59,7 @@ static int buffer_index(tiku_ipc_buffer_t h)
            ? (int)i : tiku_ipc_reject_handle();
 }
 
+/** @brief Non-zero when the running process holds slot @p i's reference. */
 static int caller_owns(unsigned i)
 {
     return TIKU_THIS() != NULL && TIKU_THIS()->is_running &&
@@ -50,6 +67,7 @@ static int caller_owns(unsigned i)
         buffers[i].instance == TIKU_THIS()->instance;
 }
 
+/** @brief Free slot @p i once neither its owner nor a loan holds it. */
 static void collect(unsigned i)
 {
     if (buffers[i].data == NULL || buffers[i].caller || buffers[i].loan ||
@@ -60,6 +78,10 @@ static void collect(unsigned i)
     buffers[i].owner = NULL;
     tiku_ipc_status_moved();
 }
+
+/*---------------------------------------------------------------------------*/
+/* OWNER'S CALLS                                                             */
+/*---------------------------------------------------------------------------*/
 
 tiku_ipc_err_t tiku_ipc_buffer_alloc(uint16_t length, tiku_ipc_buffer_t *out)
 {
@@ -122,6 +144,10 @@ tiku_ipc_err_t tiku_ipc_buffer_release(tiku_ipc_buffer_t h)
     return TIKU_IPC_OK;
 }
 
+/*---------------------------------------------------------------------------*/
+/* LOANS                                                                     */
+/*---------------------------------------------------------------------------*/
+
 tiku_ipc_err_t tiku_ipc_buffer_loan(tiku_ipc_buffer_t h,
     tiku_ipc_direction_t direction, uint16_t limit, void **data, uint16_t *length)
 {
@@ -159,6 +185,10 @@ void tiku_ipc_buffer_quarantine(tiku_ipc_buffer_t h)
         tiku_ipc_status_moved();
     }
 }
+
+/*---------------------------------------------------------------------------*/
+/* COLLECTION AND COUNTS                                                     */
+/*---------------------------------------------------------------------------*/
 
 void tiku_ipc_buffer_owner_exit(struct tiku_process *p, uint32_t instance)
 {
