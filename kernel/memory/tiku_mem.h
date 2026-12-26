@@ -1209,14 +1209,19 @@ uint8_t tiku_persist_cell_retire(const tiku_persist_cell_t *c);
  * write cut short, is skipped, so a cut leaves the previous value.
  *
  * Where the medium rewrites a unit in place and states a rating (RRAM, MRAM:
- * TIKU_PERSIST_RING_SPREADS), the ring has the slots it declares, 16-byte
- * aligned, and its writes cycle through all of them: on the nRF54L one line
- * program a write, on the RA8P1 one 32-byte block holding two slots.  Ambiq's
- * relock programs its whole mirror image for any change.  Elsewhere a ring has
- * two slots: flash erases a whole sector, and FRAM states no limit.  The slot
- * array is a persist cell, so its gate marks it primed and boot carries it
- * across a layout change by key; a change of the slot count or the value's
- * size changes the cell's size, which re-primes it.
+ * TIKU_PERSIST_RING_SPREADS), the ring has the slots it declares, each on
+ * program units of its own, since a cut can garble the whole unit it hits,
+ * and its writes cycle through all of them: a value of at most the unit less
+ * TIKU_PERSIST_RING_HEAD is one program a write on the nRF54L and the RA8P1.
+ * Ambiq's relock programs its whole mirror image for any change.  Elsewhere a
+ * ring has two slots: flash erases a whole sector, and FRAM states no limit.
+ * The slot array is a persist cell, so its gate marks it primed and boot
+ * carries it across a layout change by key; a change of the slot count or the
+ * value's size changes the cell's size, which re-primes it.
+ *
+ * On the RP2350, the STM32N6 and Ambiq the ring sits in the port's one mirror
+ * image, which a relock rewrites whole: a cut during that rewrite fails the
+ * image's check, and every ring and cell re-primes at the next boot.
  */
 
 /** @brief Non-zero where a ring's slots spread its writes: a medium with no
@@ -1224,9 +1229,10 @@ uint8_t tiku_persist_cell_retire(const tiku_persist_cell_t *c);
 #define TIKU_PERSIST_RING_SPREADS \
     (TIKU_NVM_MEDIA_ERASE == 0u && TIKU_NVM_MEDIA_ENDURANCE != 0ul)
 
-/** @brief Alignment of a ring and of its slot stride: the 16-byte line of RRAM
- *         and Ambiq MRAM (two to the RA8P1's 32-byte block), else 2. */
-#define TIKU_PERSIST_RING_ALIGN  (TIKU_PERSIST_RING_SPREADS ? 16u : 2u)
+/** @brief Alignment of a ring and of its slot stride: the program unit where
+ *         slots spread writes, so no unit holds two slots, else 2. */
+#define TIKU_PERSIST_RING_ALIGN \
+    (TIKU_PERSIST_RING_SPREADS ? TIKU_NVM_MEDIA_UNIT : 2u)
 
 /** @brief Bytes of a slot ahead of its value: the sequence and check words. */
 #define TIKU_PERSIST_RING_HEAD   8u
@@ -1293,7 +1299,7 @@ int tiku_persist_ring_read(const tiku_persist_ring_t *r, void *dst);
  * @brief Store @p src in the slot after the newest, as one write.
  *
  * Stores the sequence word, the check word and the value through
- * tiku_mem_arch_nvm_write() in one window: on RRAM one line program.
+ * tiku_mem_arch_nvm_write() in one window.
  *
  * @param r    Ring descriptor
  * @param src  r->size bytes
@@ -1323,8 +1329,8 @@ tiku_mem_err_t tiku_persist_ring_write_isr(const tiku_persist_ring_t *r,
  *        medium last @p life_days (tiku_nvm_pace_s()).
  *
  * Where a store programs the medium in place and the slots spread writes,
- * a unit holding k slots takes k programs every r->slots writes; elsewhere
- * every write programs the same units: the mirror image or the sector.
+ * a slot's units are programmed once every r->slots writes; elsewhere every
+ * write programs the same units: the mirror image or the sector.
  *
  * @return 0 where the medium states no limit or @p r is NULL
  */

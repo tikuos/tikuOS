@@ -30,14 +30,16 @@ schedule or per event uses a ring: `TIKU_PERSIST_RING(ring, type, key, n)`
 keeps it in `n` slots of sequence word, check word and value, a write goes
 to the slot after the newest and a read takes the newest valid one, so a
 cut leaves the previous value.  Where the medium has no erase unit and a
-stated rating (RRAM, MRAM) the slots are 16-byte aligned and a write
-programs one line; elsewhere a ring has two slots.  On Ambiq the relock
-programs the whole mirror image for any change, so its slots spread no wear
-there until the flush programs changed lines only.  `TIKU_PERSIST_COUNTER`
-reserves a window of values in a ring before handing them out, one write
-per window, and resumes above the reservation after a cut; the 802.15.4
-frame counter uses it.  The slot array is a cell, so a change of its slot
-count or value size re-primes it.  `/data` spreads its writes on the same
+stated rating (RRAM, MRAM) each slot has program units of its own, 16 bytes
+on the nRF54L and Ambiq and 32 on the RA8P1; elsewhere a ring has two slots.
+The RP2350, the STM32N6 and Ambiq keep one mirror image, rewritten whole at
+the relock: a cut during that rewrite re-primes every ring and cell.  On
+Ambiq the relock programs the whole mirror image for any change, so its
+slots spread no wear there until the flush programs changed lines only.
+`TIKU_PERSIST_COUNTER` reserves a window of values in a ring before handing
+them out, one write per window, and resumes above the reservation after a
+cut; the 802.15.4 frame counter uses it.  The slot array is a cell, so a
+change of its slot count or value size re-primes it.  `/data` spreads its writes on the same
 media (`TIKU_TFS_ROTATE`, `kernel/fs/tiku_tfs.h`): while two directory
 entries are free, a replace moves the file to the first free entry and the
 first free slot after its own, and a new file starts after the last one
