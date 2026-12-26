@@ -522,7 +522,9 @@ mem_free_read(char *buf, size_t max)
     __asm__ volatile ("mov %0, sp" : "=r"(sp));
     return snprintf(buf, max, "%lu\n",
                     sp > bottom ? (unsigned long)(sp - bottom) : 0UL);
-#elif defined(PLATFORM_ESP32C61) || defined(PLATFORM_ESP32C5) || defined(PLATFORM_ESP32P4) || defined(PLATFORM_ESP32C6)
+#elif defined(PLATFORM_ESP32C61) || defined(PLATFORM_ESP32C5) || \
+    defined(PLATFORM_ESP32C6) || defined(PLATFORM_ESP32P4) || \
+    defined(PLATFORM_ESP32S31)
     /* Measure live headroom above the port's declared stack floor. */
     uintptr_t sp;
     uintptr_t bottom = (uintptr_t)tiku_stack_arch_bottom();
