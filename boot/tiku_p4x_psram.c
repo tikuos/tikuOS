@@ -121,7 +121,8 @@ static const tiku_vfs_node_t core1_nodes[] = {
 static const tiku_vfs_node_t cpu_nodes[] = {
     {.name = "freq", .type = TIKU_VFS_FILE, .read = freq_read},
     {.name = "cores", .type = TIKU_VFS_FILE, .read = cores_read},
-    {.name = "online", .type = TIKU_VFS_FILE, .read = online_read, .write = online_write},
+    {.name = "online", .type = TIKU_VFS_FILE, .read = online_read,
+     .write = online_write, .req_cap = TIKU_VFS_CAP_SYS},
     {.name = "core1", .type = TIKU_VFS_DIR, .children = core1_nodes,
      .child_count = sizeof core1_nodes / sizeof core1_nodes[0]}
 };
