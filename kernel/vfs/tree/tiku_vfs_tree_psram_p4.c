@@ -44,8 +44,10 @@ static int stage_read(char *out, size_t size)
 {
     return snprintf(out, size, "%u\n", tiku_p4_psram_stage());
 }
-static const tiku_vfs_desc_t state_desc = {.vtype = TIKU_VFS_T_STR};
-static const tiku_vfs_desc_t number_desc = {.vtype = TIKU_VFS_T_U32};
+static const tiku_vfs_desc_t state_desc = TIKU_VFS_DESC(
+    TIKU_VFS_T_STR, TIKU_VFS_U_NONE, TIKU_VFS_FRESH_CACHED, TIKU_VFS_E_FREE);
+static const tiku_vfs_desc_t number_desc = TIKU_VFS_DESC(
+    TIKU_VFS_T_U32, TIKU_VFS_U_NONE, TIKU_VFS_FRESH_CACHED, TIKU_VFS_E_FREE);
 const tiku_vfs_node_t tiku_vfs_tree_psram_children[] = {
     {"state", TIKU_VFS_FILE, state_read, NULL, NULL, 0, &state_desc},
     {"size", TIKU_VFS_FILE, size_read, NULL, NULL, 0, &number_desc},

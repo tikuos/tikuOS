@@ -743,9 +743,9 @@ int tiku_vfs_list(const char *path, tiku_vfs_list_fn callback, void *ctx);
 /**
  * @brief Is @p path a directory?
  *
- * True for a static directory or a provider's exact is_dir result.
- * Legacy stores use a mkdir marker or children under the path.
- * False for a file or a non-existent path.
+ * True for a static directory, a provider's exact is_dir result, or in a
+ * legacy store a mkdir marker or children under the path.  Trailing slashes
+ * make no difference, here and in tiku_vfs_list().
  *
  * @return 1 if @p path is a directory, 0 otherwise.
  */

@@ -1462,6 +1462,9 @@ radio_beacon_write(const char *buf, size_t len)
         char *comma2;
         *comma = '\0';
         ms = strtoul(comma + 1, NULL, 10);
+        if (ms > UINT16_MAX) {
+            ms = UINT16_MAX;          /* the facade cuts it to its longest */
+        }
         /* Third field = telemetry payload (raw bytes after the 'TK' id);
          * everything past the second comma, commas included. */
         comma2 = strchr(comma + 1, ',');

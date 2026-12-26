@@ -53,8 +53,8 @@ static uint8_t led_state[TIKU_BOARD_LED_COUNT];
  * @brief Generate the read/write handler pair for LED index N.
  *
  * Read renders the shadow state as "0\n" or "1\n".  Write decodes the first
- * payload byte -- '1' on, '0' off, 't' toggle, anything else ignored -- and
- * updates hardware and shadow together.
+ * payload byte -- '1' on, '0' off, 't' toggle -- and updates hardware and
+ * shadow together; other text and an empty write return TIKU_VFS_EINVAL.
  */
 #define LED_VFS_FUNCS(N)                                                      \
 static int                                                                    \
@@ -66,7 +66,9 @@ led##N##_read(char *buf, size_t max)                                          \
 static int                                                                    \
 led##N##_write(const char *buf, size_t len)                                   \
 {                                                                             \
-    (void)len;                                                                \
+    if (len == 0u) {                                                          \
+        return TIKU_VFS_EINVAL;                                               \
+    }                                                                         \
     if (buf[0] == '1') {                                                      \
         tiku_led_on(N);                                                       \
         led_state[N] = 1;                                                     \
@@ -76,6 +78,8 @@ led##N##_write(const char *buf, size_t len)                                   \
     } else if (buf[0] == 't') {                                               \
         tiku_led_toggle(N);                                                   \
         led_state[N] = !led_state[N];                                         \
+    } else {                                                                  \
+        return TIKU_VFS_EINVAL;                                               \
     }                                                                         \
     return 0;                                                                 \
 }

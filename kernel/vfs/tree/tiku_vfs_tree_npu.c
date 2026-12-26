@@ -85,11 +85,17 @@ static int npu_model_write(const char *buf, size_t len)
     return (tiku_npu_load(name) == TIKU_NPU_OK) ? 0 : TIKU_VFS_EINVAL;
 }
 
-/** @brief Read handler for /sys/npu/model: "loaded" or "none". */
+/** @brief Read handler for /sys/npu/model: "loaded" for a model that is ready
+ *         or runs now, or "none". */
 static int npu_model_read(char *buf, size_t max)
 {
-    return snprintf(buf, max, "%s\n",
-                    (tiku_npu_state() == TIKU_NPU_READY) ? "loaded" : "none");
+    tiku_npu_state_t st = tiku_npu_state();
+    int loaded = st == TIKU_NPU_READY;
+
+#if (TIKU_IPC_ENABLE + 0)
+    loaded = loaded || st == TIKU_NPU_RUNNING;
+#endif
+    return snprintf(buf, max, "%s\n", loaded ? "loaded" : "none");
 }
 
 /** @brief Write handler for /sys/npu/run: any write runs one inference. */

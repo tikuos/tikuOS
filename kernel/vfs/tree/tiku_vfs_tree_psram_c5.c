@@ -86,15 +86,20 @@ static int result_read(char *out, size_t size)
 {
     return snprintf(out, size, "%d\n", tiku_c5_psram_result());
 }
-static const tiku_vfs_desc_t state_desc = {.vtype = TIKU_VFS_T_STR};
-static const tiku_vfs_desc_t number_desc = {.vtype = TIKU_VFS_T_U32};
-static const tiku_vfs_desc_t result_desc = {.vtype = TIKU_VFS_T_I32};
+static const tiku_vfs_desc_t state_desc = TIKU_VFS_DESC(
+    TIKU_VFS_T_STR, TIKU_VFS_U_NONE, TIKU_VFS_FRESH_CACHED, TIKU_VFS_E_FREE);
+static const tiku_vfs_desc_t size_desc = TIKU_VFS_DESC(
+    TIKU_VFS_T_U32, TIKU_VFS_U_NONE, TIKU_VFS_FRESH_CACHED, TIKU_VFS_E_FREE);
+static const tiku_vfs_desc_t package_desc = TIKU_VFS_DESC(
+    TIKU_VFS_T_U32, TIKU_VFS_U_NONE, TIKU_VFS_FRESH_STATIC, TIKU_VFS_E_FREE);
+static const tiku_vfs_desc_t result_desc = TIKU_VFS_DESC(
+    TIKU_VFS_T_I32, TIKU_VFS_U_NONE, TIKU_VFS_FRESH_CACHED, TIKU_VFS_E_FREE);
 const tiku_vfs_node_t tiku_vfs_tree_psram_children[] = {
     {"state", TIKU_VFS_FILE, state_read, state_write, NULL, 0, &state_desc,
      NULL, TIKU_VFS_CAP_SYS},
-    {"size", TIKU_VFS_FILE, size_read, NULL, NULL, 0, &number_desc, NULL, 0},
+    {"size", TIKU_VFS_FILE, size_read, NULL, NULL, 0, &size_desc, NULL, 0},
     {"id", TIKU_VFS_FILE, id_read, NULL, NULL, 0, &state_desc, NULL, 0},
-    {"package_code", TIKU_VFS_FILE, package_read, NULL, NULL, 0, &number_desc,
+    {"package_code", TIKU_VFS_FILE, package_read, NULL, NULL, 0, &package_desc,
      NULL, 0},
     {"result", TIKU_VFS_FILE, result_read, NULL, NULL, 0, &result_desc, NULL,
      0}};

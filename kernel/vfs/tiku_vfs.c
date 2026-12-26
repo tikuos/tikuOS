@@ -334,6 +334,35 @@ static const tiku_vfs_node_t *vfs_parent_of(const char *path,
 }
 
 /**
+ * @brief A dynamic child's name without its trailing slashes.
+ *
+ * vfs_parent_of() keeps them: a folder's marker is a name that ends in one.
+ *
+ * @param name  The child name, as vfs_parent_of() gives it
+ * @param pbuf  TIKU_VFS_PATHBUF bytes, used when there is a slash to drop
+ * @return @p name itself or @p pbuf, or NULL when the name does not fit
+ *         @p pbuf
+ */
+static const char *vfs_dir_name(const char *name, char *pbuf)
+{
+    size_t len = strlen(name);
+    size_t kept = len;
+
+    while (kept > 0u && name[kept - 1u] == '/') {
+        kept--;
+    }
+    if (kept == len) {
+        return name;
+    }
+    if (kept >= TIKU_VFS_PATHBUF) {
+        return NULL;
+    }
+    memcpy(pbuf, name, kept);
+    pbuf[kept] = '\0';
+    return pbuf;
+}
+
+/**
  * @brief Read a dynamic child through its directory's dyn ops.
  * @return The read op's result, or TIKU_VFS_ENOENT when no dynamic directory
  *         holds @p path
@@ -1124,7 +1153,10 @@ int tiku_vfs_list(const char *path, tiku_vfs_list_fn callback, void *ctx)
         }
         mount = vfs_parent_of(path, &sub);
         if (mount != NULL && mount->dyn != NULL && mount->dyn->is_dir != NULL) {
-            int kind = mount->dyn->is_dir(sub);
+            int kind;
+
+            sub = vfs_dir_name(sub, pbuf);
+            kind = (sub != NULL) ? mount->dyn->is_dir(sub) : TIKU_VFS_ENOENT;
             return kind == 1 ? 0 : kind < 0 ? kind : TIKU_VFS_EACCES;
         }
         return (mount != NULL && mount->dyn != NULL &&
@@ -1154,11 +1186,12 @@ int tiku_vfs_list(const char *path, tiku_vfs_list_fn callback, void *ctx)
         (mount->dyn->list_dir == NULL && mount->dyn->list_checked == NULL)) {
         return -1;
     }
-    sl = strlen(sub);
+    sub = vfs_dir_name(sub, pbuf);
+    sl = (sub != NULL) ? strlen(sub) : sizeof pbuf;
     if (sl + 2 > sizeof pbuf) {
         return -1;
     }
-    memcpy(pbuf, sub, sl);
+    memmove(pbuf, sub, sl);
     pbuf[sl]     = '/';                  /* prefix = "<sub-path>/" */
     pbuf[sl + 1] = '\0';
     return vfs_list_dynamic(mount, pbuf, callback, ctx);
@@ -1187,6 +1220,10 @@ int tiku_vfs_is_dir(const char *path)
     if (mount == NULL || mount->dyn == NULL) {
         return 0;
     }
+    sub = vfs_dir_name(sub, pbuf);
+    if (sub == NULL) {
+        return 0;
+    }
     if (mount->dyn->is_dir != NULL) {
         return mount->dyn->is_dir(sub) == 1;
     }
@@ -1201,7 +1238,7 @@ int tiku_vfs_is_dir(const char *path)
             return 0;
         }
     }
-    memcpy(pbuf, sub, sl);
+    memmove(pbuf, sub, sl);
     pbuf[sl]     = '/';                  /* "<sub-path>/" */
     pbuf[sl + 1] = '\0';
     /* A directory if a mkdir marker exists, or if any child lives under it. */
