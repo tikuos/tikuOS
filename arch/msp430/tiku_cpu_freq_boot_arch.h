@@ -156,7 +156,8 @@ typedef enum {
 
 /**
  * @name MCLK frequency codes, the argument of tiku_cpu_freq_msp430_init()
- * Codes, not MHz: CPU_FREQ_8MHZ is 7.  Codes above CPU_FREQ_8MHZ select 8 MHz.
+ * Codes, not MHz: CPU_FREQ_8MHZ is 7.  Codes above CPU_FREQ_16MHZ select
+ * 8 MHz.
  * @{
  */
 #define CPU_FREQ_1MHZ        1
@@ -400,17 +401,17 @@ extern volatile bool g_clock_initialized;
 /**
  * @brief Set MCLK, the SMCLK divider and the ACLK source.
  *
- * MCLK and SMCLK run from the DCO, FRAM wait states are set to 0, and
- * g_mclk_hz, g_smclk_hz and g_aclk_hz are updated.
+ * MCLK and SMCLK run from the DCO, FRAM gets one wait state at 16 MHz and
+ * none below, and g_mclk_hz, g_smclk_hz and g_aclk_hz are updated.
  *
- * @param mclk         MCLK frequency code (CPU_FREQ_*), not MHz; codes
- *                     outside 1..CPU_FREQ_8MHZ select 8 MHz
- * @param smclk_div    SMCLK divider: 1, 2, 4 or 8 (also 16 and 32 on
- *                     FR59xx); any other value divides by 1
+ * @param freq         MCLK frequency code (CPU_FREQ_*), not MHz; codes
+ *                     outside 1..CPU_FREQ_16MHZ select 8 MHz
+ * @param sfreq_div    SMCLK divider: 1, 2, 4, 8, 16 or 32; any other value
+ *                     divides by 1
  * @param aclk_source  ACLK source
  */
-void tiku_cpu_msp430_clock_set_advanced(unsigned int mclk,
-                                        unsigned int smclk_div,
+void tiku_cpu_msp430_clock_set_advanced(tiku_clk_freq_t freq,
+                                        tiku_clk_div_t sfreq_div,
                                         tiku_aclk_source_t aclk_source);
 
 /*---------------------------------------------------------------------------*/
