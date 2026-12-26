@@ -88,6 +88,7 @@ static uint32_t          uart_tx_saved_pm;
 static uint16_t          uart_tx_stage_head;
 static size_t            uart_tx_stage_rem;
 
+/** @brief Disable interrupts; PRIMASK as it was before. */
 static inline uint32_t uart_irq_save(void)
 {
     uint32_t pm;
@@ -95,16 +96,20 @@ static inline uint32_t uart_irq_save(void)
     return pm;
 }
 
+/** @brief Put back the PRIMASK that uart_irq_save() returned. */
 static inline void uart_irq_restore(uint32_t pm)
 {
     __asm__ volatile ("msr primask, %0" :: "r"(pm) : "memory");
 }
 
+/** @brief Bytes waiting in the transmit ring. */
 static inline uint16_t uart_tx_used(void)
 {
     return (uint16_t)((uart_tx_head - uart_tx_tail) & (TIKU_UART_TX_RING - 1U));
 }
 
+/** @brief Move the oldest byte of the ring, which must not be empty, to the
+ *         transmitter and clear its data-empty flag. */
 static inline void uart_tx_push_hw(void)
 {
     uint8_t b = uart_txring[uart_tx_tail];

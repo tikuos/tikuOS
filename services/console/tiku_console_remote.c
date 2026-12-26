@@ -35,10 +35,15 @@ static void putc_byte(char ch)
     output[output_head] = (uint8_t)ch;
     output_head = next;
 }
+
+/** @brief No byte is ever ready here: the pump gives a session's input to
+ *         tiku_console_inject(). */
 static uint8_t ready(void)
 {
     return 0;
 }
+
+/** @brief -1, no byte: see ready(). */
 static int getc_byte(void)
 {
     return -1;

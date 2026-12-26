@@ -103,6 +103,7 @@ static struct {
 } bus;
 
 #ifndef TIKU_P4_HOSTED_SDIO_HOST_TEST
+/** @brief Select the card with the call's two arguments, as bus_ops wants it. */
 static tiku_ipc_err_t hw_select(uint8_t *step, uint32_t *rca)
 {
     return tiku_p4_sdmmc_select(step, rca);
@@ -125,11 +126,13 @@ static const tiku_p4_hosted_bus_ops_t *bus_ops = &hw_ops;
 static const tiku_p4_hosted_bus_ops_t *bus_ops = NULL;
 #endif
 
+/** @brief Read a little-endian 16-bit value at any alignment. */
 static uint16_t get_le16(const uint8_t *p)
 {
     return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
 }
 
+/** @brief Read a little-endian 32-bit value at any alignment. */
 static uint32_t get_le32(const uint8_t *p)
 {
     return (uint32_t)p[0] |
@@ -138,6 +141,8 @@ static uint32_t get_le32(const uint8_t *p)
            ((uint32_t)p[3] << 24);
 }
 
+/** @brief The 16-bit sum of @p len bytes, the frame header's checksum; the
+ *         header's own checksum bytes must be 0 for it. */
 static uint16_t frame_checksum(const uint8_t *buf, uint16_t len)
 {
     uint16_t sum = 0;
@@ -147,6 +152,8 @@ static uint16_t frame_checksum(const uint8_t *buf, uint16_t len)
     return sum;
 }
 
+/** @brief The interface number in a frame header: @p logical_if, less one for
+ *         1 to 5 when the firmware uses the @p legacy numbering. */
 static uint8_t logical_to_wire(tiku_p4_hosted_if_t logical_if, uint8_t legacy)
 {
     uint8_t base = (uint8_t)logical_if;
@@ -156,6 +163,8 @@ static uint8_t logical_to_wire(tiku_p4_hosted_if_t logical_if, uint8_t legacy)
     return base;
 }
 
+/** @brief The tiku_p4_hosted_if_t of the interface number in a received
+ *         header, or -1 for a number neither numbering has. */
 static int wire_to_logical(uint8_t wire_if, uint8_t legacy)
 {
     if (legacy) {
@@ -170,11 +179,14 @@ static int wire_to_logical(uint8_t wire_if, uint8_t legacy)
     return -1;
 }
 
+/** @brief Drop the received HCI packets. */
 static void clear_hci_queue(void)
 {
     queues.hci_head = queues.hci_tail = queues.hci_count = 0u;
 }
 
+/** @brief Drop the received RPC messages, station frames and the RPC message
+ *         being reassembled. */
 static void clear_wifi_queues(void)
 {
     queues.rpc_head = queues.rpc_tail = queues.rpc_count = 0u;
@@ -183,12 +195,16 @@ static void clear_wifi_queues(void)
     queues.rpc_reasm_active = 0u;
 }
 
+/** @brief Drop everything received and not yet taken by a client. */
 static void clear_all_queues(void)
 {
     clear_hci_queue();
     clear_wifi_queues();
 }
 
+/** @brief Fail the link: abort the transfer, drop the queues and advance the
+ *         generation, by which clients see it. It stays failed until every
+ *         client has released it. */
 static void fault_bus(void)
 {
     if (bus_ops && bus_ops->sdmmc_abort) {
@@ -527,6 +543,9 @@ int tiku_p4_hosted_sdio_decode_init(uint8_t wire_if_type,
     return 0;
 }
 
+/** @brief Queue one HCI packet for BLE. It is dropped and counted when BLE
+ *         has not acquired the link, the queue is full or it does not fit a
+ *         slot. */
 static void enqueue_hci(const uint8_t *payload, uint16_t len)
 {
     if (!(bus.clients & TIKU_P4_HOSTED_CLIENT_BLE) ||
@@ -541,6 +560,8 @@ static void enqueue_hci(const uint8_t *payload, uint16_t len)
     queues.hci_count++;
 }
 
+/** @brief Queue one whole RPC message for Wi-Fi, dropped and counted under
+ *         the conditions of enqueue_hci(). */
 static void enqueue_rpc_complete(const uint8_t *payload, uint16_t len)
 {
     if (!(bus.clients & TIKU_P4_HOSTED_CLIENT_WIFI) ||
@@ -555,6 +576,9 @@ static void enqueue_rpc_complete(const uint8_t *payload, uint16_t len)
     queues.rpc_count++;
 }
 
+/** @brief Queue a serial payload as an RPC message, joining fragments until
+ *         one without the more flag. A fragment that overflows the buffer is
+ *         dropped with those before it. */
 static void handle_serial_rx(const uint8_t *payload, uint16_t len, uint8_t flags)
 {
     uint8_t more = (flags & TIKU_P4_HOSTED_FLAG_MORE_FRAGMENT) ? 1u : 0u;
@@ -580,6 +604,8 @@ static void handle_serial_rx(const uint8_t *payload, uint16_t len, uint8_t flags
     }
 }
 
+/** @brief Queue one Ethernet frame for Wi-Fi, dropped and counted under the
+ *         conditions of enqueue_hci(). */
 static void enqueue_sta(const uint8_t *payload, uint16_t len)
 {
     if (!(bus.clients & TIKU_P4_HOSTED_CLIENT_WIFI) ||
@@ -594,6 +620,8 @@ static void enqueue_sta(const uint8_t *payload, uint16_t len)
     queues.sta_count++;
 }
 
+/** @brief Whether the frame's checksum matches; also 1 when checksums are off
+ *         or the header carries 0. @p frame is changed during the call only. */
 static int verify_frame_checksum(uint8_t *frame, uint16_t total_len)
 {
     if (!bus.info.checksum_enabled) {
@@ -611,6 +639,9 @@ static int verify_frame_checksum(uint8_t *frame, uint16_t total_len)
     return calc == rx_csum;
 }
 
+/** @brief Check the frame in rx_frame and hand its payload to its interface's
+ *         queue. An init event here means the C6 restarted, and faults the
+ *         link. */
 static void demux_current_frame(void)
 {
     uint8_t wire_if = queues.rx_frame[0] & 0x0fu;

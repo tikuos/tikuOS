@@ -203,6 +203,7 @@ basic_ext_register_kits(void)
 
 #else  /* no registry, or bundle disabled: nothing to register */
 
+/** @brief No registry, or the bundle is disabled: no words to register. */
 static void basic_ext_register_kits(void) { }
 
 #endif

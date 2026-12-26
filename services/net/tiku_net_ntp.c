@@ -79,12 +79,17 @@ parse_ipv4(const char *s, uint8_t out[4])
            ? 1 : 0;
 }
 
+/** @brief Set the last-error text; NULL clears it. */
 static void
 set_error(const char *msg)
 {
     snprintf(ntp_last_error, sizeof ntp_last_error, "%s", msg ? msg : "");
 }
 #endif
+
+/*---------------------------------------------------------------------------*/
+/* SERVER AND SYNCHRONISATION                                                */
+/*---------------------------------------------------------------------------*/
 
 void
 tiku_net_ntp_init(void)
@@ -120,6 +125,8 @@ tiku_net_ntp_set_server(const char *server, size_t len)
 }
 
 #if TIKU_NET_HAS_SNTP
+/** @brief Send the SNTP request to ntp_resolved_ip and start its deadline.
+ *  @return TIKU_VFS_OK, or TIKU_VFS_EIO with the state ERROR */
 static int
 begin_sntp_query(void)
 {

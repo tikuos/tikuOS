@@ -86,6 +86,8 @@ static const struct {
     {1450, 1500, 0x2C},
 };
 
+/** @brief Set the bits of @p reg that @p bits selects to those of @p value,
+ *         by a read-modify-write. */
 static void put_bits(uint32_t reg, uint32_t bits, uint32_t value)
 {
     TIKU_P4_REG_WRITE(reg, (TIKU_P4_REG_READ(reg) & ~bits) | (value & bits));

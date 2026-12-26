@@ -355,6 +355,10 @@ static int function_ev_fast(void)
 }
 #endif
 
+/** @brief Bring up and map the P4X's PSRAM, at 200 MHz with a 400 MHz CPU and
+ *         at 80 MHz when that fails or the CPU is slower. One attempt a boot,
+ *         with interrupts off.
+ *  @return 0 with the memory mapped, or -1 */
 static int function_ev_init(void)
 {
     if (capacity) return 0;

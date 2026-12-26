@@ -640,6 +640,8 @@ static uint8_t fll_load(uint8_t *b, uint8_t llid, const uint8_t *p,
     return plen;
 }
 
+/** @brief Load one PDU of @p plen bytes as the pending one; nothing happens
+ *         while another is pending or for an empty one. */
 static void fll_queue_raw(uint8_t llid, const uint8_t *p, uint8_t plen)
 {
     if (fll_tx_len != 0u || plen == 0u) {
@@ -662,7 +664,6 @@ static void fll_landed(void)
         fll_txn_len = 0u;
     }
 }
-
 
 /** @brief Queue an LL control PDU: opcode @p op and @p dl bytes of data,
  *         LL_ENC_REQ's 22 the most, for a caller that found the slot free. */
@@ -1366,12 +1367,12 @@ static uint32_t conn_widen(uint32_t dt)
            * T10_PER_US;
 }
 
-/** @brief Wait for @p mask in EVENTS_DISABLED-style register @p ev, at most
- *         @p n polls; 1 when it came. */
 /* Polls for a data packet's end: enough for the longest, 251 octets with
  * the MIC at 1M or a Coded S8 packet, about 2.7 ms. */
 #define CONN_PKT_SPINS  400000u
 
+/** @brief Poll event register @p ev until it is nonzero, @p n times at most;
+ *         1 when it was. The event stays set. */
 static uint8_t conn_wait(volatile uint32_t *ev, uint32_t n)
 {
     uint32_t i;
@@ -2962,7 +2963,6 @@ static uint8_t flpr_adv_ext_event(tiku_flpr_shared_t *sh)
     return 1u;
 }
 
-
 /**
  * @brief Advertise the tiku_flpr_conn_t in arg: with @p begin take it and
  *        set the job up, else run one event on channels 37..39, answering
@@ -3963,7 +3963,6 @@ static uint8_t flpr_init_step(tiku_flpr_shared_t *sh, uint8_t begin,
         }
         c[36] = (uint8_t)((hop & 0x1Fu) | ((sca & 0x07u) << 5));
 
-
         ls->conn_state = 0u;
         ls->conn_role = 1u;
         ls->conn_events = 0u;
@@ -4008,7 +4007,6 @@ static uint8_t flpr_init_step(tiku_flpr_shared_t *sh, uint8_t begin,
     }
     return 0u;
 }
-
 
 /* TIMER10 ticks: a central's event is not run with less than this left
  * before its anchor; the initiator stops listening this long before the

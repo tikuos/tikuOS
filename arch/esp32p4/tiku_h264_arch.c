@@ -189,11 +189,15 @@ static struct {
     uint32_t frames, keyframes, bytes, errors;
 } enc;
 
+/** @brief Set the bits of @p reg that @p bits selects to those of @p value,
+ *         by a read-modify-write. */
 static void put_bits(uint32_t reg, uint32_t bits, uint32_t value)
 {
     TIKU_P4_REG_WRITE(reg, (TIKU_P4_REG_READ(reg) & ~bits) | (value & bits));
 }
 
+/** @brief Whether @p n bytes at @p base lie in SRAM or in the mapped PSRAM,
+ *         where the encoder's DMA can reach them. */
 TIKU_P4_XIP_TEXT
 static int reachable(const void *base, uint32_t n)
 {
@@ -207,6 +211,7 @@ static int reachable(const void *base, uint32_t n)
              n <= TIKU_P4_PSRAM_BASE + tiku_p4_psram_size() - a));
 }
 
+/** @brief Whether @p n bytes at @p base lie in SRAM. */
 TIKU_P4_XIP_TEXT
 static int in_sram(const void *base, uint32_t n)
 {
@@ -257,8 +262,8 @@ static void desc_plain(desc_t *d, const uint8_t *buf, uint32_t size,
              hb_too ? size >> SIZE_BITS : 0u, buf, next);
 }
 
-/* The DMA channels: a restart is stop, reset once the engine allows it,
- * start.  A channel that never allows the reset fails the frame. */
+/** @brief Poll @p reg for @p bit, once a microsecond and 1000 times at most;
+ *         1 when it was seen set, else 0. */
 static int wait_bit(uint32_t reg, uint32_t bit)
 {
     unsigned n;
@@ -272,6 +277,9 @@ static int wait_bit(uint32_t reg, uint32_t bit)
     return 0;
 }
 
+/** @brief Stop out channel @p ch, reset it once the engine allows that, and
+ *         start it at its link address.
+ *  @return 0 when the engine did not allow the reset in time */
 static int out_restart(unsigned ch)
 {
     uint32_t b = D_OUT(ch);
@@ -287,6 +295,7 @@ static int out_restart(unsigned ch)
     return ok;
 }
 
+/** @brief out_restart() for in channel @p ch, 0 to 4. */
 TIKU_P4_XIP_TEXT
 static int in_restart(unsigned ch)
 {
@@ -321,6 +330,8 @@ static int db_rows_restart(void)
     return ok;
 }
 
+/** @brief Stop and reset in channels 0 to 2 and the five out channels, and
+ *         reset in channel 5; in channels 3 and 4 are left as they are. */
 static void dma_stop_all(void)
 {
     unsigned ch;
@@ -339,6 +350,7 @@ static void dma_stop_all(void)
     }
 }
 
+/** @brief Clear every channel's interrupt flags. */
 TIKU_P4_XIP_TEXT
 static void dma_clear_all(void)
 {
@@ -351,12 +363,14 @@ static void dma_clear_all(void)
     TIKU_P4_REG_WRITE(D_IN5 + IN5_INT_CLR, 0xFFFFFFFFu);
 }
 
+/** @brief Pulse the resets of the DMA's COUNTER_* counters in @p mask. */
 static void counters_reset(uint32_t mask)
 {
     put_bits(D_COUNTER_RST, mask, mask);
     put_bits(D_COUNTER_RST, mask, 0u);
 }
 
+/** @brief Set the encoder core's reset bit. */
 static void core_reset(void)
 {
     put_bits(H_SYS_CTRL, SYS_RESET, SYS_RESET);
@@ -575,6 +589,9 @@ static int finish(int rc)
     return rc;
 }
 
+/** @brief The core's interrupt for a frame with a callback: run its steps,
+ *         and at the last one end the frame and call back. Flags of any other
+ *         frame are cleared. */
 static void h264_isr(void)
 {
     uint32_t st;
@@ -697,6 +714,10 @@ static int begin(void)
     return TIKU_P4_H264_OK;
 }
 
+/** @brief Start one frame. With @p done, return once it runs and leave the
+ *         rest to h264_isr(); without, poll it to its end, for 100 ms and a
+ *         microsecond more for every 32 bytes of the frame.
+ *  @return TIKU_P4_H264_OK, or a negative TIKU_P4_H264_ERR_* */
 TIKU_P4_XIP_TEXT
 static int encode(const uint8_t *frame, uint8_t *out, uint32_t cap,
                   uint32_t *len, int *keyframe, tiku_p4_h264_done_t done,

@@ -83,6 +83,7 @@ tiku_mcp_tls_init(void)
     (void)tiku_persist_cell_init(&cert_cell);
 }
 
+/** @brief Whether a private key is stored; all zeros stands for none. */
 static int
 key_set(void)
 {
@@ -129,7 +130,8 @@ static uint8_t  drbg_K[32], drbg_V[32];
 static uint8_t  drbg_ready;
 static uint32_t drbg_outputs;
 
-/* HMAC-SHA-256 through a temporary, so @p out may alias @p key or @p data. */
+/** @brief HMAC-SHA-256 under a 32-byte key, through a temporary, so @p out may
+ *         alias @p key or @p data. */
 static void
 drbg_hmac(const uint8_t *key, const uint8_t *data, uint16_t n, uint8_t out[32])
 {
@@ -139,7 +141,8 @@ drbg_hmac(const uint8_t *key, const uint8_t *data, uint16_t n, uint8_t out[32])
     memcpy(out, t, 32u);
 }
 
-/* The Update function (10.1.2.2) with @p n bytes of provided data. */
+/** @brief The Update function (10.1.2.2) with @p n bytes of provided data, at
+ *         most SEED_BYTES. */
 static void
 drbg_update(const uint8_t *pd, uint16_t n)
 {
@@ -245,7 +248,8 @@ tiku_mcp_tls_key_write(const char *buf, size_t len)
     return 0;
 }
 
-/* The public point of the board's key into @p pub; -1 for none. */
+/** @brief The public point of the board's key into @p pub, uncompressed; 0, or
+ *         -1 without a key. */
 static int
 public_point(uint8_t pub[65])
 {
@@ -298,7 +302,7 @@ tiku_mcp_tls_cert_read(char *buf, size_t max)
     return at;
 }
 
-/* The DER's whole length from its SEQUENCE header, 0 until known. */
+/** @brief The DER's whole length from its SEQUENCE header, 0 until known. */
 static uint16_t
 der_total(const uint8_t *d, uint16_t have)
 {
@@ -314,8 +318,8 @@ der_total(const uint8_t *d, uint16_t have)
     return (uint16_t)(2u + d[1]);
 }
 
-/* 1 when the certificate's subject key is the board's: the BIT STRING
- * 03 42 00 04 X Y holding its public point appears in the DER. */
+/** @brief 1 when the certificate's subject key is the board's: the BIT STRING
+ *         03 42 00 04 X Y holding its public point appears in the DER. */
 static int
 names_our_key(const uint8_t *d, uint16_t n)
 {

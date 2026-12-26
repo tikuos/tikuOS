@@ -73,8 +73,9 @@ static tiku_ipc_err_t credentials(void *unused, const void *data, uint16_t lengt
     memcpy(credential_digest, digest, sizeof digest);
     return TIKU_IPC_OK;
 }
-/** @brief Admit peer Ethernet chunks only while the claimed station is joined. */
 static uint8_t dual_mode;
+/** @brief Take the claiming peer's Ethernet chunks while the station is joined or, in dual mode,
+ *         the AP is active; TIKU_IPC_DOWN otherwise. */
 static tiku_ipc_err_t frame_input(void *unused, const void *data, uint16_t length)
 {
     tiku_wireless_status_t status;

@@ -150,16 +150,22 @@ static struct {
     volatile uint32_t fault;    /* a channel's error bits */
 } run;
 
+/** @brief Set the bits of @p reg that @p bits selects to those of @p value,
+ *         by a read-modify-write. */
 static void put_bits(uint32_t reg, uint32_t bits, uint32_t value)
 {
     TIKU_P4_REG_WRITE(reg, (TIKU_P4_REG_READ(reg) & ~bits) | (value & bits));
 }
 
+/** @brief Bits a pixel of the TIKU_P4_ISP_RAW* format takes; 12 for any but
+ *         RAW8 and RAW10. */
 static uint32_t bits_per_pixel(uint8_t raw)
 {
     return raw == TIKU_P4_ISP_RAW8 ? 8u : raw == TIKU_P4_ISP_RAW10 ? 10u : 12u;
 }
 
+/** @brief Bits a pixel of the output format takes on average; 0 for
+ *         TIKU_P4_ISP_OUT_RAW, whose size follows the input's. */
 static uint32_t out_bits_per_pixel(uint8_t f)
 {
     return f == TIKU_P4_ISP_OUT_RGB888 ? 24u : f == TIKU_P4_ISP_OUT_YUV420
@@ -211,6 +217,8 @@ static void isp_init(uint8_t source)
     TIKU_P4_REG_WRITE(I_CLK_EN, 1u);
 }
 
+/** @brief Whether @p w lies in a @p width by @p height picture and spans at
+ *         least @p min_span pixels each way. */
 TIKU_P4_XIP_TEXT
 static int window_ok(const struct tiku_p4_isp_window *w, uint32_t width,
                      uint32_t height, uint32_t min_span)

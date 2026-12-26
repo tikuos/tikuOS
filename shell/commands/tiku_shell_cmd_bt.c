@@ -1145,6 +1145,7 @@ static void bt_uart_flush(void)
     }
 }
 
+/** @brief Buffer one byte of output; a full buffer is sent first. */
 static void bt_uart_putc(char c)
 {
     if (s_out_len >= (uint16_t)sizeof(s_out)) {
@@ -1153,6 +1154,8 @@ static void bt_uart_putc(char c)
     s_out[s_out_len++] = (uint8_t)c;
 }
 
+/** @brief 1 when an input byte is buffered, else 0; an empty buffer is
+ *         refilled from the link first. */
 static uint8_t bt_uart_rx_ready(void)
 {
     if (s_in_pos < s_in_len) {
@@ -1166,6 +1169,7 @@ static uint8_t bt_uart_rx_ready(void)
     return (uint8_t)(s_in_len > 0U);
 }
 
+/** @brief The next input byte, or -1 when none is waiting. */
 static int bt_uart_getc(void)
 {
     if (!bt_uart_rx_ready()) {

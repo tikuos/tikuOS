@@ -15,6 +15,10 @@
 #include <stdio.h>
 #include <string.h>
 
+/*---------------------------------------------------------------------------*/
+/* /dev/mic, THE SAMPLES                                                     */
+/*---------------------------------------------------------------------------*/
+
 /** @brief /dev/mic at offset 0: the oldest waiting samples, little-endian
  *  PCM16, as many as @p max holds; none while capture runs and the ring is
  *  empty.  A positive offset ends the read. */
@@ -71,6 +75,11 @@ static const tiku_vfs_node_t dev_node = {
     .name = "mic", .type = TIKU_VFS_FILE, .read = mic_text, .desc = &stream_desc
 };
 
+/*---------------------------------------------------------------------------*/
+/* /sys/audio/mic, THE SWITCH AND COUNTERS                                   */
+/*---------------------------------------------------------------------------*/
+
+/** @brief The microphone's status as it is at the call. */
 static tiku_mic_status_t now(void)
 {
     tiku_mic_status_t st;
@@ -79,6 +88,7 @@ static tiku_mic_status_t now(void)
     return st;
 }
 
+/** @brief "1" while capture runs, else "0". */
 static int enable_read(char *buf, size_t max)
 {
     return snprintf(buf, max, "%u\n", now().state == TIKU_MIC_RUNNING ? 1u : 0u);
@@ -104,6 +114,7 @@ static int enable_write(const char *buf, size_t len)
            rc == TIKU_MIC_ERR_DEVICE ? TIKU_VFS_EIO : TIKU_VFS_EBUSY;
 }
 
+/** @brief "idle", "running" or "failed", the last after a port error. */
 static int state_read(char *buf, size_t max)
 {
     static const char *const names[] = {"idle", "running", "failed"};
@@ -112,16 +123,27 @@ static int state_read(char *buf, size_t max)
     return snprintf(buf, max, "%s\n", s < 3u ? names[s] : "failed");
 }
 
+/** @brief The sample rate in Hz, fixed at TIKU_MIC_RATE. */
 static int rate_read(char *buf, size_t max)
 { return snprintf(buf, max, "%u\n", TIKU_MIC_RATE); }
+
+/** @brief The samples waiting in the ring for a reader. */
 static int buffered_read(char *buf, size_t max)
 { return snprintf(buf, max, "%lu\n", (unsigned long)now().buffered); }
+
+/** @brief The samples put in the ring since the last start. */
 static int captured_read(char *buf, size_t max)
 { return snprintf(buf, max, "%lu\n", (unsigned long)now().captured); }
+
+/** @brief The samples lost to a full ring since the last start. */
 static int dropped_read(char *buf, size_t max)
 { return snprintf(buf, max, "%lu\n", (unsigned long)now().dropped); }
+
+/** @brief The port errors that ended capture since the last start. */
 static int faults_read(char *buf, size_t max)
 { return snprintf(buf, max, "%lu\n", (unsigned long)now().faults); }
+
+/** @brief The gain in dB, 0..TIKU_MIC_GAIN_MAX. */
 static int gain_read(char *buf, size_t max)
 { return snprintf(buf, max, "%u\n", (unsigned)now().gain); }
 
@@ -143,6 +165,7 @@ static int gain_write(const char *buf, size_t len)
            rc == TIKU_MIC_ERR_DEVICE ? TIKU_VFS_EIO : TIKU_VFS_EBUSY;
 }
 
+/** @brief The largest magnitude in the last block captured, 0..32767. */
 static int peak_read(char *buf, size_t max)
 { return snprintf(buf, max, "%u\n", (unsigned)now().peak); }
 

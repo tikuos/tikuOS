@@ -176,12 +176,15 @@ journal_ask(const char *who, const char *verb, const char *text)
     tiku_mcp_journal(who, line);
 }
 
+/** @brief ask/question: the last question, empty before the first. */
 static int
 question_read(char *buf, size_t max)
 {
     return snprintf(buf, max, "%s\n", ask_q);
 }
 
+/** @brief ask/question: ask a new question in the writer's name, dropping the
+ *         one before and its answer; a long one is cut. */
 static int
 question_write(const char *buf, size_t len)
 {
@@ -202,6 +205,7 @@ question_write(const char *buf, size_t len)
     return 0;
 }
 
+/** @brief ask/answer: the question's answer, empty until it has one. */
 static int
 answer_read(char *buf, size_t max)
 {
@@ -245,12 +249,14 @@ answer_write(const char *buf, size_t len)
     return 0;
 }
 
+/** @brief ask/seq: the last question's number, 0 before the first. */
 static int
 seq_read(char *buf, size_t max)
 {
     return snprintf(buf, max, "%lu\n", (unsigned long)ask_seq);
 }
 
+/** @brief ask/state: "idle", "asked" or "answered". */
 static int
 state_read(char *buf, size_t max)
 {
@@ -259,12 +265,14 @@ state_read(char *buf, size_t max)
     return snprintf(buf, max, "%s\n", names[ask_state]);
 }
 
+/** @brief ask/asked_by: the client that asked, or "board". */
 static int
 asked_by_read(char *buf, size_t max)
 {
     return snprintf(buf, max, "%s\n", asked_by);
 }
 
+/** @brief ask/answered_by: the client that answered, or "board". */
 static int
 answered_by_read(char *buf, size_t max)
 {

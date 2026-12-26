@@ -25,6 +25,8 @@ static tiku_display_async_t request;
 static int faulted;
 static int queue_error;
 
+/** @brief Whether @p d is the open RGB565 panel, no submitted frame is
+ *         pending and the caller is not an interrupt handler. */
 static int writable(tiku_display_t *d)
 {
     return d && active == d && !faulted && !request.phase && !tiku_p4_in_isr() &&
@@ -32,6 +34,8 @@ static int writable(tiku_display_t *d)
            d->fmt == TIKU_DISPLAY_FMT_RGB565 && tiku_p4_dsi_valid_frame(d->fb);
 }
 
+/** @brief Microseconds from the system timer, wrapping at 32 bits; an
+ *         unreadable timer is fatal. */
 static uint32_t now_us(void)
 {
     uint64_t count;
@@ -39,17 +43,23 @@ static uint32_t now_us(void)
     return (uint32_t)(count >> 4);
 }
 
+/** @brief Clean @p bytes at @p offset of @p buffer out of the cache for the
+ *         scanout DMA to read; always 0. */
 static int publish(void *buffer, uint32_t offset, uint32_t bytes)
 {
     tiku_cpu_dcache_clean((uint8_t *)buffer + offset, bytes);
     return 0;
 }
 
+/** @brief Queue @p buffer for the scanout; switch_poll() reports a refusal. */
 static void queue(void *buffer)
 {
     queue_error = tiku_p4_dsi_queue(buffer);
 }
 
+/** @brief Ask whether the scanout reads @p buffer.
+ *  @return TIKU_DISPLAY_OK, _PENDING, or _ERR_STATE after a refused queue, a
+ *          scanout fault or an underrun */
 static int switch_poll(void *buffer)
 {
     int shown = tiku_p4_dsi_showing(buffer);
@@ -57,17 +67,21 @@ static int switch_poll(void *buffer)
     return shown ? TIKU_DISPLAY_OK : TIKU_DISPLAY_PENDING;
 }
 
+/** @brief Mark the display faulted and start stopping the scanout. */
 static void stop(void)
 {
     faulted = 1;
     tiku_p4_dsi_stop();
 }
 
+/** @brief TIKU_DISPLAY_OK once DMA channel 2 is idle, _PENDING until then. */
 static int stop_poll(void)
 {
     return tiku_p4_dwgdma_chan_idle(2) ? TIKU_DISPLAY_OK : TIKU_DISPLAY_PENDING;
 }
 
+/** @brief Halt: the scanout DMA did not stop, so its buffers cannot be given
+ *         back. */
 static void fail_stop(void)
 {
     tiku_p4_fatal("display DMA retirement");

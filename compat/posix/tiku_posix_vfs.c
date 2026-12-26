@@ -5,9 +5,10 @@
  *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
  *
- * tiku_posix_vfs.c - descriptors and directory streams over the kernel VFS,
- * read-only: tiku_vfs_read_at() for reads, tiku_vfs_list() for streams.
- * Each call's kernel work runs on the kernel thread (tiku_thread_call()).
+ * tiku_posix_vfs.c - descriptors and directory streams over the kernel VFS:
+ * tiku_vfs_read_at() for reads, tiku_vfs_write() for one value of a node,
+ * tiku_vfs_list() for streams.  Each call's kernel work runs on the kernel
+ * thread (tiku_thread_call()).
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -26,8 +27,10 @@
 #include <kernel/threads/tiku_thread.h>
 #include <kernel/vfs/tiku_vfs.h>
 
-/* The tables, the read buffer and the authority are touched only on the
- * kernel thread, inside a call. */
+/* The tables and the read buffer are touched only on the kernel thread, inside
+ * a call.  The authority is set there, and tiku_posix_authority() reads it on
+ * the caller's thread. */
+
 /* A descriptor on /sys/vfs/events holds its own reader of the change ring;
  * one opened to write a node holds writes. */
 typedef struct {
@@ -51,7 +54,9 @@ static posix_dir_t dirs[TIKU_POSIX_DIRS];
 static char scratch[TIKU_POSIX_READ_MAX];
 static tiku_vfs_cap_t authority = TIKU_VFS_CAP_NONE;
 
-/* One call's arguments and results, on the caller's stack until it returns. */
+/* One call's arguments and results, on the caller's stack until it returns.
+ * Its operation, op_*(), runs on the kernel thread and returns 0 or more, or a
+ * negative errno. */
 struct posix_call;
 typedef int (*posix_op_t)(struct posix_call *c);
 struct posix_call {
@@ -66,6 +71,10 @@ struct posix_call {
     struct dirent *entry;
     tiku_vfs_cap_t cap;
 };
+
+/*---------------------------------------------------------------------------*/
+/* PATHS AND NODES                                                           */
+/*---------------------------------------------------------------------------*/
 
 /** @brief The errno for a negative VFS status. */
 static int vfs_errno(int status)
@@ -115,6 +124,7 @@ static int node_kind(const char *path)
     return r < 0 ? -vfs_errno(r) : 0;
 }
 
+/** @brief @p fd's descriptor, or NULL when it is not open in this group. */
 static posix_fd_t *fd_slot(int fd)
 {
     int i = fd - TIKU_POSIX_FD_BASE;
@@ -122,6 +132,7 @@ static posix_fd_t *fd_slot(int fd)
     return (i >= 0 && i < TIKU_POSIX_FDS && fds[i].used) ? &fds[i] : NULL;
 }
 
+/** @brief @p dir's stream, or NULL when it is not an open one of the table. */
 static posix_dir_t *dir_slot(const DIR *dir)
 {
     for (int i = 0; i < TIKU_POSIX_DIRS; i++) {
@@ -130,6 +141,7 @@ static posix_dir_t *dir_slot(const DIR *dir)
     return NULL;
 }
 
+/** @brief Continue the 32-bit FNV-1a hash @p h over @p n bytes at @p s. */
 static uint32_t fnv(uint32_t h, const char *s, size_t n)
 {
     while (n-- != 0u) {
@@ -166,6 +178,7 @@ static uint32_t node_id(const char *path, const char *child)
     return h != 0u ? h : 1u;
 }
 
+/** @brief Whether @p node, which may be NULL, is a character device. */
 static int node_character(const tiku_vfs_node_t *node)
 {
     return node != NULL && node->desc != NULL && (node->desc->flags & TIKU_VFS_DF_CHAR);
@@ -187,6 +200,20 @@ static void fill_stat(struct stat *st, int dir, const char *path)
     st->st_ino = (ino_t)node_id(path, NULL);
 }
 
+/*---------------------------------------------------------------------------*/
+/* DESCRIPTORS                                                               */
+/*---------------------------------------------------------------------------*/
+
+/**
+ * @brief Open a directory or a readable node to read, or a writable static
+ *        node to write.
+ *
+ * O_CREAT, O_TRUNC and O_APPEND count as writing, though no node is created and
+ * O_APPEND is refused.  A descriptor on /sys/vfs/events starts at the change
+ * ring's end.
+ *
+ * @return the descriptor, or a negative errno
+ */
 static int op_open(struct posix_call *c)
 {
     int acc = c->flags & O_ACCMODE, kind = path_ok(c->path),
@@ -254,6 +281,15 @@ static int events_read(posix_fd_t *f, struct posix_call *c)
     return off;
 }
 
+/**
+ * @brief Copy up to TIKU_POSIX_READ_MAX bytes of the node's text at the
+ *        descriptor's offset, and advance it.
+ *
+ * A character device is read straight into the caller's buffer and has no
+ * offset; /sys/vfs/events goes to events_read().
+ *
+ * @return the bytes read, 0 at the end, or a negative errno
+ */
 static int op_read(struct posix_call *c)
 {
     posix_fd_t *f = fd_slot(c->fd);
@@ -289,6 +325,9 @@ static int op_write(struct posix_call *c)
     return r < 0 ? -vfs_errno(r) : (int)c->n;
 }
 
+/** @brief Set the descriptor's offset, by SEEK_SET or SEEK_CUR; the offset, or
+ *         -EINVAL for SEEK_END, a directory or an offset outside 0..INT_MAX,
+ *         or -ESPIPE for a character device. */
 static int op_lseek(struct posix_call *c)
 {
     posix_fd_t *f = fd_slot(c->fd);
@@ -305,6 +344,7 @@ static int op_lseek(struct posix_call *c)
     return (int)to;
 }
 
+/** @brief Free the descriptor. */
 static int op_close(struct posix_call *c)
 {
     posix_fd_t *f = fd_slot(c->fd);
@@ -314,6 +354,8 @@ static int op_close(struct posix_call *c)
     return 0;
 }
 
+/** @brief F_GETFL: the access mode.  F_GETFD and F_SETFD: 0, no flag being
+ *         kept.  Any other command is -EINVAL. */
 static int op_fcntl(struct posix_call *c)
 {
     posix_fd_t *f = fd_slot(c->fd);
@@ -324,6 +366,7 @@ static int op_fcntl(struct posix_call *c)
     return -EINVAL;
 }
 
+/** @brief fill_stat() of the path the descriptor was opened with. */
 static int op_fstat(struct posix_call *c)
 {
     posix_fd_t *f = fd_slot(c->fd);
@@ -333,6 +376,7 @@ static int op_fstat(struct posix_call *c)
     return 0;
 }
 
+/** @brief fill_stat() of a path, which node_kind() looks up unopened. */
 static int op_stat(struct posix_call *c)
 {
     int kind = path_ok(c->path);
@@ -343,11 +387,18 @@ static int op_stat(struct posix_call *c)
     return 0;
 }
 
+/** @brief 1 when c->fd is open in this group, else 0. */
 static int op_is_open(struct posix_call *c)
 {
     return fd_slot(c->fd) != NULL;
 }
 
+/*---------------------------------------------------------------------------*/
+/* DIRECTORY STREAMS                                                         */
+/*---------------------------------------------------------------------------*/
+
+/** @brief Open a stream on a directory, at its first child, into c->dir;
+ *         -ENOTDIR for a file, -EMFILE with TIKU_POSIX_DIRS open. */
 static int op_opendir(struct posix_call *c)
 {
     int kind = path_ok(c->path);
@@ -374,6 +425,8 @@ struct posix_pick {
     uint8_t found;
 };
 
+/** @brief tiku_vfs_list()'s callback: the wanted child's name, cut to d_name,
+ *         type and number into the stream's entry. */
 static void pick_child(const tiku_vfs_node_t *node, void *ctx)
 {
     struct posix_pick *p = ctx;
@@ -387,6 +440,14 @@ static void pick_child(const tiku_vfs_node_t *node, void *ctx)
     p->found = 1u;
 }
 
+/**
+ * @brief The child at the stream's position into its entry, and advance.
+ *
+ * Each call lists the directory from its first child, so a child that comes or
+ * goes ahead of the position moves the ones after it by one.
+ *
+ * @return 1 with c->entry set, 0 at the end, or a negative errno
+ */
 static int op_readdir(struct posix_call *c)
 {
     posix_dir_t *d = dir_slot(c->dir);
@@ -406,6 +467,7 @@ static int op_readdir(struct posix_call *c)
     return 1;
 }
 
+/** @brief Move the stream back to its first child. */
 static int op_rewinddir(struct posix_call *c)
 {
     posix_dir_t *d = dir_slot(c->dir);
@@ -415,6 +477,7 @@ static int op_rewinddir(struct posix_call *c)
     return 0;
 }
 
+/** @brief Free the stream, whose last entry goes with it. */
 static int op_closedir(struct posix_call *c)
 {
     posix_dir_t *d = dir_slot(c->dir);
@@ -424,11 +487,17 @@ static int op_closedir(struct posix_call *c)
     return 0;
 }
 
+/** @brief 1 when c->dir is an open stream of the table, else 0. */
 static int op_is_dir_stream(struct posix_call *c)
 {
     return dir_slot(c->dir) != NULL;
 }
 
+/*---------------------------------------------------------------------------*/
+/* CALLS ON THE KERNEL THREAD                                                */
+/*---------------------------------------------------------------------------*/
+
+/** @brief Set the authority later calls run under; returns the one before. */
 static int op_authority(struct posix_call *c)
 {
     int previous = authority;
@@ -437,8 +506,8 @@ static int op_authority(struct posix_call *c)
     return previous;
 }
 
-/* On the kernel thread: the operation under the library's authority, and
- * the caller's authority back on every return. */
+/** @brief On the kernel thread: the operation under the library's authority,
+ *         and the caller's authority back on every return. */
 static int run(void *arg)
 {
     struct posix_call *c = arg;
@@ -485,6 +554,10 @@ uint32_t tiku_posix_node_number(const char *path)
 #define TO_STORE_PATH(path, call) do { } while (0)
 #define TO_STORE_FD(fd, call) do { } while (0)
 #endif
+
+/*---------------------------------------------------------------------------*/
+/* PUBLIC CALLS                                                              */
+/*---------------------------------------------------------------------------*/
 
 int tiku_posix_open(const char *path, int flags)
 {

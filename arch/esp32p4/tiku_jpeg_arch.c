@@ -198,11 +198,10 @@ static void put_qtable(unsigned t, const uint8_t q[64])
     }
 }
 
-/**
- * @brief Wait for in channel @p ch's end of frame while the codec raises
- *        none of @p errors.  @return TIKU_P4_JPEG_OK, _ERR_FAULT with
- *        jpg_errors set, _ERR_ROOM when the output filled, or _ERR_TIMEOUT
- */
+/** @brief The result behind the in channel's raw flags @p raw and the codec's
+ *         error flags @p codec, which jpg_errors keeps.
+ *  @return TIKU_P4_JPEG_OK, _ERR_FAULT, _ERR_ROOM when the output filled, or
+ *          _ERR_TIMEOUT when neither has ended */
 static int jpg_status(uint32_t raw, uint32_t codec)
 {
     jpg_errors = codec;
@@ -218,6 +217,9 @@ static int jpg_status(uint32_t raw, uint32_t codec)
     return (raw & 2u) ? TIKU_P4_JPEG_OK : TIKU_P4_JPEG_ERR_TIMEOUT;
 }
 
+/** @brief Wait up to @p budget_us for in channel @p ch to end its frame or
+ *         fail, or for the codec to raise one of @p errors.
+ *  @return as jpg_status() */
 TIKU_P4_XIP_TEXT
 static int jpg_wait(unsigned ch, uint32_t errors, uint32_t budget_us)
 {
@@ -306,6 +308,8 @@ static void jpg_finish(int rc)
     done(jpg_job.ctx, rc);
 }
 
+/** @brief The in channel's callback: end the job by the channel's and the
+ *         codec's own flags, which tell more than @p rc. */
 static void jpg_done(void *ctx, int rc)
 {
     (void)ctx;
@@ -314,6 +318,9 @@ static void jpg_done(void *ctx, int rc)
                           TIKU_P4_REG_READ(JPG_INT_RAW) & jpg_job.errors));
 }
 
+/** @brief The codec's interrupt: mask it, and end the job when it raised one
+ *         of the job's errors; the in channel's interrupt ends a job that
+ *         succeeds. */
 static void jpg_isr(void)
 {
     uint32_t codec = TIKU_P4_REG_READ(JPG_INT_RAW) & jpg_job.errors;

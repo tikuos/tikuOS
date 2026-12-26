@@ -25,8 +25,10 @@ typedef struct {
  * in the calling owner's context. Each slot holds a length and one message. */
 int tiku_link_local_open(tiku_link_local_t *q, uint8_t *storage,
                          unsigned slots, unsigned stride);
+/** @brief The oldest message, left in the queue, and its size in @p length;
+ * NULL for an empty or closed queue. The bytes are valid until it is read. */
+const uint8_t *tiku_link_local_front(const tiku_link_local_t *q, uint16_t *length);
 /** @brief Take one message, returning its size, zero for empty, or -1 for
  * a closed queue or insufficient capacity. A short read retains the head. */
-const uint8_t *tiku_link_local_front(const tiku_link_local_t *q, uint16_t *length);
 int tiku_link_local_read(tiku_link_local_t *q, void *out, size_t capacity);
 #endif

@@ -36,6 +36,8 @@ static const uint32_t levels[][3] = {
     {245760u, 8192u, 41u},  {522240u, 8704u, 42u}, {589824u, 22080u, 50u},
 };
 
+/** @brief The smallest level that holds the picture at @p fps, as SPS
+ *         level_idc; LEVEL_IDC_MAX when no row of the table does. */
 TIKU_P4_XIP_TEXT
 static uint32_t level_idc(uint16_t width, uint16_t height, uint8_t fps)
 {
@@ -50,6 +52,8 @@ static uint32_t level_idc(uint16_t width, uint16_t height, uint8_t fps)
     return LEVEL_IDC_MAX;
 }
 
+/** @brief Whether the buffer has no room left; bytes past it are counted and
+ *         not stored. */
 TIKU_P4_XIP_TEXT
 static int full(const bits_t *b)
 {
@@ -75,6 +79,7 @@ static void emit(bits_t *b, uint8_t byte)
     b->zero_run = byte == 0u ? b->zero_run + 1u : 0u;
 }
 
+/** @brief Append bit 0 of @p v, and emit the byte it completes. */
 TIKU_P4_XIP_TEXT
 static void put1(bits_t *b, uint32_t v)
 {
@@ -91,6 +96,7 @@ static void put1(bits_t *b, uint32_t v)
     }
 }
 
+/** @brief Append the low @p n bits of @p v, the highest first. */
 TIKU_P4_XIP_TEXT
 static void put(bits_t *b, uint32_t v, unsigned n)
 {
@@ -113,12 +119,15 @@ static void put_ue(bits_t *b, uint32_t v)
     put(b, x, len + 1u);
 }
 
+/** @brief Append @p v as a signed Exp-Golomb code: 0, 1, -1, 2, -2 ... map to
+ *         0, 1, 2, 3, 4 ... */
 TIKU_P4_XIP_TEXT
 static void put_se(bits_t *b, int32_t v)
 {
     put_ue(b, v <= 0 ? (uint32_t)(-v) * 2u : (uint32_t)v * 2u - 1u);
 }
 
+/** @brief End the NAL unit: a one, then zeros to the byte boundary. */
 TIKU_P4_XIP_TEXT
 static void trailing(bits_t *b)
 {
@@ -126,6 +135,8 @@ static void trailing(bits_t *b)
     put(b, 0u, b->bits_left & 7u);
 }
 
+/** @brief Bits written after the start code, emulation prevention bytes
+ *         included. */
 TIKU_P4_XIP_TEXT
 static uint32_t bits_used(const bits_t *b)
 {

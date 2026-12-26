@@ -197,11 +197,13 @@ static uint32_t wake_cause;
 static uint8_t  sleep_missed;
 static uint64_t boot_lp;
 
+/** @brief Read the register at @p address. */
 static uint32_t rd(uint32_t address)
 {
     return TIKU_P4_REG_READ(address);
 }
 
+/** @brief Write the register at @p address. */
 static void wr(uint32_t address, uint32_t value)
 {
     TIKU_P4_REG_WRITE(address, value);

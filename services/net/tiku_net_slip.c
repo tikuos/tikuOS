@@ -30,6 +30,10 @@ static uint32_t slip_rx_err;
 static uint32_t slip_tx_drops;
 static tiku_net_slip_tx_fn slip_tx_hook;
 
+/*---------------------------------------------------------------------------*/
+/* THE IPV4 LINK                                                             */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Console 0x40 channel callback: deliver complete IPv4 datagram. */
 static void
 slip_rx_frame(void *ctx, uint8_t *buf, size_t len)
@@ -47,6 +51,10 @@ slip_rx_frame(void *ctx, uint8_t *buf, size_t len)
     tiku_kits_net_ipv4_input(buf, (uint16_t)len);
 }
 
+/** @brief The link's send: one datagram through the TX hook, or as a console
+ *         frame when none is set.
+ *  @return TIKU_KITS_NET_OK; or an error, counted in tx_drops: _NOLINK while
+ *          stopped, _PARAM for no bytes, _OVERFLOW when it was not taken */
 static int8_t
 managed_slip_send(const uint8_t *pkt, uint16_t len)
 {
@@ -79,6 +87,7 @@ managed_slip_send(const uint8_t *pkt, uint16_t len)
     return TIKU_KITS_NET_OK;
 }
 
+/** @brief The link's receive poll: 0, as slip_rx_frame() gets the datagrams. */
 static uint8_t
 managed_slip_poll_rx(uint8_t *buf, uint16_t buf_size, uint16_t *pos)
 {
@@ -95,6 +104,13 @@ static const tiku_kits_net_link_t managed_slip_link = {
     .name    = "SLIP"
 };
 
+/*---------------------------------------------------------------------------*/
+/* TRANSPORT OPERATIONS                                                      */
+/*---------------------------------------------------------------------------*/
+
+/** @brief Take the console channel of frames that begin with 0x4x, IPv4's
+ *         version, and make SLIP the IPv4 link.
+ *  @return TIKU_VFS_OK, or TIKU_VFS_E2BIG without a free channel */
 static int
 slip_start(void *ctx, uint32_t link_gen)
 {
@@ -112,6 +128,7 @@ slip_start(void *ctx, uint32_t link_gen)
     return TIKU_VFS_OK;
 }
 
+/** @brief Give the console channel back; complete on return. */
 static int
 slip_stop(void *ctx)
 {
@@ -124,6 +141,7 @@ slip_stop(void *ctx)
     return TIKU_VFS_OK;
 }
 
+/** @brief 1 while the console channel is held, which is all SLIP needs. */
 static int
 slip_link_ready(void *ctx)
 {
@@ -131,6 +149,7 @@ slip_link_ready(void *ctx)
     return slip_attached ? 1 : 0;
 }
 
+/** @brief Copy the baud rate and the counters into @p out. */
 static void
 slip_get_stats(void *ctx, tiku_net_slip_stats_t *out)
 {
@@ -143,6 +162,10 @@ slip_get_stats(void *ctx, tiku_net_slip_stats_t *out)
     out->rx_err = slip_rx_err;
     out->tx_drops = slip_tx_drops;
 }
+
+/*---------------------------------------------------------------------------*/
+/* PUBLIC FUNCTIONS                                                          */
+/*---------------------------------------------------------------------------*/
 
 void
 tiku_net_slip_set_tx(tiku_net_slip_tx_fn tx_fn)

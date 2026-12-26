@@ -39,6 +39,7 @@ static const char *const op_names[] = {
     "?", "==", "!=", ">", "<", "changed", "rise", "fall", "always"
 };
 
+/** @brief Print the forms of the lp command. */
 static void lp_usage(void)
 {
     SHELL_PRINTF("Usage: lp [add io <n> <op> <value> <ms> <act> [cmd...] |"
@@ -145,6 +146,8 @@ static void lp_add_report(const tiku_lpagent_spec_t *spec)
     }
 }
 
+/** @brief `lp add`: build a job from its io, adc, i2c or timer form and add
+ *         it; a form that does not parse prints the usage. */
 static void lp_add(uint8_t argc, const char *argv[])
 {
     tiku_lpagent_spec_t spec;
@@ -189,6 +192,8 @@ static void lp_add(uint8_t argc, const char *argv[])
     lp_add_report(&spec);
 }
 
+/** @brief `lp`: the jobs with their hits, the samples taken, and the job
+ *         that ended this boot's deep sleep, if one did. */
 static void lp_list(void)
 {
     tiku_lpagent_spec_t spec;
@@ -231,6 +236,8 @@ static void lp_list(void)
     }
 }
 
+/** @brief `lp samples`: the samples still in the ring, oldest first, each
+ *         with its time in LP timer ticks. */
 static void lp_samples(void)
 {
     uint32_t count = tiku_lpagent_sample_count(), i, ticks, job;

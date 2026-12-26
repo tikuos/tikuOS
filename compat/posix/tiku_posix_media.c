@@ -16,12 +16,19 @@
 #define SSIZE_MAX ((ssize_t)(SIZE_MAX >> 1))
 #endif
 
+/*---------------------------------------------------------------------------*/
+/* REQUESTS                                                                  */
+/*---------------------------------------------------------------------------*/
+
+/** @brief Set errno to @p error and return -1. */
 static int fail(int error)
 {
     errno = error;
     return -1;
 }
 
+/** @brief Copy @p src into the TIKU_POSIX_MEDIA_NAME bytes at @p dst; -1 with EINVAL for NULL, or
+ *         with ENAMETOOLONG for a name that does not fit with its NUL. */
 static int copy_name(char *dst, const char *src)
 {
     if (!src) return fail(EINVAL);
@@ -31,6 +38,8 @@ static int copy_name(char *dst, const char *src)
     return 0;
 }
 
+/** @brief Pass @p io to the volume's owner, which returns once it has retired it; 0, or -1 with the
+ *         errno for io->result. */
 static int request(const tiku_posix_media_t *volume, tiku_posix_media_io_t *io)
 {
     if (!volume || !volume->request) return fail(EINVAL);
@@ -50,6 +59,10 @@ static int request(const tiku_posix_media_t *volume, tiku_posix_media_io_t *io)
     }
 }
 
+/*---------------------------------------------------------------------------*/
+/* THE DIRECTORY CURSOR                                                      */
+/*---------------------------------------------------------------------------*/
+
 int tiku_posix_media_opendir(tiku_posix_media_dir_t *dir, const char *path)
 {
     if (!dir || !path) return fail(EINVAL);
@@ -63,6 +76,7 @@ int tiku_posix_media_opendir(tiku_posix_media_dir_t *dir, const char *path)
     return 0;
 }
 
+/** @brief Fill @p entry from the object @p io found; -1 with EIO when its name has no NUL. */
 static int entry_of(const tiku_posix_media_io_t *io, tiku_posix_media_entry_t *entry)
 {
     if (!memchr(io->found, 0, sizeof io->found)) return fail(EIO);
@@ -75,8 +89,13 @@ static int entry_of(const tiku_posix_media_io_t *io, tiku_posix_media_entry_t *e
     return 0;
 }
 
-/* A native directory sorts before its descendants. Names with punctuation
- * can sort between them, so looking up the parent preserves those siblings. */
+/**
+ * @brief 1 when the catalog at @p epoch holds @p name itself as a directory, 0 when it does not, or
+ *        -1 with errno.
+ *
+ * A native directory sorts before its descendants.  Names with punctuation can sort between them,
+ * so looking up the parent preserves those siblings.
+ */
 static int listed_directory(const tiku_posix_media_t *v, const char *name, uint64_t epoch)
 {
     tiku_posix_media_io_t io = {.operation = TIKU_POSIX_MEDIA_ENUMERATE, .epoch = epoch};
@@ -136,6 +155,10 @@ int tiku_posix_media_readdir(const tiku_posix_media_t *v, tiku_posix_media_dir_t
     return 0;
 }
 
+/*---------------------------------------------------------------------------*/
+/* LOOKUP AND READING                                                        */
+/*---------------------------------------------------------------------------*/
+
 int tiku_posix_media_seek(const tiku_posix_media_t *v, const char *name, int exclusive,
                          tiku_posix_media_entry_t *entry)
 {
@@ -194,6 +217,10 @@ int tiku_posix_media_close(const tiku_posix_media_t *v, uint64_t reader)
     tiku_posix_media_io_t io = {.operation = TIKU_POSIX_MEDIA_CLOSE, .reader = reader};
     return request(v, &io);
 }
+
+/*---------------------------------------------------------------------------*/
+/* CHANGES TO THE VOLUME                                                     */
+/*---------------------------------------------------------------------------*/
 
 uint64_t tiku_posix_media_replace(const tiku_posix_media_t *v, const char *name, uint64_t expected,
                                  const void *bytes, size_t length)
@@ -269,6 +296,10 @@ int tiku_posix_media_space(const tiku_posix_media_t *v, uint64_t *total, uint64_
     *available = io.size;
     return 0;
 }
+
+/*---------------------------------------------------------------------------*/
+/* THE JOURNAL OF CHANGED DIRECTORIES                                        */
+/*---------------------------------------------------------------------------*/
 
 void tiku_posix_media_changed(tiku_posix_media_changes_t *changes, uint64_t directory)
 {

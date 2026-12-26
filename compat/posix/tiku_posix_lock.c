@@ -41,6 +41,8 @@ static struct __lock made[TIKU_POSIX_LOCKS];
 static uint8_t made_used[TIKU_POSIX_LOCKS];
 static struct __lock shared;
 
+/** @brief Point @p lock at a free entry of the table, zeroed, or at the
+ *         shared lock when none is free. */
 static void make(_LOCK_T *lock)
 {
     *lock = &shared;
@@ -56,6 +58,8 @@ static void make(_LOCK_T *lock)
     tiku_atomic_exit();
 }
 
+/** @brief Free @p lock's entry of the table; the shared lock and the locks
+ *         newlib names have none, and stay. */
 static void unmake(_LOCK_T lock)
 {
     if (lock >= &made[0] && lock < &made[TIKU_POSIX_LOCKS]) {

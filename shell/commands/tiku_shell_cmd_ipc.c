@@ -27,6 +27,8 @@
 #include "tiku_shell_cmd_ipc_sdio.h"
 #endif
 
+/** @brief Run one scheduler pass that skips @p owner, then kick the watchdog
+ *         and check in with the hang detector. */
 static void service(struct tiku_process *owner)
 {
     (void)tiku_sched_run_once_except(owner);
@@ -49,6 +51,13 @@ static int warmup(tiku_ipc_endpoint_t endpoint, struct tiku_process *owner)
     return 0;
 }
 
+/**
+ * @brief `ipc test <endpoint>`: send 600 KiB in 512-byte shared buffers, two
+ *        at a time, with a copied control message echoed alongside.
+ *
+ * Counts a failure when the peer's byte count or CRC differs from what was
+ * sent and when an echo takes over 128 ticks, and prints the totals.
+ */
 static void stream_test(const char *name)
 {
     tiku_ipc_endpoint_t endpoint = {0};

@@ -160,7 +160,6 @@ tiku_basic_mode_streamed(void)
     return (basic_stream != (const tiku_shell_io_t *)0) ? 1 : 0;
 }
 
-
 /** @brief The stream a job drives the mode from, NULL for none. */
 static void
 stream_set(const struct tiku_shell_io *io)
@@ -189,7 +188,7 @@ stream_give(void)
         basic_stream_under == (const tiku_shell_io_t *)0) {
         return;
     }
-        tiku_shell_io_set_backend(basic_stream_under);
+    tiku_shell_io_set_backend(basic_stream_under);
     basic_stream_under = (const tiku_shell_io_t *)0;
 }
 #else
@@ -209,8 +208,13 @@ tiku_basic_mode_streamed(void)
     return 0;
 }
 
+/** @brief No shell: there is no backend to replace. */
 static void stream_take(void) { }
+
+/** @brief No shell: there is no backend to give back. */
 static void stream_give(void) { }
+
+/** @brief No shell: @p io is not kept. */
 static void stream_set(const struct tiku_shell_io *io) { (void)io; }
 #endif
 

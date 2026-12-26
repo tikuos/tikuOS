@@ -263,6 +263,9 @@ static void ppa_finish(int rc)
     done(ppa_job.ctx, rc);
 }
 
+/** @brief End the asynchronous job that @p done and @p ctx own as timed out,
+ *         with interrupts off; @p scaler_only matches a scaler job alone.
+ *  @return 1 when a job matched, else 0 */
 static int expire(tiku_p4_dma2d_done_t done, void *ctx, int scaler_only)
 {
     uint32_t state = TIKU_P4_IRQ_SAVE();
@@ -286,12 +289,15 @@ int tiku_p4_ppa_expire(tiku_p4_dma2d_done_t done, void *ctx)
     return expire(done, ctx, 0);
 }
 
+/** @brief The in channel's callback: the job ended with @p rc. */
 static void ppa_done(void *ctx, int rc)
 {
     (void)ctx;
     ppa_finish(rc);
 }
 
+/** @brief The PPA's interrupt: mask it, and end the job when the scaler
+ *         refused its parameters; the in channel's interrupt ends the others. */
 static void ppa_isr(void)
 {
     uint32_t raw = TIKU_P4_REG_READ(PPA_INT_RAW);

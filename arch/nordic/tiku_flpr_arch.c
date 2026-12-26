@@ -1126,15 +1126,16 @@ int tiku_flpr_arch_enc_request(uint8_t rand[8], uint16_t *ediv)
     return 1;
 }
 
-/* SK = e(LTK, SKD), SKD = SKDs || SKDm: AES takes both most significant
- * octet first, and the LTK comes least first, as HCI carries it, the halves
- * as they went on air.  IV = IVm || IVs.  Both roles derive it the same
- * way, from the SKDs and SKDm the shared page holds. */
+/** @brief Derive the session key and IV from @p ltk and the halves in the
+ *         shared page, alike in both roles: SK = e(LTK, SKDs || SKDm) and
+ *         IV = IVm || IVs. */
 static void flpr_enc_derive(const uint8_t ltk[16])
 {
     uint8_t key[16], skd[16], sk[16];
     int i;
 
+    /* AES takes key and SKD most significant octet first; the LTK comes
+     * least first, as HCI carries it, and the halves as they went on air. */
     for (i = 0; i < 16; i++) {
         key[i] = ltk[15 - i];
     }

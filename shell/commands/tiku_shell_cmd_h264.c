@@ -37,11 +37,14 @@ static uint32_t sr_bytes;
 static uint32_t stream_len, stream_frames, stream_idrs, stream_us;
 static uint16_t stream_w, stream_h;
 
+/** @brief Region @p n of the PSRAM arena, REGION bytes each: 0 the frame,
+ *         1 the encoder's reference store, 2 the stream. */
 static uint8_t *region(unsigned n)
 {
     return (uint8_t *)ps_arena.buf + n * REGION;
 }
 
+/** @brief The system timer, 16 counts a microsecond. */
 static uint64_t now16(void)
 {
     uint64_t t = 0u;
@@ -116,6 +119,9 @@ static int areas(uint32_t w, uint32_t h, tiku_p4_h264_work_t *k)
     return 1;
 }
 
+/** @brief `h264 encode`: draw and encode the frames asked for, print the
+ *         sizes and the encoder's time, and keep the stream for h264 dump;
+ *         a frame that fails ends the stream before it. */
 static void encode(uint8_t argc, const char *argv[])
 {
     tiku_p4_h264_cfg_t c;
@@ -207,6 +213,7 @@ static void encode(uint8_t argc, const char *argv[])
                  (unsigned long)stream_len, (unsigned long)stream_us);
 }
 
+/** @brief `h264 dump`: the kept stream in base64, 76 characters a line. */
 static void dump(void)
 {
     static const char b64[] =

@@ -16,6 +16,8 @@ static uint8_t  ble_open;
 static uint8_t  ble_ready;
 static uint32_t ble_gen;
 
+/** @brief Whether BLE is open, the C6 has announced HCI, and the link has not
+ *         been reset since. */
 static int ble_valid(void)
 {
     return ble_open && ble_ready &&
@@ -74,6 +76,10 @@ int tiku_p4_hosted_ble_prepare(void)
     return 1;
 }
 
+/** @brief tiku_bt_transport_t send: transmit one HCI packet of @p n bytes,
+ *         its type byte first.
+ *  @return 0, or -1 when the link is down, out of credits or failed; an I/O
+ *          error ends readiness until the next prepare */
 static int send_hci(const uint8_t *p, uint16_t n)
 {
     int rc;
@@ -88,6 +94,10 @@ static int send_hci(const uint8_t *p, uint16_t n)
     return rc == TIKU_P4_HOSTED_OK ? 0 : -1;
 }
 
+/** @brief tiku_bt_transport_t recv: poll the hosted link, then take one HCI
+ *         packet.
+ *  @return its length, 0 when none waits, or -1; a packet larger than @p
+ *          capacity stays queued */
 static int recv_hci(uint8_t *out, uint16_t capacity)
 {
     if (!ble_valid() || !out) {
@@ -100,11 +110,14 @@ static int recv_hci(uint8_t *out, uint16_t capacity)
     return tiku_p4_hosted_sdio_recv_hci(out, capacity);
 }
 
+/** @brief tiku_bt_transport_t is_ready. */
 static int ready(void)
 {
     return ble_valid();
 }
 
+/** @brief tiku_bt_transport_t version: a fixed name; the firmware's own
+ *         version is not read. */
 static const char *version(void)
 {
     return "ESP32-C6 ESP-Hosted SDIO";

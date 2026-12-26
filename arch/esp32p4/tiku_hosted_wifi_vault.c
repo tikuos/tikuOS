@@ -62,14 +62,19 @@ static int storage_ready = 1;
 
 #ifdef TIKU_P4_HOSTED_VAULT_HOST_TEST
 extern int tiku_trng_arch_read_bytes(uint8_t *out, size_t length);
+/** @brief The host test calls from its only context. */
 static int in_kernel_foreground(void) { return 1; }
+/** @brief The host test has no watchdog and no other processes. */
 static void derive_progress(void *owner) { (void)owner; }
 #else
+/** @brief Whether the caller is the kernel thread outside an interrupt. */
 static int in_kernel_foreground(void)
 {
     return !tiku_p4_in_isr() && tiku_thread_in_kernel();
 }
 
+/** @brief Key derivation's progress call: kick the watchdog and dispatch one
+ *         event of a process other than @p owner, the one that waits. */
 static void derive_progress(void *owner)
 {
     tiku_watchdog_kick();
@@ -80,6 +85,8 @@ static void derive_progress(void *owner)
 }
 #endif
 
+/** @brief Zero @p len bytes through a volatile pointer, so the compiler keeps
+ *         the writes. */
 static void wipe_bytes(void *ptr, size_t len)
 {
     volatile uint8_t *p = (volatile uint8_t *)ptr;
@@ -88,6 +95,8 @@ static void wipe_bytes(void *ptr, size_t len)
     }
 }
 
+/** @brief Whether @p p is a profile the vault stores: a terminated SSID, and
+ *         a passphrase that suits its authentication. */
 static int valid_profile(const vault_profile_t *p)
 {
     size_t sl = strnlen(p->ssid, sizeof p->ssid);
@@ -109,6 +118,10 @@ static int valid_profile(const vault_profile_t *p)
     return 0;
 }
 
+/** @brief Derive the 256-bit record key from a passphrase of 12 to 128
+ *         characters with PBKDF2-SHA256; other processes run during it.
+ *  @return TIKU_DRV_OK, TIKU_DRV_ERR_INVALID for the length, or
+ *          TIKU_DRV_ERR_IO */
 static int derive_key(const char *pass, const uint8_t salt[16], uint8_t key[32])
 {
     size_t n = pass ? strnlen(pass, 129u) : 0u;
@@ -123,11 +136,16 @@ static int derive_key(const char *pass, const uint8_t salt[16], uint8_t key[32])
            ? TIKU_DRV_OK : TIKU_DRV_ERR_IO;
 }
 
+/** @brief Whether @p v carries the magic and version of a stored record; its
+ *         tag is not checked. */
 static int record_present(const vault_record_t *v)
 {
     return v->magic == VAULT_MAGIC && memcmp(v->version, "P4W1", 4u) == 0;
 }
 
+/** @brief Write @p next over the durable record. When the flush to flash
+ *         fails, the copy in SRAM returns to the record before it.
+ *  @return TIKU_DRV_OK, or TIKU_DRV_ERR_IO */
 static int commit_record(const vault_record_t *next)
 {
     vault_record_t backup;

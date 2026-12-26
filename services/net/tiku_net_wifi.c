@@ -56,6 +56,12 @@ static uint8_t vault_busy;
 static uint8_t vault_last_failed;
 #endif
 
+/*---------------------------------------------------------------------------*/
+/* STATUS                                                                    */
+/*---------------------------------------------------------------------------*/
+
+/** @brief The TIKU_VFS_* status for a TIKU_DRV_* one: _TIMEOUT, a busy driver,
+ *         is _EBUSY, and _NOT_PRESENT is _ENOTSUP. */
 static int
 wifi_map_rc(int rc)
 {
@@ -74,6 +80,7 @@ wifi_map_rc(int rc)
     return TIKU_VFS_EIO;
 }
 
+/** @brief 1 when the radio is up; 0 also when the driver gives no status. */
 static int
 wifi_is_up(void *ctx)
 {
@@ -86,6 +93,7 @@ wifi_is_up(void *ctx)
     return st.up ? 1 : 0;
 }
 
+/** @brief 1 while the soft AP runs; 0 in a build without one. */
 static int
 wifi_is_ap(void *ctx)
 {
@@ -101,6 +109,12 @@ wifi_is_ap(void *ctx)
     return 0;
 }
 
+/*---------------------------------------------------------------------------*/
+/* SOFT-AP SERVICE                                                           */
+/*---------------------------------------------------------------------------*/
+
+/** @brief Serve DHCP to the soft AP's clients: the first poll resets the link
+ *         adapter and starts the server, tried again until it starts. */
 static void
 wifi_ap_poll(void *ctx)
 {
@@ -119,6 +133,7 @@ wifi_ap_poll(void *ctx)
 #endif
 }
 
+/** @brief Stop the DHCP server; the soft AP itself is not touched. */
 static void
 wifi_ap_stop_service(void *ctx)
 {
@@ -131,6 +146,12 @@ wifi_ap_stop_service(void *ctx)
 #endif
 }
 
+/*---------------------------------------------------------------------------*/
+/* TRANSPORT OPERATIONS                                                      */
+/*---------------------------------------------------------------------------*/
+
+/** @brief Power the radio and set up its link adapter; the radio is off again
+ *         when the adapter fails. */
 static int
 wifi_start(void *ctx, uint32_t link_gen)
 {
@@ -151,6 +172,7 @@ wifi_start(void *ctx, uint32_t link_gen)
     return TIKU_VFS_OK;
 }
 
+/** @brief Stop the soft AP and power the radio off, complete on return. */
 static int
 wifi_stop(void *ctx)
 {
@@ -167,6 +189,7 @@ wifi_stop(void *ctx)
     return wifi_map_rc(rc);
 }
 
+/** @brief 1 while joined to a network as a station, and 0 while the AP runs. */
 static int
 wifi_link_ready(void *ctx)
 {
@@ -181,6 +204,7 @@ wifi_link_ready(void *ctx)
     return (st.up && st.link_state == TIKU_WIRELESS_LINK_JOINED) ? 1 : 0;
 }
 
+/** @brief Copy the radio's MAC address, or TIKU_VFS_EIO without a status. */
 static int
 wifi_get_hwaddr(void *ctx, uint8_t mac[6])
 {
@@ -194,6 +218,8 @@ wifi_get_hwaddr(void *ctx, uint8_t mac[6])
     return TIKU_VFS_OK;
 }
 
+/** @brief Stop the DHCP server and clear the link adapter's packets, ARP
+ *         entries and address; it is set up again if the radio is up. */
 static void
 wifi_reset_adapter(void *ctx)
 {
@@ -204,6 +230,11 @@ wifi_reset_adapter(void *ctx)
     }
 }
 
+/*---------------------------------------------------------------------------*/
+/* SCAN AND JOIN                                                             */
+/*---------------------------------------------------------------------------*/
+
+/** @brief Ask the driver for a scan, which runs after the return. */
 static int
 wifi_scan(void *ctx)
 {
@@ -211,6 +242,7 @@ wifi_scan(void *ctx)
     return wifi_map_rc(tiku_wireless_scan_start());
 }
 
+/** @brief 1 while a scan runs. */
 static int
 wifi_scan_busy(void *ctx)
 {
@@ -223,6 +255,14 @@ wifi_scan_busy(void *ctx)
     return st.scan_in_progress ? 1 : 0;
 }
 
+/**
+ * @brief Ask the driver to join @p ssid; the join runs after the return.
+ *
+ * An open network takes no password, WPA2-PSK 8..63 characters and WPA3-SAE
+ * 1..63; a build without SAE refuses the last with TIKU_VFS_ENOTSUP.
+ *
+ * @param auth  TIKU_WIRELESS_AUTH_OPEN, _WPA2_PSK or _WPA3_SAE
+ */
 static int
 wifi_connect(void *ctx, const char *ssid, const char *password, uint8_t auth)
 {
@@ -268,6 +308,7 @@ wifi_connect(void *ctx, const char *ssid, const char *password, uint8_t auth)
     return TIKU_VFS_EINVAL;
 }
 
+/** @brief Ask the driver to leave the network; a stored profile is kept. */
 static int
 wifi_disconnect(void *ctx)
 {
@@ -275,6 +316,7 @@ wifi_disconnect(void *ctx)
     return wifi_map_rc(tiku_wireless_disconnect());
 }
 
+/** @brief Leave the network and erase the profile the driver stores. */
 static int
 wifi_forget(void *ctx)
 {
@@ -291,6 +333,8 @@ wifi_forget(void *ctx)
     return rc;
 }
 
+/** @brief The link's TIKU_WIRELESS_LINK_* state, _IDLE when the driver gives no
+ *         status. */
 static int
 wifi_link_state(void *ctx)
 {
@@ -303,6 +347,11 @@ wifi_link_state(void *ctx)
     return (int)st.link_state;
 }
 
+/*---------------------------------------------------------------------------*/
+/* STORED PROFILE                                                            */
+/*---------------------------------------------------------------------------*/
+
+/** @brief One line on where profiles are kept, and until when. */
 static int
 wifi_profile_lifetime(void *ctx, char *buf, size_t max)
 {
@@ -317,6 +366,12 @@ wifi_profile_lifetime(void *ctx, char *buf, size_t max)
 }
 
 #if NET_WIFI_HAS_VAULT
+/**
+ * @brief The encrypted profile's state.
+ *
+ * A stored profile is LOCKED until its SSID is known, then UNLOCKED.  Without
+ * one the vault is ABSENT, or FAILED after a save or an erase that failed.
+ */
 static tiku_net_vault_state_t
 wifi_vault_state(void *ctx)
 {
@@ -343,6 +398,8 @@ wifi_vault_state(void *ctx)
            : TIKU_NET_VAULT_ABSENT;
 }
 
+/** @brief Encrypt and store the profile under @p passphrase, 12..128 bytes and
+ *         a NUL. */
 static int
 wifi_vault_save(void *ctx, const char *passphrase, size_t len)
 {
@@ -359,6 +416,8 @@ wifi_vault_save(void *ctx, const char *passphrase, size_t len)
     return wifi_map_rc(rc);
 }
 
+/** @brief Decrypt the stored profile with @p passphrase, 12..128 bytes and a
+ *         NUL, then set up the link adapter; the radio is off if that fails. */
 static int
 wifi_vault_unlock(void *ctx, const char *passphrase, size_t len)
 {

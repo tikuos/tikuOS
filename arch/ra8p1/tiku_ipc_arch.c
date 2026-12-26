@@ -14,9 +14,13 @@
 #include "cpu1/tiku_cpu1_ipc.h"
 #include "tiku_cpu1_arch.h"
 
+/** @brief Write the lines the M85 changed back for CPU1 to read. */
 static void clean(const void *p, uint32_t n) { tiku_cpu_dcache_clean(p, n); }
+/** @brief Drop the M85's lines, so its next read sees what CPU1 wrote. */
 static void invalidate(const void *p, uint32_t n) { tiku_cpu_dcache_invalidate(p, n); }
+/** @brief Complete the memory accesses before it. */
 static void barrier(void) { __asm__ volatile ("dsb" ::: "memory"); }
+/** @brief Whether CPU1 runs its payload. */
 static uint8_t ready(void) { return tiku_ra8p1_cpu1_running() != 0; }
 
 static const tiku_ipc_shared_mapping_t mapping = {

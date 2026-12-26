@@ -36,10 +36,13 @@ static tiku_nvm_restore_t restored = TIKU_NVM_RESTORE_CRC_FAIL;
 /* The P4X runs its desktop from mapped PSRAM. The ECO7 ROM transfers flash
  * through internal SRAM while the foreground owns the flash interface. */
 static uint32_t mirror[2][MIRROR_BYTES / 4];
+/** @brief The ROM's flash routines need no preparation here; always 1. */
 static int source_ready(void)
 {
     return 1;
 }
+/** @brief Read mirror @p slot into its SRAM buffer and return that; NULL when
+ *         the read failed. */
 static const uint32_t *header(unsigned slot)
 {
     return tiku_p4x_boot_read(offsets[slot], mirror[slot], sizeof mirror[slot]) ? NULL
@@ -49,6 +52,7 @@ static const uint32_t *header(unsigned slot)
 #define erase tiku_p4x_boot_erase
 #define program tiku_p4x_boot_program
 #else
+/** @brief Whether the flash is mapped and answers with its JEDEC id. */
 static int source_ready(void)
 {
     return tiku_p4_mmap_ready() && tiku_p4_flash_jedec();
@@ -63,6 +67,8 @@ static const uint32_t *header(unsigned slot)
 
 #endif
 
+/** @brief The committed image in mirror @p slot and its length in *@p n; NULL
+ *         and 0 when the mirror cannot be read or holds none. */
 static const uint8_t *slot_image(unsigned slot, size_t *n)
 {
     const uint32_t *h = header(slot);

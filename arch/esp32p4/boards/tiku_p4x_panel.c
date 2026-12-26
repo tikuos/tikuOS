@@ -15,6 +15,8 @@
 #include "../tiku_esp32p4_regs.h"
 #include "../tiku_dsi_arch.h"
 
+/** @brief Drive GPIO @p pin, 0 to 31, at level @p high: the level first, then
+ *         the pad to the GPIO matrix and its output enabled. */
 static void gpio_output(unsigned pin, unsigned high)
 {
     const uintptr_t mux = 0x500e1004u + 4u * pin;

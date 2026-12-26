@@ -465,6 +465,8 @@ static int em_bt_recv(uint8_t *out, uint16_t out_max) {
     return (int)n;
 }
 
+/** @brief tiku_bt_transport_t is_ready: 1 while the controller is powered and
+ *         its HCI link is up. */
 static int em_bt_ready(void) {
     return s_hci_up;
 }
@@ -474,6 +476,8 @@ static void em_bt_wait(uint16_t ms) {
     (void)wait_rdy_high(ms);
 }
 
+/** @brief tiku_bt_transport_t version: the part number; the firmware revision
+ *         is not read. */
 static const char *em_bt_version(void) {
     return "EM9305";
 }

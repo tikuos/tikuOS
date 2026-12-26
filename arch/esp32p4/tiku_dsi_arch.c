@@ -43,11 +43,15 @@
 #define READ              TIKU_P4_REG_READ
 #define WRITE             TIKU_P4_REG_WRITE
 
+/** @brief Replace the bits of @p reg under @p mask with @p value, which has
+ *         no bit outside it. */
 static void field(uintptr_t reg, uint32_t mask, uint32_t value)
 {
     WRITE(reg, (READ(reg) & ~mask) | value);
 }
 
+/** @brief Poll @p reg until its bits under @p mask equal @p value.
+ *  @return 0, or -1 after 500000 reads */
 static int wait_field(uintptr_t reg, uint32_t mask, uint32_t value)
 {
     for (unsigned i = 0; i < 500000u; ++i) {
@@ -56,6 +60,8 @@ static int wait_field(uintptr_t reg, uint32_t mask, uint32_t value)
     return -1;
 }
 
+/** @brief Write PHY register @p reg through the test port: the address
+ *         latched on one test clock, the data on the next. */
 static void phy_write(uint8_t reg, uint8_t value)
 {
     WRITE(PHY_TEST_CLOCK, 0);
@@ -133,6 +139,9 @@ int tiku_p4_dsi_read(uint8_t command, uint8_t *value)
     return rc;
 }
 
+/** @brief Set the pixel clock to 160 MHz over @p divider and the host's
+ *         timing for 1024 by 600; @p sync, @p back_porch and @p line are in
+ *         lane-byte clocks. */
 static void video_timing(unsigned divider, uint32_t sync, uint32_t back_porch,
                          uint32_t line)
 {
@@ -160,7 +169,6 @@ int tiku_p4_dsi_pattern(void)
     return (READ(PHY_STATUS) & 1u) && READ(VIDEO_MODE) == 0x10002u &&
            !(READ(HOST(0xbc)) | READ(HOST(0xc0))) ? 0 : -1;
 }
-
 
 #define FRAME_BYTES (1024u * 600u * 2u)
 #define DISPLAY_DMA_CHANNEL 2u

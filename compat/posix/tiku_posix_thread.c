@@ -245,6 +245,9 @@ int tiku_posix_lock_release(tiku_posix_lock_t *lock)
 /* CONDITION VARIABLES                                                       */
 /*---------------------------------------------------------------------------*/
 
+/** @brief @p h's object, taking one for an unset handle; NULL when the
+ *         table is full or the handle names no live object.
+ *  @note Inside an atomic section. */
 static posix_cond_t *cond_of(uint32_t *h)
 {
     if (UNSET(*h)) {
@@ -385,6 +388,7 @@ static void thread_finish(posix_thread_t *t, void *result)
     tiku_atomic_exit();
 }
 
+/** @brief A worker's entry: run the thread's function and record its result. */
 static void thread_main(void *arg)
 {
     posix_thread_t *t = arg;
@@ -400,7 +404,10 @@ struct create_call {
     void *arg;
 };
 
-/* On the kernel thread: tiku_thread_start() is the kernel's to call. */
+/** @brief On the kernel thread, where tiku_thread_start() is called: start a
+ *         worker on a free record and its share of the stack memory.
+ *  @return 0; EAGAIN without stack memory, for a stack larger than a share,
+ *          with no free record, or when the worker did not start */
 static int create_on_kernel(void *arg)
 {
     struct create_call *c = arg;
@@ -447,6 +454,9 @@ int tiku_posix_thread_create(uint32_t *id, size_t stack, int detached,
     return tiku_thread_call(create_on_kernel, &c);
 }
 
+/** @brief The record of thread @p id, or NULL when none has it: the thread was
+ *         joined, finished while detached, or not created here.
+ *  @note Inside an atomic section. */
 static posix_thread_t *thread_of(uint32_t id)
 {
     for (unsigned i = 0; i < TIKU_POSIX_THREADS; i++) {

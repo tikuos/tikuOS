@@ -21,17 +21,22 @@ static inline int tiku_s31_gpio_inspect(uint8_t port, uint8_t pin, unsigned dire
     if (gpio >= 32) reg += direction ? 12u : 4u;
     return (*(volatile uint32_t *)reg >> (gpio & 31u)) & 1u;
 }
+/** @brief The level at the pad's input. */
 static inline int tiku_gpio_arch_read(uint8_t p, uint8_t n)
 { return tiku_s31_gpio_inspect(p, n, 0); }
+/** @brief 1 when the pad's output is enabled, else 0. */
 static inline int tiku_gpio_arch_get_dir(uint8_t p, uint8_t n)
 { return tiku_s31_gpio_inspect(p, n, 1); }
-/** @brief Reject raw reconfiguration; S31 peripherals own their pad configuration. */
+/** @brief Always -1: each S31 peripheral driver configures its own pads. */
 static inline int tiku_gpio_arch_set_output(uint8_t p, uint8_t n)
 { (void)p; (void)n; return -1; }
+/** @brief Always -1, as tiku_gpio_arch_set_output(). */
 static inline int tiku_gpio_arch_set_input(uint8_t p, uint8_t n)
 { (void)p; (void)n; return -1; }
+/** @brief Always -1, as tiku_gpio_arch_set_output(). */
 static inline int tiku_gpio_arch_write(uint8_t p, uint8_t n, uint8_t v)
 { (void)p; (void)n; (void)v; return -1; }
+/** @brief Always -1, as tiku_gpio_arch_set_output(). */
 static inline int tiku_gpio_arch_toggle(uint8_t p, uint8_t n)
 { (void)p; (void)n; return -1; }
 #endif

@@ -16,6 +16,8 @@ extern char __sram_start[], _etext[];
 extern char __tiku_s31_irom_start[] __attribute__((weak));
 extern char __tiku_s31_irom_end[] __attribute__((weak));
 
+/** @brief Whether @p word is an even address inside the image's code, in SRAM
+ *         or in the external code window: a possible return address. */
 static int code_address(uintptr_t word)
 {
     return !(word & 1u) &&

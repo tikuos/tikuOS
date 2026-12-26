@@ -173,6 +173,8 @@ typedef struct {
 
 static hosted_wifi_t wifi;
 
+/** @brief Zero @p len bytes through a volatile pointer, so the compiler keeps
+ *         the writes. */
 static void wipe_bytes(void *ptr, size_t len)
 {
     volatile uint8_t *p = (volatile uint8_t *)ptr;
@@ -181,6 +183,9 @@ static void wipe_bytes(void *ptr, size_t len)
     }
 }
 
+/** @brief The TIKU_WIRELESS_SCAN_AUTH_* class of an ESP-IDF wifi_auth_mode_t:
+ *         WPA counts as WPA2, WPA2/WPA3 as WPA3, WEP and enterprise as
+ *         unknown. */
 static uint8_t map_esp_auth_to_scan(int32_t esp_auth)
 {
     switch (esp_auth) {
@@ -215,6 +220,8 @@ typedef struct {
     size_t         pos;
 } pb_dec_t;
 
+/** @brief Append @p v as a protobuf varint; sets e->err when the buffer is
+ *         full. */
 static void pb_put_varint(pb_enc_t *e, uint64_t v)
 {
     do {
@@ -231,11 +238,14 @@ static void pb_put_varint(pb_enc_t *e, uint64_t v)
     } while (v);
 }
 
+/** @brief Append the tag of @p field with a wire type: 0 varint, 2
+ *         length-delimited. */
 static void pb_put_tag(pb_enc_t *e, uint32_t field, uint8_t wire_type)
 {
     pb_put_varint(e, ((uint64_t)field << 3) | (wire_type & 7u));
 }
 
+/** @brief Append a varint field, left out when @p v is 0, the proto3 default. */
 static void pb_put_u32(pb_enc_t *e, uint32_t field, uint32_t v)
 {
     if (v == 0u) {
@@ -245,12 +255,15 @@ static void pb_put_u32(pb_enc_t *e, uint32_t field, uint32_t v)
     pb_put_varint(e, v);
 }
 
+/** @brief Append a varint field, a zero @p v included. */
 static void pb_put_u32_force(pb_enc_t *e, uint32_t field, uint32_t v)
 {
     pb_put_tag(e, field, 0u);
     pb_put_varint(e, v);
 }
 
+/** @brief Append a length-delimited field: a string, bytes or an encoded
+ *         message. */
 static void pb_put_bytes(pb_enc_t *e, uint32_t field,
                          const uint8_t *data, size_t len)
 {
@@ -266,6 +279,8 @@ static void pb_put_bytes(pb_enc_t *e, uint32_t field,
     }
 }
 
+/** @brief Read a varint at the cursor.
+ *  @return 0, or -1 when it is cut short or longer than ten bytes */
 static int pb_get_varint(pb_dec_t *d, uint64_t *out)
 {
     uint64_t val = 0;
@@ -283,6 +298,9 @@ static int pb_get_varint(pb_dec_t *d, uint64_t *out)
     return -1;
 }
 
+/** @brief Point @p out at a length-delimited field's bytes inside the message
+ *         and move past them.
+ *  @return 0, or -1 when they run past the end */
 static int pb_get_bytes(pb_dec_t *d, const uint8_t **out, size_t *out_len)
 {
     uint64_t n = 0;
@@ -296,6 +314,9 @@ static int pb_get_bytes(pb_dec_t *d, const uint8_t **out, size_t *out_len)
     return 0;
 }
 
+/** @brief Move past the value of a field of @p wire_type.
+ *  @return 0, or -1 at a short message or another wire type than 0, 1, 2 and
+ *          5 */
 static int pb_skip_field(pb_dec_t *d, uint8_t wire_type)
 {
     uint64_t tmp = 0;
@@ -324,6 +345,9 @@ static int pb_skip_field(pb_dec_t *d, uint8_t wire_type)
 /* SERIAL RPC FRAMING & CORRELATION                                          */
 /*---------------------------------------------------------------------------*/
 
+/** @brief Frame an RPC request (type, id, uid, body) for the C6's request
+ *         endpoint and send it on the serial interface.
+ *  @return TIKU_P4_HOSTED_OK, -1 when it does not fit, or the link's error */
 static int send_rpc_envelope(uint16_t req_id, uint32_t uid,
                              const uint8_t *body, uint16_t body_len)
 {
@@ -371,6 +395,10 @@ static int send_rpc_envelope(uint16_t req_id, uint32_t uid,
     return rc;
 }
 
+/** @brief Send a request and wait for @p expect_resp in state @p step. The
+ *         body is kept for the retries that handle_rpc_timeout() sends.
+ *  @return 0 when it was sent, else nonzero; the timeout still retries it,
+ *          unless the body was too long */
 static int start_rpc(uint8_t step, uint16_t req_id, uint16_t expect_resp,
                      const uint8_t *body, uint16_t body_len)
 {
@@ -393,6 +421,9 @@ static int start_rpc(uint8_t step, uint16_t req_id, uint16_t expect_resp,
     return send_rpc_envelope(req_id, wifi.rpc_uid, wifi.rpc_body, wifi.rpc_body_len);
 }
 
+/** @brief Point @p out at the protobuf message inside the endpoint and data
+ *         TLVs, or at the whole input when it does not have that shape.
+ *  @return 0 */
 static int strip_serial_tlv(const uint8_t *in, uint16_t in_len,
                             const uint8_t **out, uint16_t *out_len)
 {
@@ -420,6 +451,9 @@ static int strip_serial_tlv(const uint8_t *in, uint16_t in_len,
 /* REQUEST BUILDERS                                                          */
 /*---------------------------------------------------------------------------*/
 
+/** @brief Send WifiInit with the driver configuration below; the fields left
+ *         out are 0.
+ *  @return as start_rpc() */
 static int send_wifi_init_req(void)
 {
     uint8_t cfg_buf[128], req_buf[144];
@@ -444,6 +478,8 @@ static int send_wifi_init_req(void)
                      req.buf, (uint16_t)req.len);
 }
 
+/** @brief Start an RPC whose body is one varint field.
+ *  @return as start_rpc() */
 static int send_single_u32_req(uint8_t step, uint16_t req_id,
                                uint16_t resp_id, uint32_t field, uint32_t val)
 {
@@ -456,11 +492,16 @@ static int send_single_u32_req(uint8_t step, uint16_t req_id,
     return start_rpc(step, req_id, resp_id, e.buf, (uint16_t)e.len);
 }
 
+/** @brief Start an RPC without a body.
+ *  @return as start_rpc() */
 static int send_empty_req(uint8_t step, uint16_t req_id, uint16_t resp_id)
 {
     return start_rpc(step, req_id, resp_id, NULL, 0u);
 }
 
+/** @brief Send the network to join as the station configuration, with the
+ *         lowest security to accept and protected management frames.
+ *  @return as start_rpc() */
 static int send_sta_config_req(void)
 {
     uint8_t thr_buf[16], pmf_buf[16], sta_buf[160], cfg_buf[180], req_buf[200];
@@ -504,6 +545,9 @@ static int send_sta_config_req(void)
 /* RESPONSE & EVENT DECODERS                                                 */
 /*---------------------------------------------------------------------------*/
 
+/** @brief The result code in @p field of a response, an esp_err_t.
+ *  @return the code, 0 when the field is absent, or -1 for a malformed
+ *          message */
 static int decode_resp_code(const uint8_t *buf, size_t len, uint32_t field)
 {
     pb_dec_t d = { .buf = buf, .len = len, .pos = 0 };
@@ -526,6 +570,9 @@ static int decode_resp_code(const uint8_t *buf, size_t len, uint32_t field)
     return resp;
 }
 
+/** @brief Add one access point to the scan results and announce it, or keep
+ *         the stronger of two records with the same BSSID; a malformed or
+ *         surplus one is dropped. */
 static void decode_ap_record(const uint8_t *buf, size_t len)
 {
     pb_dec_t d = { .buf = buf, .len = len, .pos = 0 };
@@ -584,6 +631,9 @@ static void decode_ap_record(const uint8_t *buf, size_t len)
     }
 }
 
+/** @brief Act on the response of the RPC in progress: advance the bring-up,
+ *         the scan or the join. A failed bring-up step, SetStorage apart,
+ *         turns the radio off. */
 static void handle_rpc_response(uint16_t resp_id, const uint8_t *payload, size_t plen)
 {
     uint8_t step = wifi.rpc_step;
@@ -762,6 +812,8 @@ static void handle_rpc_response(uint16_t resp_id, const uint8_t *payload, size_t
     }
 }
 
+/** @brief The station joined: record the SSID and BSSID from the event, give
+ *         the vault the credentials and announce the link. */
 static void handle_sta_connected_event(const uint8_t *buf, size_t len)
 {
     pb_dec_t outer = { .buf = buf, .len = len, .pos = 0 };
@@ -817,6 +869,9 @@ static void handle_sta_connected_event(const uint8_t *buf, size_t len)
     (void)tiku_process_post(TIKU_PROCESS_BROADCAST, TIKU_WIRELESS_EVT_LINK_UP, NULL);
 }
 
+/** @brief The station left: record the reason and announce it. The link is
+ *         idle after a requested disconnect, for which reason 0 is announced,
+ *         and failed otherwise. */
 static void handle_sta_disconnected_event(const uint8_t *buf, size_t len)
 {
     pb_dec_t outer = { .buf = buf, .len = len, .pos = 0 };
@@ -865,6 +920,8 @@ static void handle_sta_disconnected_event(const uint8_t *buf, size_t len)
                             (tiku_event_data_t)(uintptr_t)reason);
 }
 
+/** @brief Decode one RPC message: act on an event, and on a response only
+ *         when its id and uid are those of the RPC in progress. */
 static void handle_rpc_message(const uint8_t *raw, uint16_t raw_len)
 {
     const uint8_t *pb = NULL;
@@ -925,6 +982,9 @@ static void handle_rpc_message(const uint8_t *raw, uint16_t raw_len)
     }
 }
 
+/** @brief The hosted link failed or was reset: turn the radio off, wipe the
+ *         passphrase, and announce the loss of a link that was up or being
+ *         made. */
 static void drop_link_on_bus_reset(void)
 {
     uint8_t was_joined = (wifi.link_state == TIKU_WIRELESS_LINK_JOINED ||
@@ -950,6 +1010,8 @@ static void drop_link_on_bus_reset(void)
     }
 }
 
+/** @brief Past the deadline of the RPC in progress, send it again with a new
+ *         uid; without retries left, fail the operation it belongs to. */
 static void handle_rpc_timeout(void)
 {
     if (wifi.rpc_step == RPC_STEP_NONE) {
@@ -993,6 +1055,9 @@ static void handle_rpc_timeout(void)
     }
 }
 
+/** @brief Move the radio on by at most one RPC: bring the link up, then the
+ *         firmware, then take one pending request, in the order scan results,
+ *         disconnect, join, scan. */
 static void advance_wifi_fsm(void)
 {
     if (wifi.phase == WIFI_PHASE_OFF) {
@@ -1125,6 +1190,8 @@ TIKU_PROCESS_THREAD(p4x_hosted_wifi_proc, ev, data)
     TIKU_PROCESS_END();
 }
 
+/** @brief Register the process that polls the radio and start it if it is not
+ *         running. */
 static void ensure_wifi_process(void)
 {
     (void)tiku_process_register("Hosted Wi-Fi", &p4x_hosted_wifi_proc);
@@ -1133,6 +1200,7 @@ static void ensure_wifi_process(void)
     }
 }
 #else
+/** @brief The host test polls the radio itself. */
 static void ensure_wifi_process(void) { }
 #endif
 

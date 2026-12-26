@@ -21,6 +21,7 @@ typedef struct {
     int range;
 } locals_t;
 
+/** @brief The index of report @p id's format, added when new; -1 with TIKU_HID_REPORT_IDS used. */
 static int format(tiku_hid_map_t *m, unsigned id)
 {
     unsigned i;
@@ -34,6 +35,15 @@ static int format(tiku_hid_map_t *m, unsigned id)
     return (int)i;
 }
 
+/**
+ * @brief Add an Input item's fields to the report g.id, after the bits it has.
+ *
+ * Constant fields, and usage pages other than 1 (desktop), 7 (keyboard) and 9 (buttons), take their
+ * bits and make no field.
+ *
+ * @return 0, or -1 for a width outside 1..32, a report over 4096 bits, a bad usage range or a full
+ *         table
+ */
 static int add_input(tiku_hid_map_t *m, globals_t g, const locals_t *l, unsigned flags)
 {
     if (g.width > 32 || !g.width || !g.count || g.count > 4096 / g.width)

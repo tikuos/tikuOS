@@ -102,6 +102,8 @@ void tiku_i2c_arch_budget_end(void)
     budget_ticks = 0;
 }
 
+/** @brief Whether the budget that tiku_i2c_arch_budget_begin() set has run
+ *         out at system timer count @p value; 0 without one. */
 static int budget_expired(uint64_t value)
 {
     return budget_ticks && ((value - budget_start) & I2C_TIME_MASK) >= budget_ticks;

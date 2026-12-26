@@ -199,15 +199,18 @@ static int in_sram(const void *p, uint32_t len) {
            len <= ESP32C61_HP_SRAM_END - a;
 }
 
+static tiku_flash_err_t flash_program_raw(uint32_t addr, const void *buf,
+                                          uint32_t len);
+
 /**
  * @brief Program from a source outside SRAM, such as XIP constants or PSRAM.
  *
  * Each piece is copied to flash_piece with the cache on, then programmed as
  * an SRAM source.
+ *
+ * @return TIKU_FLASH_OK, or the first piece's error with the pieces before it
+ *         programmed
  */
-static tiku_flash_err_t flash_program_raw(uint32_t addr, const void *buf,
-                                          uint32_t len);
-
 static tiku_flash_err_t program_pieces(uint32_t addr, const uint8_t *s,
                                        uint32_t len) {
     while (len > 0UL) {

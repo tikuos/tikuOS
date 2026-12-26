@@ -147,6 +147,8 @@ static uint8_t *out_at;            /* the running job's output lines */
 static uint32_t out_len, budget_us, errors;
 static uint64_t started_us;
 
+/** @brief Set the bits of @p reg that @p bits selects to those of @p value,
+ *         by a read-modify-write. */
 static void put_bits(uint32_t reg, uint32_t bits, uint32_t value)
 {
     TIKU_S31_PPA_REG_WRITE(reg, (TIKU_S31_PPA_REG_READ(reg) & ~bits) | (value & bits));
@@ -166,6 +168,7 @@ static int engines_init(void)
     return 0;
 }
 
+/** @brief Pulse the scaler's reset. */
 static void srm_reset(void)
 {
     put_bits(SRM_SCAL_ROTATE, SRM_RST, SRM_RST);
@@ -341,6 +344,11 @@ int tiku_s31_ppa_fill(uint32_t *first, unsigned stride, unsigned width,
     return TIKU_S31_PPA_OK;
 }
 
+/** @brief Start copying a @p w x @p h block of 32-bit pixels through the
+ *         scaler at scale one, to RGB565 (@p output_bpp 2) or ARGB8888 (4).
+ *         Output in PSRAM starts on a 64-byte line.
+ *  @return TIKU_S31_PPA_OK once it runs, for tiku_s31_ppa_poll() to finish,
+ *          or a negative error with nothing started */
 static int scale_one(const tiku_s31_picture_t *out, unsigned output_bpp, uint16_t ox, uint16_t oy,
                          const tiku_s31_picture_t *in, uint16_t ix, uint16_t iy,
                          uint16_t w, uint16_t h)

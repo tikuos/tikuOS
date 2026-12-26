@@ -573,13 +573,14 @@ static tiku_mfs_link_t node_link(const catalog_node_t *n)
     return r;
 }
 
-/** @brief Validate a catalog node and its bound subtree summaries. */
 #if TIKU_MEDIA_ASYNC_ENABLE
+/** @brief Validate a catalog node and its bound subtree summaries. */
 static int catalog_decode(tiku_mfs_t *f, tiku_mfs_link_t link, unsigned kind,
                           catalog_node_t *n, const uint8_t p[512])
 {
     if (!link_ok(f, link) || !link.ref.lba) { return TIKU_MFS_CORRUPT; }
 #else
+/** @brief Read a catalog node; validate it and its bound subtree summaries. */
 static int catalog_read(tiku_mfs_t *f, tiku_mfs_link_t link, unsigned kind,
                         catalog_node_t *n)
 {
@@ -1307,14 +1308,15 @@ static void ref_put(uint8_t *p, unsigned index, tiku_mfs_ref_t r)
     put32(p + REF_AT + 16 * index + 8, r.crc);
 }
 
-/** @brief Bind an extent-index page to its object, level and range. */
 #if TIKU_MEDIA_ASYNC_ENABLE
+/** @brief Bind an extent-index page to its object, level and range. */
 static int node_decode(tiku_mfs_t *f, const tiku_mfs_object_t *o,
                        tiku_mfs_ref_t r, unsigned level, uint64_t base,
                        const uint8_t p[512])
 {
     if (!ref_ok(f, r) || !level || level > DEPTH) { return TIKU_MFS_CORRUPT; }
 #else
+/** @brief Read an extent-index page; bind it to its object, level and range. */
 static int node_read(tiku_mfs_t *f, const tiku_mfs_object_t *o,
                      tiku_mfs_ref_t r, unsigned level, uint64_t base,
                      uint8_t p[512])

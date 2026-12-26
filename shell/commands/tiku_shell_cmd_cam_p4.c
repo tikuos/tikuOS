@@ -58,6 +58,13 @@ static uint8_t coded_h264;              /* 1: it is the H.264 stream */
 static tiku_arena_t sr_arena;
 static uint32_t sr_bytes;
 
+/**
+ * @brief The PSRAM arena a capture fills, created at the first call and kept.
+ *
+ * The RAW frame and the encoded file it held count as gone, and cam dump
+ * reads from its start.
+ * @return its base, or NULL after a message
+ */
 static void *frame(void)
 {
     if (!have_arena) {
@@ -76,6 +83,7 @@ static void *frame(void)
     return arena.buf;
 }
 
+/** @brief Print @p what and the words for the camera result @p rc. */
 static void say_rc(const char *what, int rc)
 {
     static const char *const names[] = {
@@ -151,6 +159,7 @@ static void *ready(void)
     return buf;
 }
 
+/** @brief `cam snap`: capture a frame with the kept tune and report it. */
 static void snap(void)
 {
     struct tiku_p4_cam_frame f;
@@ -161,6 +170,9 @@ static void snap(void)
     }
 }
 
+/** @brief `cam auto [target]`: up to 6 frames that steer the AE mean toward
+ *         @p target above the black level, then one with its own tune, which
+ *         cam snap applies from then on. */
 static void autoexpose(uint32_t target)
 {
     struct tiku_p4_cam_frame f;
@@ -193,6 +205,7 @@ struct b64 {
 static const char b64_digits[] =
     "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
+/** @brief Add @p byte; a line is printed once it holds 76 characters. */
 static void b64_put(struct b64 *e, uint8_t byte)
 {
     e->v = (e->v << 8) | byte;
@@ -299,6 +312,7 @@ static void raw(void)
                  (unsigned long)(sum / n), (unsigned long)lo, (unsigned long)hi);
 }
 
+/** @brief The system timer in microseconds, modulo 2^32. */
 static uint32_t now_us(void)
 {
     uint64_t t = 0u;

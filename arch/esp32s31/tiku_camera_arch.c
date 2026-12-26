@@ -144,14 +144,19 @@ static uint64_t began;
 static volatile tiku_s31_camera_stats_t counters;
 static const char owner[] = "cam";
 
+/** @brief Whether the caller is the kernel thread outside a trap. */
 static int context(void) { return !tiku_s31_in_trap && tiku_thread_in_kernel(); }
 
+/** @brief Write register @p reg of the sensor's current page.
+ *  @return 0 or TIKU_S31_CAM_ERR_BUS */
 static int sensor_write(uint8_t reg, uint8_t value)
 {
     const uint8_t bytes[2] = {reg, value};
     return tiku_i2c_write(TIKU_S31_CAM_ADDR, bytes, 2) ? TIKU_S31_CAM_ERR_BUS : 0;
 }
 
+/** @brief Read register @p reg of the sensor's current page.
+ *  @return 0 or TIKU_S31_CAM_ERR_BUS */
 static int sensor_read(uint8_t reg, uint8_t *value)
 {
     return tiku_i2c_write_read(TIKU_S31_CAM_ADDR, &reg, 1, value, 1) ? TIKU_S31_CAM_ERR_BUS : 0;
@@ -174,7 +179,10 @@ static void halt(void)
     REG(IN_LINK1) = 1u << 1;
 }
 
+/** @brief The descriptors of one captured frame, at the start of the arena. */
 static volatile descriptor_t *frame_chain(void) { return (volatile descriptor_t *)ring.buf; }
+/** @brief The descriptor ring of the stream, after the frame chain in the
+ *         arena. */
 static volatile descriptor_t *stream_chain(void)
 {
     return (volatile descriptor_t *)((uint8_t *)ring.buf + FRAME_DESC_BYTES);

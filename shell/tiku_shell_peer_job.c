@@ -51,6 +51,8 @@ static uint8_t job_full;
 /** @brief The job whose result is to be left; empty while there is none. */
 static char job_name[TIKU_PEER_JOB_NAME_MAX + 1u];
 
+/** @brief Append @p c to the result; past its end the byte is dropped and
+ *         job_full set. */
 static void
 job_putc(char c)
 {
@@ -61,12 +63,14 @@ job_putc(char c)
     }
 }
 
+/** @brief 0: a job reads no input. */
 static uint8_t
 job_rx_ready(void)
 {
     return 0u;
 }
 
+/** @brief -1: a job reads no input. */
 static int
 job_getc(void)
 {
@@ -78,6 +82,7 @@ static const tiku_shell_io_t job_io = {
     job_putc, job_rx_ready, job_getc, 0u, (uint8_t)TIKU_PEER_MOUNT_CAP
 };
 
+/** @brief Append the string @p s to the result. */
 static void
 job_say(const char *s)
 {

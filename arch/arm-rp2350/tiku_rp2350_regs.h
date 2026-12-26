@@ -60,8 +60,9 @@
  *  state in @p mask, or NULL. */
 typedef void *(*tiku_rp2350_rom_lookup_fn_t)(uint32_t code, uint32_t mask);
 
-/* The lookup function, whose 16-bit address sits at ROM address 0x16.  A
- * host model defines this to its own. */
+/** @brief The boot ROM's lookup function, whose 16-bit address sits at ROM
+ *         address 0x16.  A host model defines TIKU_RP2350_ROM_LOOKUP to its
+ *         own. */
 #ifndef TIKU_RP2350_ROM_LOOKUP
 static inline tiku_rp2350_rom_lookup_fn_t tiku_rp2350_rom_lookup(void) {
     uint32_t address;

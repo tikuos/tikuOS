@@ -9,14 +9,23 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef TIKU_MEDIA_VFS_H_
 #define TIKU_MEDIA_VFS_H_
+
 #include "tiku_media_store.h"
 #include <kernel/vfs/tiku_vfs.h>
-/** @brief Attach a caller-owned service; NULL detaches it. No hardware is accessed. */
+
+/**
+ * @brief Attach a caller-owned service; NULL detaches it. No hardware is
+ *        accessed.
+ */
 int tiku_media_vfs_attach(tiku_media_store_t *);
+
 /** @brief Return the /media provider, with read-only legacy VFS operations. */
 const tiku_vfs_node_t *tiku_media_vfs_files(void);
+
 /** @brief Return cached /sys/media status without a block transaction. */
 const tiku_vfs_node_t *tiku_media_vfs_status(void);
-#endif
+
+#endif /* TIKU_MEDIA_VFS_H_ */

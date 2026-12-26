@@ -21,6 +21,7 @@
 #include "tiku_cpu1_cache.h"
 #include <tikukits/crypto/p256/tiku_kits_crypto_p256.h>
 #if (TIKU_IPC_ENABLE + 0)
+/** @brief Order the IPC ring's memory accesses. */
 static void cpu1_ipc_barrier(void) { __asm__ volatile ("dmb" ::: "memory"); }
 #endif
 

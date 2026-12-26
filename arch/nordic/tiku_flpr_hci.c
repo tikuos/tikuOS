@@ -2760,12 +2760,15 @@ hci_recv(uint8_t *out, uint16_t out_max)
     return 5 + n;
 }
 
+/** @brief tiku_bt_transport_t is_ready: 1 while the FLPR controller is
+ *         powered. */
 static int
 hci_ready(void)
 {
     return s_up;
 }
 
+/** @brief tiku_bt_transport_t version: the name of the controller's core. */
 static const char *
 hci_version(void)
 {

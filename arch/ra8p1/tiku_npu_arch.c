@@ -162,6 +162,8 @@ static int npu_reset_and_configure(void)
     return TIKU_RA8P1_NPU_OK;
 }
 
+/** @brief Mask the NPU's interrupt, stop its clock and turn its power domain
+ *         off. A domain whose gating control does not go idle stays powered. */
 static void npu_power_down(void)
 {
     npu_ready = 0U;
@@ -912,7 +914,6 @@ static tiku_ipc_err_t npu_job_begin(void *unused)
         (TIKU_REG32(RA8P1_NPU_CMD) & (RA8P1_NPU_CMD_CLK_Q_EN |
                                       RA8P1_NPU_CMD_PWR_Q_EN)) |
         RA8P1_NPU_CMD_RUN;
-
 
     npu_async_started = npu_cycles();
     npu_async_active = 1;

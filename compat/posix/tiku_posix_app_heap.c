@@ -17,6 +17,10 @@
 #if defined(__has_include) && __has_include("tlsf.h")
 #include "tlsf.h"
 
+/*---------------------------------------------------------------------------*/
+/* A TLSF POOL                                                               */
+/*---------------------------------------------------------------------------*/
+
 int tiku_posix_app_heap_init(tiku_posix_app_heap_t *h, void *storage, size_t bytes)
 {
     if (!h || !storage || bytes < 4096 || bytes > PTRDIFF_MAX ||
@@ -68,6 +72,10 @@ void tiku_posix_app_free(tiku_posix_app_heap_t *h, void *p)
 
 #else
 
+/*---------------------------------------------------------------------------*/
+/* A FIRST-FIT POOL, WHERE TLSF IS NOT IN THE BUILD                          */
+/*---------------------------------------------------------------------------*/
+
 enum {
     APP_HEAP_ALIGN = _Alignof(max_align_t),
     APP_HEAP_USED  = 1u
@@ -85,6 +93,7 @@ typedef struct {
     uintptr_t end;
 } app_pool_t;
 
+/** @brief @p n rounded up to a multiple of APP_HEAP_ALIGN, a power of two. */
 static size_t align_up(size_t n)
 {
     return (n + (size_t)APP_HEAP_ALIGN - 1u) & ~((size_t)APP_HEAP_ALIGN - 1u);
@@ -94,6 +103,8 @@ static size_t align_up(size_t n)
 #define APP_MIN_BLOCK align_up(sizeof(app_block_t))
 #define APP_POOL_HDR  align_up(sizeof(app_pool_t))
 
+/** @brief Take @p b out of @p pool's free list.
+ *  @note Inside an atomic section. */
 static void free_unlink(app_pool_t *pool, app_block_t *b)
 {
     if (b->prev_free) b->prev_free->next_free = b->next_free;
@@ -102,6 +113,8 @@ static void free_unlink(app_pool_t *pool, app_block_t *b)
     b->next_free = b->prev_free = NULL;
 }
 
+/** @brief Put @p b at the head of @p pool's free list.
+ *  @note Inside an atomic section. */
 static void free_insert(app_pool_t *pool, app_block_t *b)
 {
     b->prev_free = NULL;
@@ -214,6 +227,10 @@ void tiku_posix_app_free(tiku_posix_app_heap_t *h, void *p)
 }
 
 #endif
+
+/*---------------------------------------------------------------------------*/
+/* CALLS OVER EITHER POOL                                                    */
+/*---------------------------------------------------------------------------*/
 
 void *tiku_posix_app_calloc(tiku_posix_app_heap_t *h, size_t count, size_t bytes)
 {

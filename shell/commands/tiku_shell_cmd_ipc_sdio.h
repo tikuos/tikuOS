@@ -9,9 +9,16 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef TIKU_SHELL_IPC_SDIO_H_
 #define TIKU_SHELL_IPC_SDIO_H_
+
 #include <stdint.h>
-/** @brief Run an explicitly selected P4/C6 SDIO diagnostic through its controller owner. */
-void tiku_shell_ipc_sdio(uint8_t argc,const char *argv[]);
-#endif
+
+/**
+ * @brief Run an explicitly selected P4/C6 SDIO diagnostic through its
+ *        controller owner.
+ */
+void tiku_shell_ipc_sdio(uint8_t argc, const char *argv[]);
+
+#endif /* TIKU_SHELL_IPC_SDIO_H_ */

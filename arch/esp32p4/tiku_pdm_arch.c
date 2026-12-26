@@ -177,6 +177,7 @@ static void put_bits(uint32_t reg, uint32_t bits, uint32_t value)
     TIKU_P4_REG_WRITE(reg, (TIKU_P4_REG_READ(reg) & ~bits) | (value & bits));
 }
 
+/** @brief The 16 MHz system timer's count, or 0 when it cannot be read. */
 static uint64_t now16(void)
 {
     uint64_t t = 0u;
@@ -380,6 +381,10 @@ static int allocate_ring(void)
     return TIKU_P4_PDM_ERR_NOMEM;
 }
 
+/** @brief Claim the pads, the DMA ring and I2S0, and start capturing 16-bit
+ *         samples at @p rate_hz. A board with a codec takes its left channel
+ *         and leaves @p slot_mask unused.
+ *  @return TIKU_P4_PDM_OK, or a negative TIKU_P4_PDM_ERR_* with nothing held */
 TIKU_P4_XIP_TEXT
 static int capture_start(uint32_t rate_hz, uint32_t slot_mask)
 {
@@ -482,6 +487,8 @@ static int capture_start(uint32_t rate_hz, uint32_t slot_mask)
     return TIKU_P4_PDM_OK;
 }
 
+/** @brief Stop the receiver and its DMA, then give back the clocks, the pads
+ *         and the ring; samples not yet read are lost. */
 TIKU_P4_XIP_TEXT
 static void capture_stop(void)
 {
@@ -570,6 +577,10 @@ static void buffer_done(void)
     rd_len = 0u;
 }
 
+/** @brief Copy up to @p n samples, waiting at most @p timeout_ms for the
+ *         first and not at all for the rest. After an overrun, what the ring
+ *         held is lost.
+ *  @return samples copied, 0 at the timeout, or a negative TIKU_P4_PDM_ERR_* */
 TIKU_P4_XIP_TEXT
 static int32_t capture_read(int16_t *buf, uint32_t n, uint32_t timeout_ms)
 {

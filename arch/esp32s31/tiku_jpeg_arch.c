@@ -197,7 +197,8 @@ static const uint8_t std_ac_vals[2][162] = {
      0xe2, 0xe3, 0xe4, 0xe5, 0xe6, 0xe7, 0xe8, 0xe9, 0xea, 0xf2, 0xf3, 0xf4,
      0xf5, 0xf6, 0xf7, 0xf8, 0xf9, 0xfa}};
 
-
+/** @brief Set the bits of @p reg that @p bits selects to those of @p value,
+ *         by a read-modify-write. */
 static void put_bits(uint32_t reg, uint32_t bits, uint32_t value)
 {
     REG_WRITE(reg, (REG_READ(reg) & ~bits) | (value & bits));

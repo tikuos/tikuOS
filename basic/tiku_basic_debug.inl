@@ -232,13 +232,26 @@ bad:
     SHELL_PRINTF("[TDBG ERROR invalid-command-or-limit]\n");
 }
 #else
-/* Debugger compiled out: the hooks do nothing, before_step and parked return
- * 0, and DEBUG prints [TDBG ERROR debugger-disabled]. */
+/** @brief Debugger compiled out: there is no state to clear. */
 static void basic_debug_reset(void) { }
+
+/** @brief Debugger compiled out: a run starts unwatched. */
 static void basic_debug_begin(void) { }
+
+/** @brief Debugger compiled out: a run ends without a snapshot. */
 static void basic_debug_end(void) { }
+
+/** @brief Debugger compiled out: no line is held back (0). */
 static int basic_debug_before_step(void) { return 0; }
-static void basic_debug_command(const char *p)
-{ (void)p; SHELL_PRINTF("[TDBG ERROR debugger-disabled]\n"); }
+
+/** @brief Debugger compiled out: DEBUG prints one [TDBG ERROR] line. */
+static void
+basic_debug_command(const char *p)
+{
+    (void)p;
+    SHELL_PRINTF("[TDBG ERROR debugger-disabled]\n");
+}
+
+/** @brief Debugger compiled out: a run is never paused (0). */
 static int basic_debug_parked(void) { return 0; }
 #endif

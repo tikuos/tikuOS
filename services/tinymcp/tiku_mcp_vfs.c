@@ -26,6 +26,7 @@
 #include "tiku_mcp_tls.h"
 #endif
 
+/** @brief /sys/mcp/era: the protocol era the console's client speaks. */
 static int mcp_era_read(char *buf, size_t max)
 {
     tiku_mcp_status_t s;
@@ -34,6 +35,7 @@ static int mcp_era_read(char *buf, size_t max)
     return snprintf(buf, max, "%s\n", s.era);
 }
 
+/** @brief /sys/mcp/transport: "console", the transport the counters are of. */
 static int mcp_transport_read(char *buf, size_t max)
 {
     tiku_mcp_status_t s;
@@ -42,17 +44,20 @@ static int mcp_transport_read(char *buf, size_t max)
     return snprintf(buf, max, "%s\n", s.transport);
 }
 
+/** @brief /sys/mcp/library: tinymcp's version and its protocol revision. */
 static int mcp_library_read(char *buf, size_t max)
 {
     return snprintf(buf, max, "tinymcp %s %s\n", TINYMCP_VERSION,
                     TINYMCP_PROTOCOL);
 }
 
+/** @brief /sys/mcp/channel: the console channel's marker byte, in hex. */
 static int mcp_channel_read(char *buf, size_t max)
 {
     return snprintf(buf, max, "0x%02X\n", (unsigned)TIKU_MCP_CHANNEL);
 }
 
+/** @brief /sys/mcp/<field>: a counter of tiku_mcp_status(). */
 #define MCP_COUNTER(field)                                                  \
 static int mcp_##field##_read(char *buf, size_t max)                        \
 {                                                                           \

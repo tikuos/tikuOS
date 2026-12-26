@@ -61,6 +61,8 @@ static uint8_t frame_seen;
 #define link_now() tiku_clock_time()
 #endif
 
+/** @brief Whether the host's frame counter has moved, and last did so within
+ *         TIKU_JTAG_LINK_HORIZON ticks; reads and records the counter. */
 static int link_live(void)
 {
     uint32_t frame = TIKU_JTAG_READ(TIKU_JTAG_FRAM_NUM);

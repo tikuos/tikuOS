@@ -48,6 +48,8 @@
 
 static uint8_t engine_ready;
 
+/** @brief Set the bits of @p reg that @p bits selects to those of @p value,
+ *         by a read-modify-write. */
 static void set_bits(uint32_t reg, uint32_t bits, uint32_t value)
 {
     TIKU_S31_DMA2D_REG_WRITE(reg, (TIKU_S31_DMA2D_REG_READ(reg) & ~bits) | (value & bits));

@@ -333,6 +333,15 @@ from_status(int status)
     }
 }
 
+/**
+ * @brief The library's resource read: a node's text, a directory's listing or
+ *        the shell's command table into @p text.
+ *
+ * A read must have no effect here: a node whose read acts or consumes is
+ * refused.  A secret node reads as missing.
+ *
+ * @return TINYMCP_OK, TINYMCP_ENOENT, TINYMCP_EEFFECT or TINYMCP_EIO
+ */
 static int
 read_resource(void *ctx, const char *uri, unsigned line, unsigned bytes,
               tinymcp_sink_t *text)
@@ -497,6 +506,8 @@ list_prompts(void *ctx, unsigned cursor, tinymcp_list_t *list)
     return ps.seen > cursor + ps.kept ? (int)(cursor + ps.kept) : 0;
 }
 
+/** @brief The library's prompt read: /data/prompt.<name> with its arguments put
+ *         in; TINYMCP_ENOENT when there is no such file. */
 static int
 get_prompt(void *ctx, const char *name, const tinymcp_args_t *args,
            tinymcp_sink_t *text)
@@ -582,6 +593,9 @@ complete_path(const char *value, tinymcp_completion_t *c)
     (void)tiku_vfs_list(dir, path_entry, &pc);
 }
 
+/** @brief The library's completion: node paths for the argument "path" of a
+ *         template or a prompt, and none for another argument.
+ *  @return TINYMCP_OK, or TINYMCP_ENOENT for an unknown prompt or template */
 static int
 complete(void *ctx, int is_prompt, const char *ref, const char *arg,
          const char *value, const tinymcp_args_t *context,
@@ -661,6 +675,7 @@ static const char *const mode_commands[] = {
     "watch", "basic", "ping", "ntp", "dns", "mqtt", "slip", "telnet"
 };
 
+/** @brief A byte the shell prints, into the running tool's text. */
 static void capture_putc(char c)
 {
     if (capture != (tinymcp_sink_t *)0) {
@@ -668,11 +683,13 @@ static void capture_putc(char c)
     }
 }
 
+/** @brief 0: a command a tool runs has no input. */
 static uint8_t capture_rx_ready(void)
 {
     return 0u;
 }
 
+/** @brief -1, no byte: see capture_rx_ready(). */
 static int capture_getc(void)
 {
     return -1;
@@ -802,6 +819,8 @@ journal_tool(const char *verb, const char *a, const char *b)
     tiku_mcp_journal(tiku_mcp_actor(), line);
 }
 
+/** @brief The library's tool call: run_tool() with the client as the actor,
+ *         and with every VFS capability for the owner or none for another. */
 static int
 call_tool(void *ctx, const char *name, const tinymcp_args_t *args,
           tinymcp_sink_t *text)
@@ -846,6 +865,16 @@ consent(tinymcp_t *stream, char kind, const char *a, const char *b,
     return tiku_mcp_consent(stream, action, desc, text);
 }
 
+/**
+ * @brief Run the tool @p name, its output or its error's reason in @p text.
+ *
+ * Without the owner's authority only read and ls run, and read refuses a secret
+ * and a node whose read acts.  A shell line or a write that needs the owner's
+ * yes asks for it first.
+ *
+ * @return TINYMCP_OK; TINYMCP_TOOL_ERROR; TINYMCP_EINVAL for a bad argument; or
+ *         the code that keeps a call open for a job or an answer
+ */
 static int
 run_tool(tinymcp_t *stream, const char *name, const tinymcp_args_t *args,
          tinymcp_sink_t *text)
@@ -951,6 +980,7 @@ run_tool(tinymcp_t *stream, const char *name, const tinymcp_args_t *args,
 /* WATCHES                                                                   */
 /*---------------------------------------------------------------------------*/
 
+/** @brief The watch @p stream holds under @p slot, or NULL. */
 static watch_t *
 watch_of(const tinymcp_t *stream, unsigned slot)
 {
@@ -965,6 +995,10 @@ watch_of(const tinymcp_t *stream, unsigned slot)
     return (watch_t *)0;
 }
 
+/** @brief The library's subscription: report changes of the node @p uri names
+ *         to the stream @p ctx under @p slot.
+ *  @return 0; -1 for what is not a static file node, for a secret, or with
+ *          no watch free here or in the VFS */
 static int
 watch(void *ctx, const char *uri, unsigned slot)
 {
@@ -1003,6 +1037,8 @@ watch(void *ctx, const char *uri, unsigned slot)
     return 0;
 }
 
+/** @brief End a subscription; the VFS watch goes with the last one on its
+ *         node. */
 static void
 unwatch(void *ctx, unsigned slot)
 {
@@ -1124,6 +1160,8 @@ cancel_call(void *ctx, unsigned call)
     actor = (const char *)0;
 }
 
+/** @brief One piece of a message to the client of stream @p ctx, over its
+ *         transport; -1 when the stream has none. */
 static int
 send_part(void *ctx, const char *bytes, size_t len, int last)
 {
@@ -1136,6 +1174,8 @@ send_part(void *ctx, const char *bytes, size_t len, int last)
     return -1;
 }
 
+/** @brief One whole message to the client of stream @p ctx, over its
+ *         transport; -1 when the stream has none. */
 static int
 send(void *ctx, const char *msg, size_t len)
 {

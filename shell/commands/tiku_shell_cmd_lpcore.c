@@ -37,6 +37,7 @@
 /** @brief Clock ticks the "clock" verb measures over: a quarter second. */
 #define LPCORE_CLOCK_WINDOW (TIKU_CLOCK_SECOND / 4u)
 
+/** @brief Print the forms of the lpcore command. */
 static void lpcore_usage(void)
 {
     SHELL_PRINTF("Usage: lpcore [led on|off|blink <passes> | i2c [sda scl]"
@@ -57,6 +58,9 @@ static int lpcore_answer(int rsp)
     return -1;
 }
 
+/** @brief `lpcore led on|off|blink [passes]`: set the payload's LED, or blink
+ *         it every @c passes passes of the payload's loop, 50 by default, and
+ *         print the level it publishes. */
 static void lpcore_led(uint8_t argc, const char *argv[])
 {
     uint32_t mode, passes = 0u;
@@ -85,6 +89,9 @@ static void lpcore_led(uint8_t argc, const char *argv[])
     }
 }
 
+/** @brief `lpcore i2c [sda scl | last]`: have the payload scan the bus and
+ *         print the addresses that answer; both pads are claimed until the
+ *         scan ends.  "last" prints the count of the latest scan. */
 static void lpcore_i2c(uint8_t argc, const char *argv[])
 {
     static const char owner[] = "lpcore";
@@ -210,6 +217,8 @@ static void lpcore_clock(void)
                  (unsigned long)(c1.lp_ticks & 0xFFFFFFFFu));
 }
 
+/** @brief `lpcore`: the core's state, its registers, the payload's fault
+ *         record and its wake counters. */
 static void lpcore_status(void)
 {
     static const char *const names[] = {

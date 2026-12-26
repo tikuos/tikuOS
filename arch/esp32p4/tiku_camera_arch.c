@@ -138,6 +138,8 @@ static int bus(void)
                                                    : TIKU_P4_CAM_ERR_BUS;
 }
 
+/** @brief Write one sensor register over I2C.
+ *  @return TIKU_P4_CAM_OK or TIKU_P4_CAM_ERR_BUS */
 static int put(uint16_t addr, uint8_t value)
 {
     uint8_t b[3];
@@ -149,6 +151,9 @@ static int put(uint16_t addr, uint8_t value)
                ? TIKU_P4_CAM_OK : TIKU_P4_CAM_ERR_BUS;
 }
 
+/** @brief Write bits 15..8 of @p value to @p addr and bits 7..0 to the
+ *         register after it.
+ *  @return TIKU_P4_CAM_OK or TIKU_P4_CAM_ERR_BUS */
 static int put16(uint16_t addr, uint32_t value)
 {
     int rc = put(addr, (uint8_t)(value >> 8));
@@ -156,6 +161,9 @@ static int put16(uint16_t addr, uint32_t value)
     return rc != TIKU_P4_CAM_OK ? rc : put((uint16_t)(addr + 1u), (uint8_t)value);
 }
 
+/** @brief Write @p n registers in table order, stopping at the first that
+ *         fails.
+ *  @return TIKU_P4_CAM_OK or TIKU_P4_CAM_ERR_BUS */
 static int put_table(const struct reg *t, uint32_t n)
 {
     uint32_t i;
@@ -324,6 +332,7 @@ static void frame_done(void *ctx, int rc)
     frame_ended = 1u;
 }
 
+/** @brief Microseconds from the system timer, wrapping at 32 bits. */
 static uint32_t now_us(void)
 {
     uint64_t t = 0u;

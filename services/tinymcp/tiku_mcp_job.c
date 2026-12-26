@@ -92,12 +92,14 @@ job_putc(char c)
     }
 }
 
+/** @brief 0: a job has no input. */
 static uint8_t
 job_rx_ready(void)
 {
     return 0u;
 }
 
+/** @brief -1, no byte: see job_rx_ready(). */
 static int
 job_getc(void)
 {
@@ -149,6 +151,7 @@ out_to(tinymcp_sink_t *text)
 /* NOTES                                                                     */
 /*---------------------------------------------------------------------------*/
 
+/** @brief Tell the watchers of the node at @p path that it changed. */
 static void
 notify(const char *path)
 {
@@ -355,12 +358,14 @@ tiku_mcp_job_tick(void)
 /* /sys/mcp/job                                                              */
 /*---------------------------------------------------------------------------*/
 
+/** @brief job/seq: the last job's number, 0 before the first. */
 static int
 seq_read(char *buf, size_t max)
 {
     return snprintf(buf, max, "%lu\n", (unsigned long)job.seq);
 }
 
+/** @brief job/state: "idle", "running", "done", "error" or "stopped". */
 static int
 state_read(char *buf, size_t max)
 {
@@ -368,12 +373,16 @@ state_read(char *buf, size_t max)
                                                                   : 0u]);
 }
 
+/** @brief job/by: the client that started the last job. */
 static int
 by_read(char *buf, size_t max)
 {
     return snprintf(buf, max, "%s\n", job.by);
 }
 
+/** @brief job/out: the output the ring holds, oldest first, terminated.
+ *  @return its whole length, which is more than was copied when @p max is
+ *          short */
 static int
 out_read(char *buf, size_t max)
 {

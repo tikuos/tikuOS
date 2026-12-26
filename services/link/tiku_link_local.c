@@ -12,6 +12,9 @@
 #include "tiku_link_local.h"
 #include <string.h>
 
+/** @brief Queue @p head and @p body as one message and call wake.
+ *  @return 0; -1 for a closed queue or a message with no bytes; or -1, counted,
+ *          for one longer than a slot (oversize) or with no slot free (full) */
 static int send_parts(tiku_link_t *link, const void *head, size_t hn,
                       const void *body, size_t bn)
 {
@@ -37,6 +40,8 @@ static int send_parts(tiku_link_t *link, const void *head, size_t hn,
     return 0;
 }
 
+/** @brief Drop the queued messages and the receiver, forget the caller's
+ *         storage, and call wake. */
 static void close_queue(tiku_link_t *link)
 {
     tiku_link_local_t *q = link->ctx;

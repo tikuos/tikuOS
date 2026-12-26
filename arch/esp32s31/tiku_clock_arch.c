@@ -22,6 +22,7 @@
 #define TIKU_S31_REG_WRITE(a, v) (*(volatile uint32_t *)(uintptr_t)(a) = (v))
 #endif
 #ifndef TIKU_S31_IRQ_SAVE
+/** @brief Disable this core's machine interrupts; mstatus as it was before. */
 static uint32_t clock_irq_save(void)
 {
     uint32_t state;
@@ -29,6 +30,7 @@ static uint32_t clock_irq_save(void)
     __asm__ volatile ("csrrci %0, mstatus, 8" : "=r"(state) :: "memory");
     return state;
 }
+/** @brief Enable them again if @p state, from clock_irq_save(), had them on. */
 static void clock_irq_restore(uint32_t state)
 {
     if (state & 8u) __asm__ volatile ("csrsi mstatus, 8" ::: "memory");
@@ -72,6 +74,8 @@ static const s31_rate_t rates[] = {
 static unsigned clock_mhz = 40u;   /* boot leaves the crystal at /1 */
 static int clock_failed;
 
+/** @brief The table row of @p mhz, or NULL for a rate the port does not
+ *         offer. */
 static const s31_rate_t *rate_of(unsigned mhz)
 {
     for (size_t i = 0; i < sizeof rates / sizeof rates[0]; i++) {
@@ -80,6 +84,8 @@ static const s31_rate_t *rate_of(unsigned mhz)
     return NULL;
 }
 
+/** @brief Whether the CPLL is set for 320 MHz and has finished its
+ *         calibration. */
 static int cpll_locked(void)
 {
     return (TIKU_S31_REG_READ(CPLL_DIV) & 0xfffu) == 0x81u &&

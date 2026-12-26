@@ -285,12 +285,15 @@ i2c_gpio_clock_high(void)
     return TIKU_I2C_ERR_TIMEOUT;
 }
 
+/** @brief Drive SCL low, without a delay. */
 static void
 i2c_gpio_clock_low(void)
 {
     tiku_ra8p1_gpio_set(I2C_SCL_PORT, I2C_SCL_PIN, 0);
 }
 
+/** @brief Release SDA (@p high) or drive it low, then hold it for
+ *         i2c_gpio_delay(). */
 static void
 i2c_gpio_data(unsigned high)
 {
@@ -311,6 +314,9 @@ i2c_gpio_start(void)
     return TIKU_I2C_OK;
 }
 
+/** @brief Send one byte, the high bit first, and read the acknowledge.
+ *  @return TIKU_I2C_OK, TIKU_I2C_ERR_NACK, or TIKU_I2C_ERR_TIMEOUT with SCL
+ *          held low by a device */
 static int
 i2c_gpio_write(uint8_t byte)
 {
@@ -328,6 +334,9 @@ i2c_gpio_write(uint8_t byte)
     return rc;
 }
 
+/** @brief Receive one byte, the high bit first, and acknowledge it unless it
+ *         is the @p last.
+ *  @return TIKU_I2C_OK, or TIKU_I2C_ERR_TIMEOUT with @p byte unchanged */
 static int
 i2c_gpio_read(uint8_t *byte, unsigned last)
 {
@@ -346,6 +355,9 @@ i2c_gpio_read(uint8_t *byte, unsigned last)
     return rc;
 }
 
+/** @brief A write, a repeated start and a read, bit by bit as GPIO: the IIC
+ *         block is off meanwhile, and gets the pins back, reset, at the end.
+ *  @return TIKU_I2C_OK or the first TIKU_I2C_ERR_*; a stop is sent either way */
 static int
 i2c_gpio_write_read(uint8_t addr, const uint8_t *tx, uint16_t tx_len,
                    uint8_t *rx, uint16_t rx_len)

@@ -262,11 +262,14 @@ _Static_assert(TIKU_LPCORE_SHARED_ADDR + TIKU_LPCORE_SHARED_SIZE <=
 _Static_assert(TIKU_LPCORE_STREAM_OFF + sizeof(tiku_ipc_shared_t) <=
                TIKU_LPCORE_SHARED_SIZE, "LP IPC stream exceeds the shared page");
 
+/** @brief Order the stream's slot and flag accesses in LP SRAM. */
 static inline void tiku_lpcore_stream_barrier(void)
 {
     __asm__ volatile ("fence" ::: "memory");
 }
 
+/** @brief Serve the peer side of the stream once, with the LP core's cycle
+ *         count as this step's sample; the payload's loops call it. */
 static inline void tiku_lpcore_stream_step(void)
 {
     uint32_t cycles;

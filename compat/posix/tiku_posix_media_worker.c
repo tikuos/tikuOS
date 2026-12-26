@@ -18,18 +18,23 @@ typedef struct {
     tiku_posix_media_io_t *io;
 } media_call_t;
 
+/** @brief On the kernel thread: queue the call's request; its TIKU_POSIX_MEDIA_* status. */
 static int submit(void *arg)
 {
     media_call_t *call = arg;
     return tiku_posix_media_queue_submit(call->queue, call->io);
 }
 
+/** @brief On the kernel thread: advance the queue one phase; non-zero once the request has ended. */
 static int poll(void *arg)
 {
     media_call_t *call = arg;
     return tiku_posix_media_queue_poll(call->queue);
 }
 
+/** @brief The volume's request call: queue @p io, then yield until it is retired.  io->result is
+ *         TIKU_POSIX_MEDIA_AGAIN on the kernel thread, which does not wait, and the queue's status
+ *         for a request it refuses. */
 static void worker_request(void *queue, tiku_posix_media_io_t *io)
 {
     media_call_t call = {queue, io};

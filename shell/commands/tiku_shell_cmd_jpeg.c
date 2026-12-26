@@ -33,11 +33,14 @@ static uint8_t have_arena;
 static tiku_p4_picture_t source;            /* what was encoded */
 static uint32_t file_len;
 
+/** @brief Region @p n of the PSRAM arena, REGION bytes each: 0 the pattern,
+ *         1 the picture after the PPA, 2 the file, 3 the file decoded. */
 static uint8_t *region(unsigned n)
 {
     return (uint8_t *)arena.buf + n * REGION;
 }
 
+/** @brief The system timer, 16 counts a microsecond. */
 static uint64_t now16(void)
 {
     uint64_t t = 0u;
@@ -72,6 +75,9 @@ static void draw(const tiku_p4_picture_t *p)
     }
 }
 
+/** @brief `jpeg pattern <w> <h> ...`: draw the pattern, turn or scale it
+ *         when asked, encode it and print the file's size and the time;
+ *         needs argv[2] and argv[3]. */
 static void jpeg_pattern(uint8_t argc, const char *argv[])
 {
     tiku_p4_picture_t pat;
@@ -170,6 +176,7 @@ static void jpeg_pattern(uint8_t argc, const char *argv[])
                  (unsigned long)((t1 - t0) / 16u));
 }
 
+/** @brief `jpeg dump`: the last file in base64, 76 characters a line. */
 static void jpeg_dump(void)
 {
     static const char b64[] =
@@ -198,6 +205,8 @@ static void jpeg_dump(void)
     SHELL_PRINTF("jpeg: end\n");
 }
 
+/** @brief `jpeg check`: decode the last file and print its mean squared
+ *         error against the encoded picture, on the scale of 8-bit samples. */
 static void jpeg_check(void)
 {
     tiku_p4_jpeg_info_t info;

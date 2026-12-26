@@ -28,6 +28,8 @@
 #define DUMP_MAX      4096u
 #define READ_WAIT_MS  500u
 
+/** @brief `mic start [rate] [left|right|both]`: start capturing, at 16000
+ *         samples a second from the left slot unless told otherwise. */
 static void mic_start(uint8_t argc, const char *argv[])
 {
     uint32_t rate = DEFAULT_RATE, slot = TIKU_P4_PDM_SLOT_LEFT, decimation;
@@ -84,6 +86,8 @@ static int32_t take(int16_t *chunk, uint32_t want,
     return (int32_t)done;
 }
 
+/** @brief `mic level`: read LEVEL_SAMPLES samples and print the peak and the
+ *         RMS of the driver's last buffer. */
 static void mic_level(void)
 {
     int16_t chunk[CHUNK];
@@ -100,6 +104,7 @@ static void mic_level(void)
                  (unsigned long)(peak * 100u / 32767u), (unsigned long)rms);
 }
 
+/** @brief `mic stats`: the state, the rate and the driver's counters. */
 static void mic_stats(void)
 {
     tiku_p4_pdm_stats_t s;
@@ -113,7 +118,6 @@ static void mic_stats(void)
                  (unsigned long)s.faults);
 }
 
-/** @brief @p want samples as signed decimals, 16 a line, "mic: end" after. */
 /** @brief Print a chunk of samples, 16 to a line, numbered from @p done. */
 static void print_chunk(const int16_t *s, uint32_t n, uint32_t done)
 {
@@ -124,6 +128,8 @@ static void print_chunk(const int16_t *s, uint32_t n, uint32_t done)
     }
 }
 
+/** @brief `mic dump`: @p want samples, 1 to DUMP_MAX, as signed decimals, 16
+ *         a line, with "mic: end" after them. */
 static void mic_dump(uint32_t want)
 {
     int16_t chunk[CHUNK];

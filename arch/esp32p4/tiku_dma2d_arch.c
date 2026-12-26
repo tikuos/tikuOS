@@ -358,7 +358,9 @@ uint32_t tiku_p4_dma2d_in_last_raw(unsigned ch)
     return ch < RX_CHANNELS ? in_last_raw[ch] : 0u;
 }
 
+/** @brief Interrupt of in channel 0. */
 static void in0_isr(void) { in_isr(0u); }
+/** @brief Interrupt of in channel 1. */
 static void in1_isr(void) { in_isr(1u); }
 
 TIKU_P4_XIP_TEXT

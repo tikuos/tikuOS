@@ -13,6 +13,10 @@
 #include "tiku_bt.h"
 #include <string.h>
 
+/*---------------------------------------------------------------------------*/
+/* LINKS AND STATE                                                           */
+/*---------------------------------------------------------------------------*/
+
 enum { REPORTS = 12, MAP_BYTES = 1024, INPUTS = 48 };
 enum phase {
     FREE,
@@ -55,20 +59,39 @@ static uint32_t revisit_at;
 static int storage_ready;
 static const char *status = "Bluetooth starting";
 
+/*---------------------------------------------------------------------------*/
+/* HELPERS                                                                   */
+/*---------------------------------------------------------------------------*/
+
+/** @brief The little-endian 16-bit value at @p p. */
 static uint16_t word(const uint8_t *p)
 {
     return p[0] | (uint16_t)p[1] << 8;
 }
+
+/** @brief Store the low 16 bits of @p n at @p p, little-endian. */
 static void put(uint8_t *p, unsigned n)
 {
     p[0] = n;
     p[1] = n >> 8;
 }
+
+/** @brief Whether the last poll's time, in ms, has reached @p deadline; correct across its wrap. */
 static int due(uint32_t deadline)
 {
     return (int32_t)(clock_ms - deadline) >= 0;
 }
 
+/*---------------------------------------------------------------------------*/
+/* THE INPUT QUEUE                                                           */
+/*---------------------------------------------------------------------------*/
+
+/**
+ * @brief Queue the pointer's motion with the buttons and keys held on all links.
+ *
+ * Nothing is queued without motion while the buttons, keys and mouse presence are those last
+ * queued.  A full queue is emptied first, so a slow reader loses motion and gets the present keys.
+ */
 static void emit(int dx, int dy, int wheel)
 {
     tiku_hog_input_t next = {0};
@@ -105,6 +128,11 @@ int tiku_hog_read(tiku_hog_input_t *out)
     return 1;
 }
 
+/*---------------------------------------------------------------------------*/
+/* REPORT DISCOVERY                                                          */
+/*---------------------------------------------------------------------------*/
+
+/** @brief End @p l's discovery with @p reason as the status, releasing the keys it held. */
 static void fail(link_t *l, const char *reason)
 {
     l->phase = FAILED;
@@ -113,6 +141,8 @@ static void fail(link_t *l, const char *reason)
     emit(0, 0, 0);
 }
 
+/** @brief Go on to the next report's descriptors.  After the last, fail a link with no subscribed
+ *         report; else save its name, and in its bond whether it is a keyboard, and be READY. */
 static void next_report(link_t *l)
 {
     if (++l->current < l->count) {
@@ -149,6 +179,8 @@ static void next_report(link_t *l)
     emit(0, 0, 0);
 }
 
+/** @brief The HID service's characteristics are read: go on to the report map, or fail with no map
+ *         or no input report. */
 static void complete_chars(link_t *l)
 {
     if (!l->count || !l->map_handle) {
@@ -158,6 +190,8 @@ static void complete_chars(link_t *l)
     l->phase = MAP;
 }
 
+/** @brief The current report's descriptors are read: go on to its report reference, or pass over a
+ *         report that cannot notify or has no reference. */
 static void complete_descriptors(link_t *l)
 {
     report_t *r = &l->reports[l->current];
@@ -167,6 +201,12 @@ static void complete_descriptors(link_t *l)
         next_report(l);
 }
 
+/**
+ * @brief The ATT client's receiver, for a link of the table once it is encrypted.
+ *
+ * A notification of a subscribed report is decoded and queued.  Any other packet is matched with
+ * the request the link waits for, and its answer or error moves the discovery on or fails it.
+ */
 static void received(uint16_t connection, const uint8_t *p, uint16_t n)
 {
     link_t *l = NULL;
@@ -319,6 +359,12 @@ malformed:
     fail(l, "Unsupported HID report or attribute layout");
 }
 
+/**
+ * @brief Send the ATT request of @p l's phase when none is outstanding, once a poll.
+ *
+ * Discovery starts when the link is encrypted.  The link fails at its deadline, which each request
+ * sent sets 10 s ahead; a request the stack is too busy to take is tried at the next poll.
+ */
 static void advance(link_t *l)
 {
     uint8_t p[9] = {0};
@@ -400,6 +446,10 @@ static void advance(link_t *l)
     else
         l->deadline = clock_ms + 10000;
 }
+
+/*---------------------------------------------------------------------------*/
+/* PUBLIC API                                                                */
+/*---------------------------------------------------------------------------*/
 
 void tiku_hog_init(int bond_store_ready)
 {

@@ -102,6 +102,8 @@ tiku_net_mgr_wipe_secret(void *ptr, size_t len)
     }
 }
 
+/** @brief Whether @p id is 1..TIKU_NET_ID_MAX of a-z, 0-9, '-' and '_', and not
+ *         "none", which names no transport. */
 static int
 valid_id(const char *id)
 {
@@ -123,30 +125,35 @@ valid_id(const char *id)
     return 1;
 }
 
+/** @brief Whether @p ip is 0.0.0.0, which stands for no address. */
 static int
 is_zero_ip(const uint8_t ip[4])
 {
     return (ip[0] | ip[1] | ip[2] | ip[3]) == 0u;
 }
 
+/** @brief Whether @p ip can be a host's: first octet 1..223 and not 127. */
 static int
 valid_host_ip(const uint8_t ip[4])
 {
     return ip[0] != 0u && ip[0] != 127u && ip[0] < 224u;
 }
 
+/** @brief Count a change of the manager's state in /sys/net/generation. */
 static void
 bump_snapshot(void)
 {
     snapshot_gen++;
 }
 
+/** @brief Set the last-error text, at most TIKU_NET_ERROR_MAX; NULL clears. */
 static void
 set_error(const char *msg)
 {
     snprintf(mgr_last_error, sizeof mgr_last_error, "%s", msg ? msg : "");
 }
 
+/** @brief Whether a transport is being started or stopped. */
 static int
 is_transitioning(void)
 {
@@ -154,6 +161,7 @@ is_transitioning(void)
            mgr_state == TIKU_NET_STATE_STOPPING;
 }
 
+/** @brief Whether slot @p index is active or the one a transition goes to. */
 static int
 slot_busy(unsigned index)
 {
@@ -161,6 +169,15 @@ slot_busy(unsigned index)
            (is_transitioning() && pending_target_idx == (int)index);
 }
 
+/**
+ * @brief Check @p cfg against the transport's capabilities.
+ *
+ * A static one needs a host address, a contiguous netmask and a gateway that
+ * is 0.0.0.0 or a host, in the address's subnet except on SLIP.  A DNS server,
+ * when set, is a host address.
+ *
+ * @return TIKU_VFS_OK or TIKU_VFS_EINVAL
+ */
 static int
 validate_config(const mgr_slot_t *s, const tiku_net_config_t *cfg)
 {
@@ -336,7 +353,16 @@ finish_activate(int idx)
     return TIKU_VFS_OK;
 }
 
-/** @brief Run deterministic teardown on the active link (v4 N1 steps 1-4). */
+/**
+ * @brief Take the active link down, then activate slot @p next_idx, or none
+ *        with @p want_disable.
+ *
+ * An adapter that stops asynchronously leaves the state STOPPING, and the
+ * activation to the poll, which waits TIKU_NET_STOP_TIMEOUT_TICKS for it.
+ *
+ * @return TIKU_VFS_OK, also with the stop pending; else the stop's or the
+ *         activation's error
+ */
 static int
 begin_teardown(int next_idx, uint8_t want_disable)
 {

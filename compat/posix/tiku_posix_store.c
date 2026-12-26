@@ -61,7 +61,9 @@ enum { CHANGE_PUBLISH = 1, CHANGE_RENAME, CHANGE_DELETE };
 
 struct store_call;
 typedef int (*store_op_t)(struct store_call *c);
-/* One call's arguments and results, on the caller's stack until it returns. */
+/* One call's arguments and results, on the caller's stack until it returns.
+ * Its operation, op_*(), runs on the kernel thread and returns 0 or more,
+ * RUNNING, TIKU_POSIX_STORE_FOREIGN or a negative errno. */
 struct store_call {
     store_op_t op;
     const char *path, *to;
@@ -156,8 +158,11 @@ static int foreign(const char *path)
     return node != NULL && node->dyn == NULL;
 }
 
-/** @brief Whether a file name begins with the prefix @p ctx holds. */
+/* What prefix_seen() compares names with, and whether one matched. */
 typedef struct { const char *prefix; size_t n; int found; } prefix_t;
+
+/** @brief tiku_tfs_list()'s callback: mark the prefix_t at @p ctx found when
+ *         @p name begins with its prefix. */
 static void prefix_seen(const char *name, size_t len, void *ctx)
 {
     prefix_t *p = ctx;
@@ -188,6 +193,7 @@ static int name_is_dir(tiku_tfs_t *fs, const char *name)
     return p.found;
 }
 
+/** @brief @p fd's descriptor, or NULL when it is not open in this group. */
 static store_fd_t *fd_slot(int fd)
 {
     int i = fd - TIKU_POSIX_STORE_FD_BASE;
@@ -205,11 +211,13 @@ static store_fd_t *writer_of(const char *name, const store_fd_t *skip)
     return NULL;
 }
 
+/** @brief @p f's stage, TIKU_POSIX_STAGE_MAX bytes; @p f must have one. */
 static uint8_t *stage_of(const store_fd_t *f)
 {
     return stage_base + (size_t)f->stage * TIKU_POSIX_STAGE_MAX;
 }
 
+/** @brief Free @p f and its stage, dropping bytes not published. */
 static void fd_release(store_fd_t *f)
 {
     if (f->stage >= 0) stage_busy &= ~(1u << f->stage);
@@ -241,6 +249,8 @@ static int content_of(tiku_tfs_t *fs, const char *name, const store_fd_t *self,
     return 0;
 }
 
+/** @brief A stat of @p name in the store: a directory (0755) or a file (0644)
+ *         of @p size bytes, st_ino from its path (tiku_posix_node_number()). */
 static void fill_stat(struct stat *st, int dir, const char *name, uint32_t size)
 {
     char path[sizeof TIKU_POSIX_STORE_PREFIX + TIKU_TFS_NAME_MAX];
@@ -258,6 +268,17 @@ static void fill_stat(struct stat *st, int dir, const char *name, uint32_t size)
 /* CALLS THAT DO NOT WAIT                                                    */
 /*---------------------------------------------------------------------------*/
 
+/**
+ * @brief Open a file or a directory of the store, for writing with any of
+ *        O_WRONLY, O_RDWR, O_CREAT, O_TRUNC and O_APPEND.
+ *
+ * A descriptor that writes takes a stage holding the file's bytes, none after
+ * O_TRUNC or for a new file.  A file has one such descriptor at a time.
+ *
+ * @return the descriptor; TIKU_POSIX_STORE_FOREIGN for a static node; -EBUSY
+ *         while another writes the file; -ENFILE without a free stage; or
+ *         another negative errno
+ */
 static int op_open(struct store_call *c)
 {
     int acc = c->flags & O_ACCMODE, r = 0, i, exists, dir;
@@ -330,6 +351,15 @@ static int op_open(struct store_call *c)
     return TIKU_POSIX_STORE_FD_BASE + i;
 }
 
+/**
+ * @brief Copy bytes into the descriptor's stage at its offset, or at the end
+ *        for O_APPEND; a gap past the end reads as zeros.
+ *
+ * The store changes when the stage is published, by fsync() or close().
+ *
+ * @return the bytes taken, fewer than asked at the stage's end; -EFBIG with
+ *         no room left; -EBUSY while the stage is being published
+ */
 static int op_write(struct store_call *c)
 {
     store_fd_t *f = fd_slot(c->fd);
@@ -351,6 +381,8 @@ static int op_write(struct store_call *c)
     return (int)m;
 }
 
+/** @brief Copy the file's bytes, found by content_of(), from the descriptor's
+ *         offset on, and advance it; the bytes copied, 0 at the end. */
 static int op_read(struct store_call *c)
 {
     store_fd_t *f = fd_slot(c->fd);
@@ -375,6 +407,9 @@ static int op_read(struct store_call *c)
     return (int)m;
 }
 
+/** @brief Set the descriptor's offset, SEEK_END counting from the length
+ *         content_of() gives; the offset, or -EINVAL below 0, above INT_MAX
+ *         or for a directory. */
 static int op_lseek(struct store_call *c)
 {
     store_fd_t *f = fd_slot(c->fd);
@@ -401,6 +436,8 @@ static int op_lseek(struct store_call *c)
     return (int)to;
 }
 
+/** @brief F_GETFL: the access mode and O_APPEND.  F_GETFD and F_SETFD: 0, no
+ *         flag being kept.  Any other command is -EINVAL. */
 static int op_fcntl(struct store_call *c)
 {
     store_fd_t *f = fd_slot(c->fd);
@@ -411,6 +448,8 @@ static int op_fcntl(struct store_call *c)
     return -EINVAL;
 }
 
+/** @brief The stat of an open descriptor; a file's size is content_of()'s,
+ *         so it counts the bytes in a stage. */
 static int op_fstat(struct store_call *c)
 {
     store_fd_t *f = fd_slot(c->fd);
@@ -430,6 +469,8 @@ static int op_fstat(struct store_call *c)
     return 0;
 }
 
+/** @brief The stat of a path, sized as op_fstat() sizes a descriptor;
+ *         TIKU_POSIX_STORE_FOREIGN for a static node. */
 static int op_stat(struct store_call *c)
 {
     const char *name;
@@ -451,6 +492,7 @@ static int op_stat(struct store_call *c)
     return 0;
 }
 
+/** @brief 1 when c->fd is open in this group, else 0. */
 static int op_is_open(struct store_call *c)
 {
     return fd_slot(c->fd) != NULL;
@@ -571,7 +613,15 @@ static int change_step(struct store_call *c, tiku_tfs_t *fs)
     return r;
 }
 
-/* A change: begun when the store is free, then stepped a budget a call. */
+/**
+ * @brief A change: begun when the store is free, then stepped a budget a call.
+ *
+ * With c->close set, the descriptor is released once there is nothing to
+ * publish or the change has ended, a failed one included; a change that could
+ * not begin leaves it open.
+ *
+ * @return RUNNING until it has ended, then 0 or a negative errno
+ */
 static int op_change(struct store_call *c)
 {
     tiku_tfs_t *fs;
@@ -603,7 +653,7 @@ static int op_change(struct store_call *c)
     return r;
 }
 
-/* On the kernel thread: the call's operation. */
+/** @brief On the kernel thread: the call's operation. */
 static int run(void *arg)
 {
     struct store_call *c = arg;

@@ -170,6 +170,7 @@ static uint16_t    https_port;
 static uint32_t    accepted, refused;
 static const char *why = "";                    /* the last refusal's reason */
 
+/** @brief The connection whose library state is @p s, or NULL when none is. */
 static slot_t *
 slot_of(const tinymcp_t *s)
 {
@@ -242,6 +243,7 @@ release(slot_t *s)
     (void)tiku_arena_destroy(&s->arena);
 }
 
+/** @brief The stack's data callback: the bytes stay queued for the pump. */
 static void
 tcp_recv(tiku_kits_net_tcp_conn_t *c, uint16_t available)
 {
@@ -343,6 +345,8 @@ accept_conn(tiku_kits_net_tcp_conn_t *c)
     accepted++;
 }
 
+/** @brief The stack's event callback: a new connection is accepted or refused;
+ *         any other event ends one, whose slot the pump then releases. */
 static void
 tcp_event(tiku_kits_net_tcp_conn_t *c, uint8_t event)
 {

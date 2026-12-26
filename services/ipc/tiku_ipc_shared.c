@@ -37,6 +37,16 @@ tiku_ipc_err_t tiku_ipc_shared_init(tiku_ipc_shared_context_t *c,
     return TIKU_IPC_OK;
 }
 
+/**
+ * @brief Match the two sides' magic and epoch before the ring is used.
+ *
+ * The next epoch starts at the first use, when the peer restarts and when a
+ * side has lost them.  The endpoint's session is then reset, the transfers
+ * staged before are orphaned and an unanswered control message is dropped.
+ *
+ * @return OK; AGAIN until the peer has taken the epoch; DOWN while the port is
+ *         not ready or, for good, with the epochs used up
+ */
 static tiku_ipc_err_t session(tiku_ipc_shared_context_t *c, uint16_t endpoint)
 {
     const tiku_ipc_shared_mapping_t *m = c->mapping;
@@ -86,6 +96,12 @@ static tiku_ipc_err_t session(tiku_ipc_shared_context_t *c, uint16_t endpoint)
     return TIKU_IPC_OK;
 }
 
+/**
+ * @brief Stage a transfer in a free slot, an INPUT's bytes copied in, and
+ *        publish it to the peer by its sequence number.
+ * @return OK; AGAIN without a free slot; INVALID when it is longer than
+ *         TIKU_IPC_SHARED_PAYLOAD; or session()'s result
+ */
 static tiku_ipc_err_t start(void *context, uint16_t endpoint,
                             const tiku_ipc_transfer_t *transfer)
 {
@@ -127,6 +143,11 @@ static tiku_ipc_err_t start(void *context, uint16_t endpoint,
     return TIKU_IPC_OK;
 }
 
+/**
+ * @brief Stage one control message of up to 64 bytes and publish it.
+ * @return OK; AGAIN while the one before is unanswered; INVALID when longer;
+ *         DOWN with the sequence numbers used up; or session()'s result
+ */
 static tiku_ipc_err_t send(void *context, uint16_t endpoint, uint32_t epoch,
                             const void *data, uint16_t length)
 {
@@ -161,6 +182,13 @@ static tiku_ipc_err_t send(void *context, uint16_t endpoint, uint32_t epoch,
     return TIKU_IPC_OK;
 }
 
+/**
+ * @brief Deliver the peer's control reply, complete the transfers it has
+ *        answered, and ask for another service while any is unanswered.
+ *
+ * An OUTPUT's bytes are copied out once their CRC matches, and not for an
+ * orphaned transfer.  One pass looks at the few slots, so it takes no budget.
+ */
 static void progress(void *context, uint16_t endpoint, uint16_t budget)
 {
     tiku_ipc_shared_context_t *c = context;
@@ -245,6 +273,8 @@ static void progress(void *context, uint16_t endpoint, uint16_t budget)
     }
 }
 
+/** @brief Report the peer's counters as progress() last read them, and the
+ *         messages in flight; the ring itself is not read. */
 static void status(void *context, tiku_ipc_status_t *out)
 {
     tiku_ipc_shared_context_t *c = context;
@@ -260,6 +290,8 @@ static void status(void *context, tiku_ipc_status_t *out)
         if (c->busy[i]) out->transport_inflight++;
 }
 
+/** @brief Orphan a transfer, so that no byte is copied to its buffer from
+ *         here on; 1, or 0 for a context that holds no ring. */
 static uint8_t quiesce(void *context, uint16_t endpoint,
                        const tiku_ipc_transfer_t *transfer)
 {

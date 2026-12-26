@@ -1223,13 +1223,22 @@ basic_ckpt_arm(int on)
 
 #else  /* !TIKU_BASIC_PERSIST_RUN_ENABLE */
 
-/* PERSIST compiled out: save and load return -1, due returns 0, and
- * invalidate and mark do nothing.  basic_ckpt_arm() has no stub: its only
- * caller, exec_persist(), compiles the call out too. */
-static int  basic_ckpt_save(void)       { return -1; }
-static int  basic_ckpt_load(void)       { return -1; }
+/* PERSIST compiled out.  basic_ckpt_arm() has no stub: its only caller,
+ * exec_persist(), compiles the call out too. */
+
+/** @brief PERSIST compiled out: nothing is saved (-1). */
+static int basic_ckpt_save(void) { return -1; }
+
+/** @brief PERSIST compiled out: there is no checkpoint to restore (-1). */
+static int basic_ckpt_load(void) { return -1; }
+
+/** @brief PERSIST compiled out: there is no checkpoint to delete. */
 static void basic_ckpt_invalidate(void) { }
-static int  basic_ckpt_due(void)        { return 0; }
-static void basic_ckpt_mark(void)       { }
+
+/** @brief PERSIST compiled out: no checkpoint is due (0). */
+static int basic_ckpt_due(void) { return 0; }
+
+/** @brief PERSIST compiled out: there is no interval to restart. */
+static void basic_ckpt_mark(void) { }
 
 #endif /* TIKU_BASIC_PERSIST_RUN_ENABLE */

@@ -505,6 +505,8 @@ void tiku_ble_adv_set_scan_notify(void (*fn)(void))
     scan_notify_fn = fn;
 }
 
+/** @brief The observer's timer callback, which re-arms itself until the
+ *         deadline or tiku_ble_adv_observe_stop(). */
 static void observe_tick_cb(void *ptr)
 {
     (void)ptr;
