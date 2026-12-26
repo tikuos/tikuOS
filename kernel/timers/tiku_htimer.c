@@ -19,6 +19,7 @@
 
 #include <tiku.h>
 #include "tiku_htimer.h"
+#include <hal/tiku_cpu.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -44,6 +45,7 @@ void tiku_htimer_init(void) {
 int tiku_htimer_set(struct tiku_htimer *ht, tiku_htimer_clock_t time,
                     tiku_htimer_callback_t func, void *ptr) {
   tiku_htimer_clock_t now;
+  long diff;
 
   if (ht == NULL || func == NULL) {
     HTIMER_PRINTF("htimer: ERR_INVALID (ht=0x%x func=0x%x)\n",
@@ -52,15 +54,18 @@ int tiku_htimer_set(struct tiku_htimer *ht, tiku_htimer_clock_t time,
     return TIKU_HTIMER_ERR_INVALID;
   }
 
+  /* Masked from the guard check until the new compare is programmed: the
+   * compare of the timer this one replaces does not run the new callback,
+   * and no interrupt uses up the time the guard found. */
+  tiku_atomic_enter();
   /* Guard: reject if too close to now (or wrapped past half-range) */
   now = TIKU_HTIMER_NOW();
-  {
-    long diff = TIKU_HTIMER_CLOCK_DIFF(time, now);
-    if (diff < (long)TIKU_HTIMER_GUARD_TIME) {
-      HTIMER_PRINTF("htimer: ERR_TIME (time=%u now=%u diff=%d)\n", time, now,
-                    (int)diff);
-      return TIKU_HTIMER_ERR_TIME;
-    }
+  diff = TIKU_HTIMER_CLOCK_DIFF(time, now);
+  if (diff < (long)TIKU_HTIMER_GUARD_TIME) {
+    tiku_atomic_exit();
+    HTIMER_PRINTF("htimer: ERR_TIME (time=%u now=%u diff=%d)\n", time, now,
+                  (int)diff);
+    return TIKU_HTIMER_ERR_TIME;
   }
 
   ht->time = time;
@@ -69,6 +74,7 @@ int tiku_htimer_set(struct tiku_htimer *ht, tiku_htimer_clock_t time,
 
   pending = ht;
   tiku_htimer_arch_schedule(time);
+  tiku_atomic_exit();
 
   HTIMER_PRINTF("htimer: scheduled for %u\n", time);
   return TIKU_HTIMER_OK;
