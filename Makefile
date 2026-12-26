@@ -720,7 +720,7 @@ JLINK_IF        ?= SWD
 JLINK_SPEED     ?= 4000
 # JLINK_SN selects one J-Link probe by serial number.  Every J-Link has the
 # same USB vendor ID (0x1366), so with several boards attached the serial is
-# what picks one: `make flash MCU=apollo4l JLINK_SN=001160001290`.  Empty (the
+# what picks one: `make flash MCU=apollo4l JLINK_SN=<serial>`.  Empty (the
 # default) lets JLinkExe use the only probe connected.
 JLINK_SN        ?=
 JLINK_SN_ARG    := $(if $(strip $(JLINK_SN)),-SelectEmuBySN $(strip $(JLINK_SN)),)

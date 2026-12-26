@@ -61,6 +61,9 @@ commit before making it.
 | | ESP32-C5-DevKitC-1 · 240 MHz · dual-band Wi-Fi 6 + BLE 5 + 802.15.4 | 384 KB | 4 MB flash |
 | | Olimex ESP32-P4-PC · 360 MHz | 768 KB + 32 MB PSRAM | 16 MB flash |
 | | DFRobot FireBeetle 2 ESP32-P4 · 360 MHz | 768 KB + 32 MB PSRAM | 16 MB flash |
+| | ESP32-P4X-Function-EV-Board · 400 MHz · touch panel | 768 KB + 32 MB PSRAM | 16 MB flash |
+| | ESP32-S31-Korvo-1 · 320 MHz · Wi-Fi + BLE · touch panel | 512 KB + 16 MB PSRAM | 16 MB flash |
+| | ESP32-S31-Function-CoreBoard-1 · 320 MHz · Wi-Fi + BLE | 512 KB + 16 MB PSRAM | 16 MB flash |
 
 The FireBeetle's attached C6 also runs the [native resident kernel](arch/esp32c6/README.md)
 in a 64 KiB arena. P4 and C6 exchange copied messages and streamed objects
@@ -96,7 +99,7 @@ tools, through the [tinymcp](http://tinymcp.org) library and its bridge
 from a client's stdio to the port:
 
 ```
-claude mcp add nrf54l15 -- python3 tinymcp/bridge/tinymcp.py /dev/cu.usbmodem0010577569363
+claude mcp add nrf54l15 -- python3 tinymcp/bridge/tinymcp.py /dev/cu.usbmodemN
 ```
 
 TikuOS also has a BASIC interpreter. With agents writing the C, it is the
@@ -129,6 +132,7 @@ static struct tiku_timer timer;
 
 TIKU_PROCESS_THREAD(blink_process, ev, data)
 {
+    (void)data;
     TIKU_PROCESS_BEGIN();
     tiku_led_init(0);
     tiku_timer_set_event(&timer, TIKU_CLOCK_SECOND);
@@ -140,6 +144,26 @@ TIKU_PROCESS_THREAD(blink_process, ev, data)
     TIKU_PROCESS_END();
 }
 TIKU_AUTOSTART_PROCESSES(&blink_process);
+```
+
+Save it as `blink.c` at the root of the tree and name it in `APPL_SRCS`. The
+build links it with the system, and the process starts at boot:
+
+```bash
+make MCU=nrf54l15 APPL_SRCS=blink.c          # build main.elf
+make flash MCU=nrf54l15 APPL_SRCS=blink.c    # build and program the board
+```
+
+A program with several files or compiler flags of its own lists them in a
+make fragment, here `apps/blink/blink.mk`:
+
+```make
+APPL_SRCS   += apps/blink/blink.c
+APPL_CFLAGS += -Iapps/blink
+```
+
+```bash
+make flash MCU=nrf54l15 TIKU_APPLICATION_MANIFEST=apps/blink/blink.mk
 ```
 
 The same blink in BASIC, typed at the board or kept as a `.bas` file in
