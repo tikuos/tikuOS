@@ -16,6 +16,7 @@
 #define TIKU_MCP_CONSENT_H_
 
 #include <stddef.h>
+#include <stdint.h>
 
 #include <tinymcp.h>
 
@@ -28,14 +29,36 @@
 #endif
 
 /**
+ * @brief Judge one command of a line: a phrase or a name to stop at, or NULL
+ *        to go on.  @p later is non-zero for a command the line only stores.
+ */
+typedef const char *(*tiku_mcp_judge_t)(uint8_t argc, const char *const *argv,
+                                        int later);
+
+/**
+ * @brief Pass @p judge the commands @p line would make the shell run or store.
+ *
+ * The line is split as the shell splits it, quotes dropped.  An alias stands
+ * for the commands of its body, and if, repeat, once, every, on, init add,
+ * lp add and alias for the command they are given.
+ *
+ * @return The first non-NULL answer, or NULL
+ */
+const char *tiku_mcp_judge_line(const char *line, tiku_mcp_judge_t judge);
+
+/**
  * @brief What writing @p path would do, when that needs the owner's yes.
+ *
+ * The path is resolved as the shell's write resolves it.  A relative one also
+ * counts when its last segments are those of a path that asks.
+ *
  * @return A phrase ("change the CPU clock"), or NULL when it needs none
  */
 const char *tiku_mcp_consent_write(const char *path);
 
 /**
- * @brief The same for a shell line, including a command that once, every
- *        or on would run later, and a write the shell's write makes.
+ * @brief The same for a shell line, over the commands tiku_mcp_judge_line()
+ *        finds in it.
  */
 const char *tiku_mcp_consent_line(const char *line);
 

@@ -52,4 +52,19 @@ void tiku_shell_parser_init(const tiku_shell_cmd_t *commands);
  */
 void tiku_shell_parser_execute(char *line);
 
+/**
+ * @brief Split a line in place into the arguments execute would dispatch.
+ *
+ * Runs of spaces separate arguments, and a span in double or single quotes is
+ * one argument without its quotes.  Nothing is looked up or run.
+ *
+ * @param line  Mutable, NUL-terminated input string; NULs are written at token
+ *              ends
+ * @param argv  Receives pointers into @p line
+ * @return The argument count, 0 for a blank line, or TIKU_SHELL_MAX_ARGS + 1
+ *         when the line has more arguments than fit, which execute refuses
+ */
+uint8_t tiku_shell_parser_split(char *line,
+                                const char *argv[TIKU_SHELL_MAX_ARGS]);
+
 #endif /* TIKU_SHELL_PARSER_H_ */

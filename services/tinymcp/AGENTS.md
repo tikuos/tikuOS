@@ -76,8 +76,10 @@ its stderr.
   powers a part down (`power ... off|down`), changes the CPU clock
   (`freq <mhz>`, a write under `/sys/cpu/freq`) or the memory layout
   (`layout stage|recover`, a write to `/sys/mem/layout/stage` or
-  `recover`), the `write` and `shell` tools ask the owner; a command that
-  `once`, `every` or `on` would run later is judged as itself.  A client
+  `recover`), the `write` and `shell` tools ask the owner.  The line is
+  judged as the shell runs it: quotes dropped, an alias as its body, a path
+  resolved, and a command given to `if`, `repeat`, `once`, `every`, `on`,
+  `init add`, `lp add` or `alias` as itself.  A client
   that declared elicitation gets an `input_required` form whose state
   names the question; its retry with a yes acts, with a no does nothing.
   Any other client gets a six-digit token in the tool error; writing it to

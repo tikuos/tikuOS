@@ -22,6 +22,10 @@
 #include <kernel/timers/tiku_clock.h>
 #include <kernel/vfs/tiku_vfs.h>
 #include <shell/tiku_shell.h>
+#include <shell/tiku_shell_alias.h>
+#include <shell/tiku_shell_config.h>
+#include <shell/tiku_shell_cwd.h>
+#include <shell/tiku_shell_parser.h>
 
 /*---------------------------------------------------------------------------*/
 /* WHAT ASKS                                                                 */
@@ -38,86 +42,82 @@ static const struct {
     { "/sys/mem/layout/recover", "recover a memory layout over the store" },
 };
 
+/** @brief 1 when a relative @p path could name @p want from some directory:
+ *         the segments after its last ".." are @p want's last ones. */
+static int
+could_name(const char *want, const char *path)
+{
+    char tail[TIKU_SHELL_CWD_SIZE];
+    size_t n = 0u, len, k = strlen(want);
+    const char *seg;
+
+    while (tiku_vfs_next_segment(&path, &seg, &len)) {
+        if (len == 1u && seg[0] == '.') {
+            continue;
+        }
+        if (len == 2u && seg[0] == '.' && seg[1] == '.') {
+            n = 0u;
+            continue;
+        }
+        if (n + len + 1u > sizeof tail) {
+            return 0;
+        }
+        tail[n++] = '/';
+        memcpy(tail + n, seg, len);
+        n += len;
+    }
+    return n != 0u && n <= k && memcmp(want + k - n, tail, n) == 0;
+}
+
 const char *
 tiku_mcp_consent_write(const char *path)
 {
+    char real[TIKU_SHELL_CWD_SIZE];
     unsigned i;
 
+    tiku_shell_cwd_resolve(path, real, sizeof real);
     for (i = 0; i < sizeof writes / sizeof writes[0]; i++) {
-        if (strncmp(path, writes[i].prefix, strlen(writes[i].prefix)) == 0) {
+        /* An alias body can cd before it writes a relative path. */
+        if (strncmp(real, writes[i].prefix, strlen(writes[i].prefix)) == 0 ||
+            (path[0] != '/' && could_name(writes[i].prefix, path))) {
             return writes[i].desc;
         }
     }
     return (const char *)0;
 }
 
-#define WORDS_MAX 12u
-
-/** @brief Split @p line at spaces into @p w, in @p buf; the word count. */
-static unsigned
-words(const char *line, char *buf, size_t cap, const char *w[WORDS_MAX])
-{
-    unsigned n = 0u;
-    char *p;
-
-    (void)strncpy(buf, line, cap - 1u);
-    buf[cap - 1u] = 0;
-    for (p = buf; *p != 0 && n < WORDS_MAX;) {
-        while (*p == ' ') {
-            *p++ = 0;
-        }
-        if (*p == 0) {
-            break;
-        }
-        w[n++] = p;
-        while (*p != 0 && *p != ' ') {
-            p++;
-        }
-    }
-    return n;
-}
-
-/** @brief The phrase for the command in w[0..n), or NULL. */
+/** @brief The judge for consent: the phrase for one command, or NULL. */
 static const char *
-command_desc(const char *const *w, unsigned n)
+command_desc(uint8_t argc, const char *const *argv, int later)
 {
-    unsigned i;
+    uint8_t i;
 
-    if (n == 0u) {
-        return (const char *)0;
-    }
-    if (strcmp(w[0], "reboot") == 0) {
+    (void)later;                /* a stored command asks when it is stored */
+    if (strcmp(argv[0], "reboot") == 0) {
         return "reboot the board";
     }
-    if (strcmp(w[0], "sleep") == 0 && n > 1u) {
+    if (strcmp(argv[0], "sleep") == 0 && argc > 1u) {
         return "change the low-power sleep mode";
     }
-    if (strcmp(w[0], "power") == 0) {
-        for (i = 1u; i < n; i++) {
-            if (strcmp(w[i], "off") == 0 || strcmp(w[i], "down") == 0) {
+    if (strcmp(argv[0], "power") == 0) {
+        for (i = 1u; i < argc; i++) {
+            if (strcmp(argv[i], "off") == 0 || strcmp(argv[i], "down") == 0) {
                 return "power a part of the board down";
             }
         }
         return (const char *)0;
     }
-    if (strcmp(w[0], "freq") == 0 && n > 1u && strcmp(w[1], "probe") != 0) {
+    if (strcmp(argv[0], "freq") == 0 && argc > 1u &&
+        strcmp(argv[1], "probe") != 0) {
         return "change the CPU clock";
     }
-    if (strcmp(w[0], "layout") == 0 && n > 1u &&
-        (strcmp(w[1], "stage") == 0 || strcmp(w[1], "recover") == 0)) {
+    if (strcmp(argv[0], "layout") == 0 && argc > 1u &&
+        (strcmp(argv[1], "stage") == 0 || strcmp(argv[1], "recover") == 0)) {
         return "change the memory layout, which can erase the store";
     }
-    if (strcmp(w[0], "write") == 0 && n > 1u) {
-        return tiku_mcp_consent_write(w[1]);
-    }
-    /* A command run later by a job or a rule is judged as itself. */
-    if ((strcmp(w[0], "once") == 0 || strcmp(w[0], "every") == 0) && n > 2u) {
-        return command_desc(w + 2, n - 2u);
-    }
-    if (strcmp(w[0], "on") == 0 && n > 1u) {
-        unsigned at = strcmp(w[1], "changed") == 0 ? 3u : 4u;
-
-        return n > at ? command_desc(w + at, n - at) : (const char *)0;
+    if ((strcmp(argv[0], "write") == 0 || strcmp(argv[0], "toggle") == 0) &&
+        argc > 1u) {
+        return tiku_mcp_consent_write(argv[1]);
     }
     return (const char *)0;
 }
@@ -125,10 +125,155 @@ command_desc(const char *const *w, unsigned n)
 const char *
 tiku_mcp_consent_line(const char *line)
 {
-    char buf[TIKU_SHELL_LINE_SIZE];
-    const char *w[WORDS_MAX];
+    return tiku_mcp_judge_line(line, command_desc);
+}
 
-    return command_desc(w, words(line, buf, sizeof buf, w));
+/*---------------------------------------------------------------------------*/
+/* THE COMMANDS IN A LINE                                                    */
+/*---------------------------------------------------------------------------*/
+
+/* Alias bodies judged inside one another; the shell runs no more than four. */
+#define ALIAS_NEST_MAX 4u
+
+/** @brief Where the command that argv[0] runs or stores starts in @p argv, or
+ *         0; @p later is set for a stored one. */
+static uint8_t
+inner_at(uint8_t argc, const char *const *argv, int *later)
+{
+    const char *kind = argc > 2u ? argv[2] : "";
+    uint8_t at = 0u;
+    int stored = 1;
+
+    if (strcmp(argv[0], "if") == 0) {
+        at = 4u;                        /* if <path> <op> <value> */
+        stored = 0;
+    } else if (strcmp(argv[0], "repeat") == 0) {
+        at = 2u;                        /* repeat <count> */
+        stored = 0;
+    } else if (strcmp(argv[0], "once") == 0 || strcmp(argv[0], "every") == 0 ||
+               strcmp(argv[0], "alias") == 0) {
+        at = 2u;                        /* once <seconds>, alias <name> */
+    } else if (strcmp(argv[0], "on") == 0 && argc > 1u) {
+        /* on changed <path>, or on <path> <op> <value> [wake] */
+        at = strcmp(argv[1], "changed") == 0 ? 3u : 4u;
+        if (argc > at + 1u && strcmp(argv[at], "wake") == 0) {
+            at++;
+        }
+    } else if (argc > 1u && strcmp(argv[1], "add") == 0) {
+        if (strcmp(argv[0], "init") == 0) {
+            at = 4u;                    /* init add <seq> <name> */
+        } else if (strcmp(argv[0], "lp") == 0) {
+            at = strcmp(kind, "timer") == 0 ? 5u
+                 : strcmp(kind, "i2c") == 0 ? 10u : 8u;
+        }
+    }
+    if (at == 0u || argc <= at) {
+        return 0u;
+    }
+    if (stored) {
+        *later = 1;
+    }
+    return at;
+}
+
+/** @brief Join argv[at..argc) with single spaces, in place in the line they
+ *         were split from; each lies past the end of the one before. */
+static char *
+join(char *text, uint8_t argc, const char *const *argv, uint8_t at)
+{
+    char *out = text + (argv[at] - text);
+    size_t n = strlen(out), len;
+
+    while (++at < argc) {
+        len = strlen(argv[at]);
+        out[n++] = ' ';
+        memmove(out + n, argv[at], len + 1u);
+        n += len;
+    }
+    return out;
+}
+
+static const char *judge_body(char *body, tiku_mcp_judge_t judge, int later,
+                              unsigned depth);
+
+#if TIKU_SHELL_ALIASES_ENABLE
+/** @brief Judge the body of the alias @p name, when there is one. */
+static const char *
+judge_alias(const char *name, tiku_mcp_judge_t judge, int later,
+            unsigned depth)
+{
+    char copy[TIKU_SHELL_ALIAS_BODY_MAX + 1];
+    const char *body = tiku_shell_alias_lookup(name);
+
+    if (body == (const char *)0 || depth >= ALIAS_NEST_MAX) {
+        return (const char *)0;
+    }
+    (void)strncpy(copy, body, sizeof copy - 1u);
+    copy[sizeof copy - 1u] = 0;
+    return judge_body(copy, judge, later, depth + 1u);
+}
+#endif
+
+/** @brief Judge the command in @p text, then each command inside it; @p text
+ *         is split as the shell splits it. */
+static const char *
+judge_command(char *text, tiku_mcp_judge_t judge, int later, unsigned depth)
+{
+    const char *argv[TIKU_SHELL_MAX_ARGS];
+    const char *found;
+    uint8_t argc, at;
+
+    for (;;) {
+        argc = tiku_shell_parser_split(text, argv);
+        if (argc == 0u || argc > TIKU_SHELL_MAX_ARGS) {
+            return (const char *)0;     /* the shell runs neither */
+        }
+        found = judge(argc, argv, later);
+#if TIKU_SHELL_ALIASES_ENABLE
+        if (found == (const char *)0) {
+            found = judge_alias(argv[0], judge, later, depth);
+        }
+#endif
+        if (found != (const char *)0) {
+            return found;
+        }
+        at = inner_at(argc, argv, &later);
+        if (at == 0u) {
+            return (const char *)0;
+        }
+        text = join(text, argc, argv, at);
+        if (strcmp(argv[0], "alias") == 0) {
+            return judge_body(text, judge, later, depth);
+        }
+    }
+}
+
+/** @brief Judge each ';'-separated command of an alias body. */
+static const char *
+judge_body(char *body, tiku_mcp_judge_t judge, int later, unsigned depth)
+{
+    const char *found = (const char *)0;
+    char *next;
+
+    while (body != (char *)0 && found == (const char *)0) {
+        next = strchr(body, ';');
+        if (next != (char *)0) {
+            *next++ = 0;
+        }
+        found = judge_command(body, judge, later, depth);
+        body = next;
+    }
+    return found;
+}
+
+const char *
+tiku_mcp_judge_line(const char *line, tiku_mcp_judge_t judge)
+{
+    char buf[TIKU_SHELL_LINE_SIZE];
+
+    (void)strncpy(buf, line, sizeof buf - 1u);
+    buf[sizeof buf - 1u] = 0;
+    return judge_command(buf, judge, 0, 0u);
 }
 
 /*---------------------------------------------------------------------------*/

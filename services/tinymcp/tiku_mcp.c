@@ -97,6 +97,9 @@ node_text(const char *path, unsigned first, unsigned bytes,
     size_t limit = bytes ? (size_t)bytes : (size_t)-1;
     size_t total = 0u;
 
+    if (head != (char *)0) {
+        head[0] = 0;            /* an empty node leaves it so */
+    }
     for (;;) {
         int n = tiku_vfs_read_lines(path, first, scratch, sizeof scratch);
         unsigned lines = 0u;
@@ -696,19 +699,16 @@ run_line(const char *line, tinymcp_sink_t *text)
     capture = (tinymcp_sink_t *)0;
 }
 
-/** @brief The first word of @p line, when it is a mode command. */
+/** @brief The judge for mode commands: the command's name, unless the line
+ *         only stores it for the console to run. */
 static const char *
-mode_command(const char *line)
+mode_command(uint8_t argc, const char *const *argv, int later)
 {
-    size_t i, n;
+    size_t i;
 
-    while (*line == ' ') {
-        line++;
-    }
-    n = strcspn(line, " ");
+    (void)argc;
     for (i = 0; i < sizeof mode_commands / sizeof mode_commands[0]; i++) {
-        if (strlen(mode_commands[i]) == n &&
-            strncmp(mode_commands[i], line, n) == 0) {
+        if (!later && strcmp(mode_commands[i], argv[0]) == 0) {
             return mode_commands[i];
         }
     }
@@ -871,7 +871,7 @@ run_tool(tinymcp_t *stream, const char *name, const tinymcp_args_t *args,
             (void)tinymcp_sink_puts(text, "line too long for the shell");
             return TINYMCP_TOOL_ERROR;
         }
-        mode = mode_command(line);
+        mode = tiku_mcp_judge_line(line, mode_command);
         if (mode != (const char *)0) {
             (void)tinymcp_sink_puts(text, mode);
             (void)tinymcp_sink_puts(text, strcmp(mode, "basic") == 0

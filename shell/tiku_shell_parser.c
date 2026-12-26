@@ -22,6 +22,8 @@
 #include "tiku_shell_io.h"       /* SHELL_PRINTF */
 #include "tiku_shell_alias.h"
 
+#include <stddef.h>
+
 /*---------------------------------------------------------------------------*/
 /* PRIVATE STATE                                                             */
 /*---------------------------------------------------------------------------*/
@@ -148,8 +150,7 @@ static void
 execute_one(char *line)
 {
     const char *argv[TIKU_SHELL_MAX_ARGS];
-    uint8_t argc = 0;
-    char *p = line;
+    uint8_t argc;
     const tiku_shell_cmd_t *cmd;
 #if TIKU_SHELL_ALIASES_ENABLE
     const char *alias_body;
@@ -159,36 +160,8 @@ execute_one(char *line)
         return;
     }
 
-    /* Runs of spaces separate tokens; a quoted span is one token. */
-    while (*p && argc < TIKU_SHELL_MAX_ARGS) {
-        while (*p == ' ') {
-            p++;
-        }
-        if (*p == '\0') {
-            break;
-        }
-        if (*p == '"' || *p == '\'') {
-            char q = *p++;
-            argv[argc++] = p;
-            while (*p && *p != q) {
-                p++;
-            }
-            if (*p) {
-                *p++ = '\0';
-            }
-        } else {
-            argv[argc++] = p;
-            while (*p && *p != ' ') {
-                p++;
-            }
-            if (*p) {
-                *p++ = '\0';
-            }
-        }
-    }
-
-    while (*p == ' ') p++;
-    if (*p != '\0') {
+    argc = tiku_shell_parser_split(line, argv);
+    if (argc > TIKU_SHELL_MAX_ARGS) {
         SHELL_PRINTF("shell: too many arguments (maximum %u)\n",
                      (unsigned)TIKU_SHELL_MAX_ARGS);
         return;
@@ -224,6 +197,45 @@ execute_one(char *line)
 /*---------------------------------------------------------------------------*/
 /* PUBLIC FUNCTIONS                                                          */
 /*---------------------------------------------------------------------------*/
+
+uint8_t
+tiku_shell_parser_split(char *line, const char *argv[TIKU_SHELL_MAX_ARGS])
+{
+    uint8_t argc = 0;
+    char *p = line;
+
+    while (*p && argc < TIKU_SHELL_MAX_ARGS) {
+        while (*p == ' ') {
+            p++;
+        }
+        if (*p == '\0') {
+            break;
+        }
+        if (*p == '"' || *p == '\'') {
+            char q = *p++;
+            argv[argc++] = p;
+            while (*p && *p != q) {
+                p++;
+            }
+            if (*p) {
+                *p++ = '\0';
+            }
+        } else {
+            argv[argc++] = p;
+            while (*p && *p != ' ') {
+                p++;
+            }
+            if (*p) {
+                *p++ = '\0';
+            }
+        }
+    }
+
+    while (*p == ' ') {
+        p++;
+    }
+    return *p != '\0' ? (uint8_t)(TIKU_SHELL_MAX_ARGS + 1u) : argc;
+}
 
 void
 tiku_shell_parser_init(const tiku_shell_cmd_t *commands)
