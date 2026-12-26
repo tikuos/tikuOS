@@ -210,8 +210,20 @@ static tiku_ipc_err_t reset(void *unused,uint16_t endpoint)
     (void)tiku_ipc_wire_ops.reset(endpoint_wire(endpoint),endpoint);
     return tiku_ipc_sdio_mode(&c6.owner,TIKU_SDIO_LOADER);
 }
-const tiku_ipc_backend_ops_t tiku_boot_c6_ops={send,start,progress,quiesce,64,512,
-    status,reset,TIKU_IPC_RESET_CONNECTION};
+/** @brief The C6 connection as an IPC backend; the kernel takes each call into
+ *         it as a status change. */
+const tiku_ipc_backend_ops_t tiku_boot_c6_ops = {
+    .send           = send,
+    .start          = start,
+    .progress       = progress,
+    .quiesce        = quiesce,
+    .max_message    = 64,
+    .max_buffer     = 512,
+    .status         = status,
+    .reset          = reset,
+    .reset_scope    = TIKU_IPC_RESET_CONNECTION,
+    .reports_status = 0
+};
 int tiku_boot_c6_init(uint16_t endpoint)
 {
     uint64_t epoch;uint32_t session;tiku_link_t *link;
