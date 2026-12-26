@@ -48,9 +48,10 @@ static uint16_t adv_interval_ms;
 static uint8_t  adv_on;
 static uint32_t adv_burst_count;
 static uint8_t  radio_inited;
-static uint8_t  adv_offloaded;      /* beacon runs on the FLPR             */
 
 #if (TIKU_FLPR_ENABLE + 0)
+static uint8_t  adv_offloaded;      /* beacon runs on the FLPR             */
+
 /** @brief Stop offload and preserve its final burst count before rearming. */
 static void adv_offload_stop(void)
 {

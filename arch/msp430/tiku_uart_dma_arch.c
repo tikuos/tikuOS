@@ -32,22 +32,27 @@
  * A channel's address register as a pointer-sized object.  The registers
  * are 20 bits wide, and a word written to either half clears bits 19 to 16:
  * only an address instruction, which a pointer-sized store is in the large
- * memory model, sets all 20.
+ * memory model, sets all 20.  The device header declares them with another
+ * type, so the access may alias.
  */
-#define DMA_ADDRESS(reg)  (*(volatile uintptr_t *)(void *)&(reg))
+typedef uintptr_t dma_address_t __attribute__((__may_alias__));
+#define DMA_ADDRESS(reg)  (*(volatile dma_address_t *)(void *)&(reg))
+
+/** A channel's 16-bit register, in the device header's type for it. */
+typedef __typeof__(DMA0CTL) dma_reg_t;
 
 /** The ring each channel fills; NULL: none. */
 static tiku_uart_dma_t *dma_ring[3];
 
 /** @brief The channel's control register. */
-static volatile uint16_t *
+static volatile dma_reg_t *
 dma_ctl(uint8_t channel)
 {
     return (channel == 0u) ? &DMA0CTL : (channel == 1u) ? &DMA1CTL : &DMA2CTL;
 }
 
 /** @brief The channel's size register: transfers left before it starts again. */
-static volatile uint16_t *
+static volatile dma_reg_t *
 dma_sz(uint8_t channel)
 {
     return (channel == 0u) ? &DMA0SZ : (channel == 1u) ? &DMA1SZ : &DMA2SZ;
@@ -63,7 +68,7 @@ dma_sz(uint8_t channel)
 static uint16_t
 dma_written(const tiku_uart_dma_t *d)
 {
-    volatile uint16_t *ctl = dma_ctl(d->channel);
+    volatile dma_reg_t *ctl = dma_ctl(d->channel);
     uint16_t laps, pending, index;
 
     do {

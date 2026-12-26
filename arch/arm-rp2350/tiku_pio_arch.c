@@ -107,7 +107,6 @@ static volatile uint8_t g_pio_busy;         /**< a transmission is running */
 static tiku_pio_done_cb_t g_pio_done_cb;    /**< completion callback or NULL */
 static void              *g_pio_done_ctx;   /**< argument for g_pio_done_cb */
 static uint8_t            g_pio_active_pin; /**< pin of the last transmission */
-static uint8_t            g_pio_idle_level; /**< unused */
 
 /*---------------------------------------------------------------------------*/
 /* HELPERS                                                                   */

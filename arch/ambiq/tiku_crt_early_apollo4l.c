@@ -165,6 +165,13 @@ void tiku_ambiq_reset_handler(void) {
 /* VECTOR TABLE                                                              */
 /*---------------------------------------------------------------------------*/
 
+/** The console UART's interrupt: UART0 on the Plus EVB, UART2 on the Lite. */
+#if defined(TIKU_CONSOLE_UART0)
+#define CONSOLE_UART_IRQ  15
+#else
+#define CONSOLE_UART_IRQ  17
+#endif
+
 /**
  * @brief Apollo4 interrupt vector table
  *
@@ -197,19 +204,13 @@ __attribute__((section(".vectors"), used)) = {
     [16 + 33] = tiku_ambiq_stimer_cmpr1_isr, /* IRQ 33  STIMER tick      */
     [16 + 56] = tiku_ambiq_gpio0_isr,        /* IRQ 56  GPIO0 pins0-31   */
 
+    /* The console UART; the reference also keeps its ISR from
+     * --gc-sections. */
+    [16 + CONSOLE_UART_IRQ] = tiku_ambiq_uart2_isr,
+
     /* Everything else spins in the default handler. */
-    [16 +  0 ... 16 + 16] = ambiq_default_handler,
-    [16 + 18 ... 16 + 31] = ambiq_default_handler,
+    [16 +  0 ... 16 + CONSOLE_UART_IRQ - 1] = ambiq_default_handler,
+    [16 + CONSOLE_UART_IRQ + 1 ... 16 + 31] = ambiq_default_handler,
     [16 + 34 ... 16 + 55] = ambiq_default_handler,
     [16 + 57 ... 16 + AMBIQ_NUM_EXT_IRQS - 1] = ambiq_default_handler,
-
-    /* The console UART slot comes after the default ranges: with
-     * TIKU_CONSOLE_UART0 it is IRQ 15, inside the first range, and the later
-     * initializer wins.  Referencing the ISR here also keeps it from
-     * --gc-sections. */
-#if defined(TIKU_CONSOLE_UART0)
-    [16 + 15] = tiku_ambiq_uart2_isr,        /* IRQ 15  UART0 (Plus EVB) */
-#else
-    [16 + 17] = tiku_ambiq_uart2_isr,        /* IRQ 17  UART2 (Lite EVB) */
-#endif
 };
