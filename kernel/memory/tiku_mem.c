@@ -206,8 +206,47 @@ tiku_mem_err_t tiku_arena_reset(tiku_arena_t *arena)
     return TIKU_MEM_OK;
 }
 
+/** Zeros one NVM write of a secure reset stores. */
+#define WIPE_BYTES  256u
+
+/**
+ * @brief Overwrite an arena's whole buffer with zeros.
+ *
+ * NVM takes no plain store: the tier's memory is written through its backend,
+ * and a durable buffer outside the tier in a write window.
+ */
+static tiku_mem_err_t arena_wipe(const tiku_arena_t *arena)
+{
+    static const uint8_t zeros[WIPE_BYTES];
+    tiku_mem_arch_size_t at, n;
+    tiku_mem_err_t err;
+    uint16_t saved;
+
+    if (arena->tier != TIKU_MEM_NVM) {
+        tiku_mem_arch_secure_wipe(arena->buf, arena->capacity);
+        return TIKU_MEM_OK;
+    }
+    for (at = 0; at < arena->capacity; at += n) {
+        n = arena->capacity - at;
+        if (n > WIPE_BYTES) {
+            n = WIPE_BYTES;
+        }
+        err = tiku_tier_nvm_write(arena->buf + at, zeros, n);
+        if (err == TIKU_MEM_ERR_INVALID || err == TIKU_MEM_ERR_NOT_FOUND) {
+            saved = tiku_mpu_unlock_nvm();
+            tiku_mem_arch_nvm_write(arena->buf + at, zeros, n);
+            err = tiku_mpu_lock_nvm_status(saved);
+        }
+        if (err != TIKU_MEM_OK) {
+            return err;
+        }
+    }
+    return TIKU_MEM_OK;
+}
+
 tiku_mem_err_t tiku_arena_secure_reset(tiku_arena_t *arena)
 {
+    tiku_mem_err_t err;
     TIKU_MEM_KERNEL_ONLY(TIKU_MEM_ERR_INVALID);
     if (!arena_valid(arena)) {
         return TIKU_MEM_ERR_INVALID;
@@ -218,7 +257,10 @@ tiku_mem_err_t tiku_arena_secure_reset(tiku_arena_t *arena)
         return TIKU_MEM_ERR_BUSY;
 #endif
 
-    tiku_mem_arch_secure_wipe(arena->buf, arena->capacity);
+    err = arena_wipe(arena);
+    if (err != TIKU_MEM_OK) {
+        return err;
+    }
 
     arena->offset = 0;
     arena->count  = 0;

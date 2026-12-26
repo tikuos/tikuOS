@@ -610,7 +610,10 @@ tiku_mem_err_t tiku_arena_destroy(tiku_arena_t *arena);
  * @param arena    Arena to securely reset
  * @return TIKU_MEM_OK on success, TIKU_MEM_ERR_INVALID for an invalid
  *         arena, TIKU_MEM_ERR_BUSY while a reclaim job holds its owner or
- *         IPC retains the backing
+ *         IPC retains the backing, TIKU_MEM_ERR_IO when an NVM write fails;
+ *         after an error the arena keeps its allocations
+ * @note An NVM-tier arena is zeroed through the NVM write path, 256 bytes a
+ *       write, which programs the medium.
  */
 tiku_mem_err_t tiku_arena_secure_reset(tiku_arena_t *arena);
 
