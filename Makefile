@@ -4641,6 +4641,20 @@ $(shell mkdir -p $(BUILD_DIR) && \
 TIKU_LDSCRIPTS += $(TIKU_XIP_LD) $(TIKU_XIP_LDS) $(TIKU_PSRAM_LDS)
 endif
 
+ifeq ($(TIKU_PLATFORM),esp32s31)
+# The S31's ROM address maps are downloads, not tracked files.  Every object
+# waits for them, so a tree without them stops here before it compiles; the
+# later maps wait for the first, so the message is printed once.
+S31_ROM_LDS := $(addprefix drivers/wifi/esp/s31/vendor/esp32s31.rom,.ld .version.ld .api.ld)
+$(OBJS): | $(S31_ROM_LDS)
+$(wordlist 2,3,$(S31_ROM_LDS)): | $(firstword $(S31_ROM_LDS))
+$(S31_ROM_LDS):
+	@echo "$@ is missing: the ESP32-S31 image links the chip's ROM address maps." >&2
+	@echo "Download them with: python3 drivers/wifi/esp/s31/fetch.py" >&2
+	@echo "(with an empty drivers/, first: git submodule update --init drivers)" >&2
+	@exit 1
+endif
+
 # An application manifest may add objects its own rules build
 # (APPL_EXTRA_OBJS) and a command run on the linked ELF (APPL_CHECK_ELF).
 $(TARGET): $(OBJS) $(APPL_EXTRA_OBJS) $(PLATFORM_STAMP) $(NOSYS_FIXED) $(TIKU_LDSCRIPTS) $(APPL_LINK_DEPS)

@@ -115,9 +115,12 @@ GPIO5..19) and USB host port have no driver.
 
 Without `S31_PROFILE`, `make MCU=esp32s31` builds TikuOS from `main.c` and the
 shared source lists, as on the other ports, and accepts the `TIKU_*_ENABLE`
-options:
+options. The image links the ROM address maps that
+`drivers/wifi/esp/s31/fetch.py` downloads with the radio libraries, once per
+clone:
 
 ```sh
+python3 drivers/wifi/esp/s31/fetch.py
 make MCU=esp32s31 BOARD=esp32s31_function_coreboard1 TIKU_SHELL_BASIC_ENABLE=1 \
     ESP_PYTHON=/path/to/venv/bin/python
 ```

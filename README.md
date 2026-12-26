@@ -64,7 +64,16 @@ commit before making it.
 
 The FireBeetle's attached C6 also runs the [native resident kernel](arch/esp32c6/README.md)
 in a 64 KiB arena. P4 and C6 exchange copied messages and streamed objects
-over SDIO through the [IPC interface](kernel/ipc/README.md).
+over SDIO through the [IPC interface](kernel/ipc/README.md). The P4X board
+runs a panel diagnostic and TikuSurface's images; the
+[P4 README](arch/esp32p4/README.md) has their builds.
+
+An ESP32-S31 image links the chip's ROM address maps, which are not in the
+tree. Download them once after cloning:
+
+```bash
+python3 drivers/wifi/esp/s31/fetch.py
+```
 
 ## 🐚 Interacting with TikuOS boards
 
