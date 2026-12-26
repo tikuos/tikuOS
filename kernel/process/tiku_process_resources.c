@@ -10,6 +10,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 #include "tiku_process_resources.h"
+#include <kernel/vfs/tiku_vfs_text.h>
 #include <stdio.h>
 
 static const char *tier_name(tiku_mem_tier_t tier)
@@ -99,12 +100,13 @@ int tiku_process_resources_read(const tiku_process_t *process, char *buf, size_t
     for (unsigned i = 0; r && r->worker && i < tiku_thread_count(); ++i) {
         const tiku_thread_t *worker = tiku_thread_get(i);
         if (worker != r->worker) continue;
+        char cycles[TIKU_VFS_U64_MAX];
         int n = snprintf(buf + used, cap - used,
-                         "worker %u %s stack=%lu bytes switches=%u cycles=%llu\n",
+                         "worker %u %s stack=%lu bytes switches=%u cycles=%s\n",
                          i, worker->name ? worker->name : "(unnamed)",
                          (unsigned long)worker->stack_size,
                          (unsigned)tiku_thread_switches(worker),
-                         (unsigned long long)tiku_thread_cycles(worker));
+                         tiku_vfs_u64(cycles, tiku_thread_cycles(worker)));
         if (n < 0 || (size_t)n >= cap - used) return -1;
         used += (size_t)n;
         break;

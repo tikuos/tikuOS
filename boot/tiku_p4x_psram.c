@@ -30,6 +30,7 @@
 #include <hal/tiku_cpu_cores.h>
 #if TIKU_CPU_CORES > 1 && (TIKU_THREADS_ENABLE + 0)
 #include <kernel/threads/tiku_thread.h>
+#include <kernel/vfs/tiku_vfs_text.h>
 #endif
 #include <tikukits/crypto/sha256/tiku_kits_crypto_sha256.h>
 #if TIKU_SHELL_ENABLE
@@ -109,7 +110,10 @@ static int online_write(const char *buf, size_t len)
 }
 static int core1_cycles_read(char *buf, size_t cap)
 {
-    return snprintf(buf, cap, "%llu\n", (unsigned long long)tiku_thread_core_cycles(1u));
+    char cycles[TIKU_VFS_U64_MAX];
+
+    return snprintf(buf, cap, "%s\n",
+                    tiku_vfs_u64(cycles, tiku_thread_core_cycles(1u)));
 }
 static const tiku_vfs_node_t core1_nodes[] = {
     {.name = "cycles", .type = TIKU_VFS_FILE, .read = core1_cycles_read}

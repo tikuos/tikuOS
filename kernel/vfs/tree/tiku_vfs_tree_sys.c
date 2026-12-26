@@ -77,6 +77,7 @@
 #include <hal/tiku_cpu_cores.h>
 #if TIKU_CPU_CORES > 1 && (TIKU_THREADS_ENABLE + 0)
 #include <kernel/threads/tiku_thread.h>   /* /sys/cpu/online, core1/ */
+#include <kernel/vfs/tiku_vfs_text.h>     /* core1/cycles */
 #define SYS_CPU_CORES 1
 #else
 #define SYS_CPU_CORES 0
@@ -887,7 +888,10 @@ static int cpu_core1_state_read(char *buf, size_t max)
 /** @brief Read handler for /sys/cpu/core1/cycles: cycles spent on workers. */
 static int cpu_core1_cycles_read(char *buf, size_t max)
 {
-    return snprintf(buf, max, "%llu\n", tiku_thread_core_cycles(1u));
+    char cycles[TIKU_VFS_U64_MAX];
+
+    return snprintf(buf, max, "%s\n",
+                    tiku_vfs_u64(cycles, tiku_thread_core_cycles(1u)));
 }
 
 /** /sys/cpu/core1 directory table */

@@ -6,12 +6,12 @@
 #
 # Authors: Ambuj Varshney <ambuj@tiku-os.org>
 #
-# check_kernel_dependencies.py - kernel, compute and compat dependency boundaries.
+# check_kernel_dependencies.py - layer boundaries, and the printf images link.
 #
 # SPDX-License-Identifier: Apache-2.0
 """Reject optional kernel/compute dependencies, platform includes in
-portable radio, compute and ML code, and includes of the compat layer below
-it."""
+portable radio, compute and ML code, includes of the compat layer below it,
+and format lengths newlib-nano's printf does not have."""
 import argparse
 import pathlib
 import re
@@ -36,6 +36,13 @@ COMPUTE_SYMBOL = re.compile(
 # compat/ sits above the kernel: kernel/, hal/ and arch/ include nothing from it.
 COMPAT = re.compile(r'(?:^|/)compat/')
 BELOW_COMPAT = ("hal", "arch")
+# newlib-nano's printf reads one length character, h, l or L.  It prints the
+# rest of a longer one as text and takes no argument for the conversion.
+FORMATTED = ("kernel", "boot", "shell", "services", "basic", "hal",
+             "interfaces", "compat", "arch")
+LONG_LENGTH = re.compile(r'%[-+ #0]*[0-9*]*(?:\.[0-9*]*)?(?:hh|ll|[jzt])[diouxX]')
+LONG_MACRO = re.compile(r'\bPRI[diouxX](?:8|64|MAX|LEAST8|FAST8|LEAST64|FAST64)\b')
+STRING = re.compile(r'"(?:\\.|[^"\\])*"')
 TOKEN = re.compile(r'/\*.*?\*/|//[^\n]*|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'',
                    re.S)
 
@@ -75,6 +82,16 @@ def inspect_below_compat(path):
             yield line, "compat include " + match[1]
 
 
+def inspect_format(path):
+    """Yield each format length newlib-nano's printf does not have."""
+    for line, text in enumerate(without_comments(path).splitlines(), 1):
+        for literal in STRING.findall(text):
+            for match in LONG_LENGTH.finditer(literal.replace("%%", "")):
+                yield line, "newlib-nano has no " + match[0]
+        for match in LONG_MACRO.finditer(STRING.sub("", text)):
+            yield line, "newlib-nano has no " + match[0]
+
+
 def inspect_compute(path):
     """Reject optional-layer and neural-library dependencies in compute code."""
     yield from inspect(path)
@@ -110,6 +127,8 @@ def main():
                if p.suffix in (".c", ".h", ".inl", ".S") and not args.kits_only]
     below = [p for d in BELOW_COMPAT for p in (args.root / d).rglob("*")
              if p.suffix in (".c", ".h", ".inl", ".S") and not args.kits_only]
+    formatted = [p for d in FORMATTED for p in (args.root / d).rglob("*")
+                 if p.suffix in (".c", ".h", ".inl") and not args.kits_only]
     failures = 0
     for path in sorted(files):
         for line, message in inspect(path):
@@ -127,7 +146,12 @@ def main():
         for line, message in inspect_below_compat(path):
             print(f"{path.relative_to(args.root)}:{line}: {message}")
             failures += 1
-    print(f"kernel dependency check: {len(set(files + portable + compute + below))} files, "
+    for path in sorted(formatted):
+        for line, message in inspect_format(path):
+            print(f"{path.relative_to(args.root)}:{line}: {message}")
+            failures += 1
+    checked = set(files + portable + compute + below + formatted)
+    print(f"kernel dependency check: {len(checked)} files, "
           f"{failures} violations")
     return int(failures != 0)
 

@@ -45,6 +45,7 @@
 #if defined(TIKU_THREADS_ENABLE) && TIKU_THREADS_ENABLE
 #define PROC_THREADS_ENABLED 1
 #include <kernel/threads/tiku_thread.h>
+#include <kernel/vfs/tiku_vfs_text.h>
 #else
 #define PROC_THREADS_ENABLED 0
 #endif
@@ -691,6 +692,7 @@ static int proc_threads_read(char *buf, size_t max)
     for (i = 0; i < cnt; i++) {
         tiku_thread_t *t = tiku_thread_get(i);
         size_t room = ((size_t)n < max) ? (max - (size_t)n) : 0u;
+        char cycles[TIKU_VFS_U64_MAX];
         int w;
         unsigned s;
         if (t == (tiku_thread_t *)0 || room <= 1u) {
@@ -705,15 +707,15 @@ static int proc_threads_read(char *buf, size_t max)
             if (core >= 0 && core < 100) {
                 (void)snprintf(on, sizeof on, "%d", core);
             }
-            w = snprintf(buf + n, room, "%u %s %llu %u %s\n", (unsigned)i,
+            w = snprintf(buf + n, room, "%u %s %s %u %s\n", (unsigned)i,
                          (s < sizeof st / sizeof st[0]) ? st[s] : "unknown",
-                         (unsigned long long)tiku_thread_cycles(t),
+                         tiku_vfs_u64(cycles, tiku_thread_cycles(t)),
                          (unsigned)tiku_thread_switches(t), on);
         }
 #else
-        w = snprintf(buf + n, room, "%u %s %llu %u\n", (unsigned)i,
+        w = snprintf(buf + n, room, "%u %s %s %u\n", (unsigned)i,
                      (s < sizeof st / sizeof st[0]) ? st[s] : "unknown",
-                     (unsigned long long)tiku_thread_cycles(t),
+                     tiku_vfs_u64(cycles, tiku_thread_cycles(t)),
                      (unsigned)tiku_thread_switches(t));
 #endif
         if (w > 0) {
