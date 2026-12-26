@@ -40,8 +40,8 @@ slots spread no wear there until the flush programs changed lines only.
 them out, one write per window, and resumes above the reservation after a
 cut; the 802.15.4 frame counter uses it.  The slot array is a cell, so a
 change of its slot count or value size re-primes it.  `/data` spreads its writes on the same
-media (`TIKU_TFS_ROTATE`, `kernel/fs/tiku_tfs.h`): while two directory
-entries are free, a replace moves the file to the first free entry and the
+media (`TIKU_TFS_ROTATE`, `kernel/fs/tiku_tfs.h`): while a directory entry
+is free, a replace moves the file to the first free entry and the
 first free slot after its own, and a new file starts after the last one
 placed, or after a mount past the highest live one; one-slot files stay
 below the lowest longer file.  The new entry's

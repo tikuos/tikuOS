@@ -338,7 +338,12 @@ size_t tiku_tfs_region_size(void);
  */
 int tiku_tfs_mount(tiku_tfs_t *fs, tiku_nvm_backend_t *be);
 
-/** @brief Reformat a store bound by a previous mount or init, emptying it. */
+/**
+ * @brief Reformat a store bound by a previous mount or init, emptying it.
+ *
+ * @return TFS_OK or a negative tfs_err_t.  TFS_ERR_IO leaves the store
+ *         unmounted: a format or tiku_tfs_init() that succeeds mounts it.
+ */
 int tiku_tfs_format(tiku_tfs_t *fs);
 
 /** @brief Bind @p be and format it: the explicit way to create a store. */
@@ -381,7 +386,8 @@ int tiku_tfs_may_provision(const tiku_nvm_backend_t *region, size_t base_off,
 /** @brief A short name for a probe kind, for reports. */
 const char *tiku_tfs_probe_name(tfs_probe_kind_t kind);
 
-/** @brief Create an empty file. TFS_ERR_EXISTS if it already exists. */
+/** @brief Create an empty file.  TFS_ERR_EXISTS if it already exists; after
+ *         TFS_ERR_IO the file may exist (see tiku_tfs_commit()). */
 int tiku_tfs_create(tiku_tfs_t *fs, const char *name);
 
 /**
@@ -394,7 +400,7 @@ int tiku_tfs_create(tiku_tfs_t *fs, const char *name);
  * @param data  Source bytes; may be NULL only when @p len is 0
  * @param len   At most TIKU_TFS_FILE_MAX; one slot on MSP430
  * @return TFS_OK, or a negative tfs_err_t; TFS_ERR_BUSY while a stream or a
- *         lease is open
+ *         lease is open; TFS_ERR_IO as tiku_tfs_commit() returns it
  */
 int tiku_tfs_write(tiku_tfs_t *fs, const char *name,
                    const void *data, size_t len);
@@ -436,9 +442,12 @@ int tiku_tfs_write_chunk(tiku_tfs_wr_t *w, const void *data, size_t len);
  *
  * The dirent names only the slots the content reached.  The old run and the
  * reservation's unused tail are freed after the dirent update.
- * @return TFS_OK, or a negative error with the write still open; TFS_ERR_IO
- *         with it closed when a moved file's old entry could not be cleared
- *         (the content is committed; the next mount clears that entry).
+ * @return TFS_OK, or a negative error.  The write is still open, for
+ *         tiku_tfs_abort(), after an error before the directory update.  It is
+ *         closed after TFS_ERR_IO from the update itself, which may have
+ *         landed: the file holds the old content or the new one, whole, and
+ *         the store has been mounted again from the medium, or is unmounted
+ *         where that mount failed.
  */
 int tiku_tfs_commit(tiku_tfs_wr_t *w);
 
@@ -473,24 +482,29 @@ int tiku_tfs_read(tiku_tfs_t *fs, const char *name,
 int tiku_tfs_map(tiku_tfs_t *fs, const char *name,
                  const void **p, size_t *len);
 
-/** @brief Delete a file. */
+/** @brief Delete a file.  After TFS_ERR_IO it may be gone (see
+ *         tiku_tfs_commit()). */
 int tiku_tfs_delete(tiku_tfs_t *fs, const char *name);
 
 /**
  * @brief Give @p from's content the name @p to, replacing a file named @p to,
  *        without copying it; a rename to the same name writes nothing.
  *
- * One write commits: the target's run word, or on a byte-tearing medium the
- * gate of a free entry stamped with the result.  A cut before it leaves both
- * names as they were; after it, the next mount finishes the rename.
+ * One write commits: the gate of a free entry stamped with the result, or
+ * where a write erases a sector the target's run word.  A cut before it leaves
+ * both names as they were; after it, the next mount finishes the rename.
+ *
+ * @note With no free entry, RRAM and MRAM rewrite the target's run word, and a
+ *       cut inside that line can lose the target (tiku_tfs.c, TFS_RENAME_FLIP).
  *
  * @note The first rename records format version 6, which firmware that reads
  *       only version 5 refuses (TFS_PROBE_VERSION).
  *
  * @return TFS_OK; TFS_ERR_NOTFOUND without @p from; TFS_ERR_NAMELEN for an
  *         empty @p to or one of TIKU_TFS_NAME_MAX or more; TFS_ERR_NOSPACE
- *         when a stamp finds no free entry; TFS_ERR_BUSY while a stream or a
- *         lease is open; TFS_ERR_INVAL when unmounted or for NULL arguments;
+ *         when a new name, or on MSP430 any rename, finds no free entry;
+ *         TFS_ERR_BUSY while a stream or a lease is open; TFS_ERR_INVAL when
+ *         unmounted or for NULL arguments;
  *         TFS_ERR_IO, with the store still mounted when nothing was published,
  *         or unmounted when the commit may have landed, which tiku_tfs_mount()
  *         then settles

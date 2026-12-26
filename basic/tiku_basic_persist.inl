@@ -90,15 +90,15 @@ basic_prog_append(const void *p, size_t n)
 }
 
 /**
- * @brief Commit the open SAVE; on failure release it, keeping the previous
- *        program.
- * @return 0 or -1
+ * @brief Commit the open SAVE; on failure release it.
+ * @return 0, or -1: the store then holds the previous program, or the new one
+ *         where the write that reported the error had landed (tiku_tfs_commit())
  */
 static int
 basic_prog_commit(void)
 {
     if (tiku_tfs_commit(&basic_prog_wr) != TFS_OK) {
-        tiku_tfs_abort(&basic_prog_wr);      /* previous program still stands */
+        tiku_tfs_abort(&basic_prog_wr);
         return -1;
     }
     return 0;

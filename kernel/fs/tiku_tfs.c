@@ -158,15 +158,22 @@ typedef char tfs_floor_check[(TIKU_TFS_MIN_SLOTS < TIKU_TFS_MAX_SLOTS) ? 1 : -1]
     (TFS_RUN_BODY(w) | ((uint32_t)((TFS_RUN_TAG(w) + 1u) & 3u) << 14))
 
 /*
- * How a rename over an existing name commits.  Where an aligned 4-byte write
- * lands whole (every medium but a byte-tearing one, tiku_nvm_media.h), the
- * target's run word is flipped to the source's run: one write commits, a
- * second clears the source.  Where a write can land as a byte prefix, a
- * flip could land its first slot without its tag, so the result is stamped
- * into a free entry instead, whose gate commits; the target and then the
- * source are cleared after it.
+ * How a rename over an existing name commits.  A flip points the target's run
+ * word at the source's run: one write commits, a second clears the source.  A
+ * flip torn inside the word names a run that was never written, so where the
+ * medium is rewritten in place and can tear a word (tiku_nvm_media.h) the
+ * result is stamped into a free entry instead, whose gate commits; the target
+ * and then the source are cleared after it.  A torn gate reads as not live,
+ * and the words around it are rewritten with the values they held.  Where a
+ * write erases a sector a stamp protects nothing more, and a flip takes fewer
+ * erases.
+ *
+ * With no free entry a line-tearing medium flips after all: a cut inside that
+ * write can lose the target's entry, or leave a run mount refuses
+ * (TFS_ERR_CORRUPT).  A byte-tearing one returns TFS_ERR_NOSPACE.
  */
-#define TFS_RENAME_FLIP  (TIKU_NVM_MEDIA_TEAR != TIKU_NVM_TEAR_BYTE)
+#define TFS_RENAME_FLIP \
+    (TIKU_TFS_SECT > 4u || TIKU_NVM_MEDIA_TEAR == TIKU_NVM_TEAR_NONE)
 
 /** @brief Content bytes a run of @p span slots holds (span 1: SLOT_DATA). */
 #define TFS_RUN_CAP(span)  ((size_t)(span) * TFS_SLOT_BYTES - TFS_SL_DATA)
@@ -322,19 +329,6 @@ static int free_dirent_from(tiku_tfs_t *fs, unsigned from)
 static int free_dirent(tiku_tfs_t *fs)
 {
     return free_dirent_from(fs, TIKU_TFS_ROTATE ? fs->de_next : 0u);
-}
-
-/** @brief Whether at least two directory entries are free. */
-static int two_free_dirents(tiku_tfs_t *fs)
-{
-    unsigned i, n = 0u;
-
-    for (i = 0; i < fs->nfiles && n < 2u; i++) {
-        if (de_gate(fs, i) != TFS_GATE) {
-            n++;
-        }
-    }
-    return n >= 2u;
 }
 
 /** @brief First slot of the lowest live run longer than one slot; nslots if
@@ -505,27 +499,11 @@ static int de_open(tiku_tfs_t *fs, unsigned i)
 }
 
 /**
- * @brief Stamp entry @p i: the run word and the name in one write, then the
- *        gate, the commit point.  A cut before the gate leaves it not live.
- *
- * @param name  NUL-terminated, shorter than TIKU_TFS_NAME_MAX
- * @return TFS_OK or TFS_ERR_IO
+ * @brief Walk forward from live entry @p k of the @p n at @p base over
+ *        consecutive live entries, wrapping, to the next one with its name.
+ * @return Its index, or @p k when the walk meets a free entry or comes round
  */
-static int de_stamp(tiku_tfs_t *fs, unsigned i, const char *name, uint32_t run)
-{
-    return (de_record(fs, i, name, run) || de_open(fs, i)) ? TFS_ERR_IO : TFS_OK;
-}
-
-/**
- * @brief Whether live entry @p k of the @p n at @p base is superseded: the
- *        walk forward from it over consecutive live entries, wrapping, meets
- *        an entry with its name.
- *
- * A rotating replace, made only while two entries are free, stamps the first
- * free entry after the file's own and then clears the old one; after a cut
- * between the two, only the walk from the older entry meets the other.
- */
-static int de_superseded(const uint8_t *base, unsigned n, unsigned k)
+static unsigned de_next_same(const uint8_t *base, unsigned n, unsigned k)
 {
     const char *name = de_name_at(base, k);
     unsigned j = k;
@@ -535,13 +513,31 @@ static int de_superseded(const uint8_t *base, unsigned n, unsigned k)
             j = 0u;
         }
         if (j == k || rd32_at(base, dirent_off(j) + TFS_DE_GATE) != TFS_GATE) {
-            return 0;
+            return k;
         }
-        if (strncmp(name, de_name_at(base, j),
-                    TIKU_TFS_NAME_MAX) == 0) {
-            return 1;
+        if (strncmp(name, de_name_at(base, j), TIKU_TFS_NAME_MAX) == 0) {
+            return j;
         }
     }
+}
+
+/**
+ * @brief Whether live entry @p k of the @p n at @p base is superseded: another
+ *        entry of its name follows it.
+ */
+static int de_superseded(const uint8_t *base, unsigned n, unsigned k)
+{
+    unsigned j = de_next_same(base, n, k);
+
+    /*
+     * A rotating replace stamps the first free entry after the file's own and
+     * then clears the old one, so after a cut between the two the walk from the
+     * older entry meets the newer.  The walk back meets a free entry, unless
+     * the replace took the last one; then each follows the other, and the entry
+     * with the higher index stays: the old content or the new one, for a
+     * replace that never returned.
+     */
+    return j != k && (j > k || de_next_same(base, n, j) != k);
 }
 
 /** @brief Whether entry @p i of the store at @p base is live. */
@@ -819,7 +815,9 @@ int tiku_tfs_format(tiku_tfs_t *fs)
     /* The magic is cleared first.  The descriptor spans several words, and a
      * power cut while it is rewritten leaves it half old and half new; with
      * the magic cleared, such a store reads as no store and does not mount at
-     * the wrong offsets. */
+     * the wrong offsets.  From this write until the new superblock is in place
+     * no store is mounted, so a failed format takes no file. */
+    fs->mounted = 0;
     if (wr32(fs, TFS_SB_MAGIC_W * 4u, 0u)) {
         return TFS_ERR_IO;
     }
@@ -910,6 +908,24 @@ int tiku_tfs_mount(tiku_tfs_t *fs, tiku_nvm_backend_t *be)
     }
     fs->mounted = 1;
     return TFS_OK;
+}
+
+/**
+ * @brief Settle a synchronous commit whose write reported an error: it may
+ *        have landed all the same.
+ *
+ * The directory then names the new run or still the old one, so neither can
+ * be freed from here.  The store is mounted again and its map rebuilt from the
+ * directory as the medium holds it; it stays unmounted when that mount fails.
+ *
+ * @return TFS_ERR_IO, the commit's result
+ */
+static int tfs_unsure(tiku_tfs_t *fs)
+{
+    fs->mounted = 0;
+    fs->wr_open = 0;
+    (void)tiku_tfs_mount(fs, fs->be);
+    return TFS_ERR_IO;
 }
 
 int tiku_tfs_init(tiku_tfs_t *fs, tiku_nvm_backend_t *be)
@@ -1127,8 +1143,11 @@ int tiku_tfs_create(tiku_tfs_t *fs, const char *name)
         return TFS_ERR_NOSPACE;
     }
     if (wr32(fs, slot_off(fs, (unsigned)s) + TFS_SL_LEN, 0u) ||
-        de_stamp(fs, (unsigned)i, name, TFS_RUN_MAKE((unsigned)s, 1u))) {
-        return TFS_ERR_IO;
+        de_record(fs, (unsigned)i, name, TFS_RUN_MAKE((unsigned)s, 1u))) {
+        return TFS_ERR_IO;                     /* the entry is still free */
+    }
+    if (de_open(fs, (unsigned)i)) {
+        return tfs_unsure(fs);
     }
     bm_set(fs->slot_used, (unsigned)s);
     if (TIKU_TFS_ROTATE) {
@@ -1229,10 +1248,9 @@ int tiku_tfs_write_chunk(tiku_tfs_wr_t *w, const void *data, size_t len)
 int tiku_tfs_commit(tiku_tfs_wr_t *w)
 {
     tiku_tfs_t *fs;
-    int         i;
-    int         rc = TFS_OK;
+    int         i, j;
     unsigned    keep;
-    uint32_t    run;
+    uint32_t    run, old = 0u;
 
     if (w == NULL || !w->active) {
         return TFS_ERR_INVAL;
@@ -1245,46 +1263,45 @@ int tiku_tfs_commit(tiku_tfs_wr_t *w)
     keep = run_span_for(w->off);        /* the slots the content reached */
     run  = TFS_RUN_MAKE(w->first, keep);
     i = tfs_find(fs, w->name);
+    j = -1;
     if (i < 0) {
-        i = free_dirent(fs);
-        if (i < 0) {
+        j = free_dirent(fs);
+        if (j < 0) {
             return TFS_ERR_NOSPACE;            /* directory filled mid-stream */
         }
-        /* Create-with-content is one transaction: the content and its length
-         * word are durable before the entry is stamped, and the entry's gate is
-         * the single commit point.  A power cut before the gate leaves no file. */
-        if (de_stamp(fs, (unsigned)i, w->name, run)) {
-            return TFS_ERR_IO;
-        }
     } else {
-        uint32_t old = de_run(fs, (unsigned)i);
-        int      j   = -1;
-
-        if (TIKU_TFS_ROTATE && two_free_dirents(fs)) {
+        old = de_run(fs, (unsigned)i);
+        if (TIKU_TFS_ROTATE) {
             j = free_dirent_from(fs, (unsigned)i + 1u);
         }
-        if (j >= 0) {
-            /* The file moves to the first free entry after its own, whose gate
-             * is the commit point; the old gate is cleared next.  After a cut
-             * between the two, mount clears the old entry. */
-            if (de_stamp(fs, (unsigned)j, w->name, run)) {
-                return TFS_ERR_IO;
-            }
-            if (wr32(fs, dirent_off((unsigned)i) + TFS_DE_GATE, 0u)) {
-                /* Committed, but the old entry stays live and keeps its run
-                 * until a remount clears it; a read may return either. */
-                rc = TFS_ERR_IO;
-            } else {
-                run_mark(fs, TFS_RUN_FIRST(old), TFS_RUN_SPAN(old), 0);
-            }
-        } else {
-            /* Atomic flip: one aligned word repoints the dirent at the new
-             * run.  A power cut before it leaves the dirent on the old run. */
-            if (wr32(fs, dirent_off((unsigned)i) + TFS_DE_SLOT, run)) {
-                return TFS_ERR_IO;
-            }
-            run_mark(fs, TFS_RUN_FIRST(old), TFS_RUN_SPAN(old), 0);
+    }
+    if (j >= 0) {
+        /* A new file, or a rotating replace, which moves the file to the first
+         * free entry after its own: the content and its length word are
+         * durable before the entry is stamped, and the entry's gate is the one
+         * commit point.  A cut before it leaves no new entry. */
+        if (de_record(fs, (unsigned)j, w->name, run)) {
+            return TFS_ERR_IO;                 /* the entry is still free */
         }
+        /* A moved file's old gate is cleared next; after a cut between the
+         * two, mount clears it. */
+        if (de_open(fs, (unsigned)j) ||
+            (i >= 0 && wr32(fs, dirent_off((unsigned)i) + TFS_DE_GATE, 0u))) {
+            w->active = 0;
+            return tfs_unsure(fs);
+        }
+    } else {
+        /* A replace in place: one aligned word repoints the entry at the new
+         * run.  A power cut before it leaves the entry on the old run.  A
+         * rotating store comes here with its directory full, and a cut that
+         * tears the line can then lose the entry. */
+        if (wr32(fs, dirent_off((unsigned)i) + TFS_DE_SLOT, run)) {
+            w->active = 0;
+            return tfs_unsure(fs);
+        }
+    }
+    if (i >= 0) {
+        run_mark(fs, TFS_RUN_FIRST(old), TFS_RUN_SPAN(old), 0);
     }
     /* The reservation's unused tail is freed after the directory names the
      * short run.  The content starts at the run's first slot, so the tail is
@@ -1295,7 +1312,7 @@ int tiku_tfs_commit(tiku_tfs_wr_t *w)
     }
     w->active = 0;
     fs->wr_open = 0;
-    return rc;
+    return TFS_OK;
 }
 
 void tiku_tfs_abort(tiku_tfs_wr_t *w)
@@ -1407,14 +1424,14 @@ int tiku_tfs_delete(tiku_tfs_t *fs, const char *name)
     }
     s = de_run(fs, (unsigned)i);
     if (wr32(fs, dirent_off((unsigned)i) + TFS_DE_GATE, 0u)) {   /* commit */
-        return TFS_ERR_IO;
+        return tfs_unsure(fs);
     }
     run_mark(fs, TFS_RUN_FIRST(s), TFS_RUN_SPAN(s), 0);
     return TFS_OK;
 }
 
 /**
- * @brief Where a rename to @p to commits.
+ * @brief Where a rename to @p to commits (TFS_RENAME_FLIP).
  *
  * @param t      Out: the live entry named @p to, or -1
  * @param entry  Out: the entry whose write commits: @p t when its run word is
@@ -1427,6 +1444,9 @@ static int rename_entry(tiku_tfs_t *fs, const char *to, int *t, int *entry)
     *entry = *t;
     if (*t < 0 || !TFS_RENAME_FLIP) {
         *entry = free_dirent(fs);
+        if (*entry < 0 && TIKU_NVM_MEDIA_TEAR == TIKU_NVM_TEAR_LINE) {
+            *entry = *t;
+        }
         if (*entry < 0) {
             return TFS_ERR_NOSPACE;
         }
@@ -1644,7 +1664,8 @@ uint32_t tiku_tfs_pace_s(tiku_tfs_t *fs, size_t bytes, uint32_t life_days)
     if (fs == NULL || !fs->mounted) {
         return 0u;
     }
-    if (!TIKU_TFS_ROTATE || !two_free_dirents(fs) || run_span_for(bytes) > 1u) {
+    entries = tiku_tfs_free_files(fs);
+    if (!TIKU_TFS_ROTATE || entries == 0u || run_span_for(bytes) > 1u) {
         /* Every replace programs the entry's run-word line in place, or the
          * first line of one of the two runs a long file alternates between
          * twice (content, length word). */
@@ -1654,7 +1675,6 @@ uint32_t tiku_tfs_pace_s(tiku_tfs_t *fs, size_t bytes, uint32_t life_days)
      * slots below the lowest long run.  A visit programs the entry's first
      * line three times (stamp, gate, clear) and a slot's first line, which
      * may share a unit with the slot before it, at most three. */
-    entries = tiku_tfs_free_files(fs);
     top = long_floor(fs);
     for (s = 0u; s < top; s++) {
         if (!bm_get(fs->slot_used, s)) {
@@ -1903,7 +1923,8 @@ int tiku_tfs_async_step(tiku_tfs_async_t *op)
         } else if (op->phase == ASYNC_ENTRY) {
             op->phase = ASYNC_GATE;
         } else if (op->phase == ASYNC_VERSION) {
-            op->phase = (op->replacing && TFS_RENAME_FLIP) ? ASYNC_REPLACE : ASYNC_ENTRY;
+            op->phase = (op->replacing && op->dir == op->target) ? ASYNC_REPLACE
+                                                                 : ASYNC_ENTRY;
         }
         return 1;
     }
