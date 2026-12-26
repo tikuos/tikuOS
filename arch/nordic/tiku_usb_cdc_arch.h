@@ -13,8 +13,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#ifndef TIKU_USB_CDC_ARCH_H_
-#define TIKU_USB_CDC_ARCH_H_
+#ifndef TIKU_NORDIC_USB_CDC_ARCH_H_
+#define TIKU_NORDIC_USB_CDC_ARCH_H_
 
 #include <stdint.h>
 
@@ -49,4 +49,4 @@ uint16_t tiku_usb_cdc_overrun_count(void);
 /** @brief Zero the receive overrun count. */
 void     tiku_usb_cdc_overrun_reset(void);
 
-#endif /* TIKU_USB_CDC_ARCH_H_ */
+#endif /* TIKU_NORDIC_USB_CDC_ARCH_H_ */

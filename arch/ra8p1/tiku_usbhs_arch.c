@@ -310,15 +310,10 @@ static ep0_trace_t *tr;      /* the entry being filled, or NULL */
 #define MSC_BUFNMB_OUT  0x18U
 
 static uint8_t  ep0_buf[80];
-/* Recovery counters, raised from EP0: the class reset arrives on the
- * control pipe. */
-static uint32_t n_msc_reset, n_csw_fail, n_ep_halt, n_ep_unhalt;
 /* Set while a failed command's status wrapper waits to be sent; a class
  * reset, a SET_CONFIGURATION and tiku_ra8p1_usbhs_down() drop it. */
 static volatile uint8_t msc_csw_owed;
 static volatile uint32_t n_irq, n_dvst;
-static uint8_t  last_ops[4];
-static uint8_t  last_op_i;
 static void pipe_config(uint8_t pipe, uint8_t epnum, int dir_in,
                         uint8_t bufnmb);
 static void pipe_pid(uint8_t pipe, uint16_t pid);
@@ -709,10 +704,8 @@ static void ep0_on_setup(uint16_t sts)
                 TIKU_REG16(RA8P1_USBHS_PIPECTR(pipe)) =
                     (uint16_t)(RA8P1_PIPECTR_SQCLR | RA8P1_PIPECTR_PID_NAK);
                 pipe_pid(pipe, RA8P1_PIPECTR_PID_BUF);
-                n_ep_unhalt++;
             } else {
                 pipe_pid(pipe, RA8P1_PIPECTR_PID_STALL);
-                n_ep_halt++;
             }
         }
         ep0_ack();
@@ -740,7 +733,6 @@ static void ep0_on_setup(uint16_t sts)
             pipe_config(MSC_PIPE_OUT, 2U, 0, MSC_BUFNMB_OUT);
             pipe_pid(MSC_PIPE_OUT, RA8P1_PIPECTR_PID_BUF);
             msc_csw_owed = 0U;
-            n_msc_reset++;
             ep0_ack();
         } else {
             ep0_stall();
@@ -1145,9 +1137,7 @@ void tiku_ra8p1_usbhs_msc_poll(void)
         if ((TIKU_REG16(RA8P1_USBHS_PIPECTR(MSC_PIPE_IN)) &
              RA8P1_PIPECTR_PID_MASK) != RA8P1_PIPECTR_PID_STALL) {
             msc_csw_owed = 0U;
-            if (!pipe_write(msc_csw_held, TIKU_USBD_MSC_CSW_LEN)) {
-                n_csw_fail++;
-            }
+            (void)pipe_write(msc_csw_held, TIKU_USBD_MSC_CSW_LEN);
         }
         return;
     }
@@ -1161,7 +1151,6 @@ void tiku_ra8p1_usbhs_msc_poll(void)
         return;      /* not a wrapper; the next packet resyncs */
     }
     n_cbw++;
-    last_ops[last_op_i & 3u] = cbw.cdb[0];
     /*
      * While an import reads the staging window, every command is refused
      * with TIKU_USBD_MSC_SENSE_NOTREADY, which a host retries: a write landing
@@ -1175,7 +1164,6 @@ void tiku_ra8p1_usbhs_msc_poll(void)
         n_refused++;
         return;
     }
-    last_op_i++;
 
     /* SCSI decoding is the kernel's shared mass-storage decoder. */
     tiku_usbd_msc_decode(&msc_medium, &cbw, msc_reply, &cmd);
@@ -1229,11 +1217,9 @@ void tiku_ra8p1_usbhs_msc_poll(void)
     }
 
     tiku_usbd_msc_build_csw(csw, cbw.tag, cmd.residue, cmd.status);
-    if (!pipe_write(csw, TIKU_USBD_MSC_CSW_LEN)) {
-        /* n_csw_fail counts commands whose status wrapper was not
-         * delivered; the host treats such a command as still running. */
-        n_csw_fail++;
-    }
+    /* A host treats a command whose status wrapper does not arrive as still
+     * running. */
+    (void)pipe_write(csw, TIKU_USBD_MSC_CSW_LEN);
 }
 
 void tiku_ra8p1_usbhs_msc_stats(uint32_t *cbw, uint32_t *rd, uint32_t *wr,
@@ -1264,14 +1250,6 @@ uint32_t tiku_ra8p1_usbhs_msc_last_write(uint32_t *lba, uint32_t *blocks)
     if (lba    != NULL) { *lba    = last_wr_lba;    }
     if (blocks != NULL) { *blocks = last_wr_blocks; }
     return n_wr;
-}
-
-uint32_t tiku_ra8p1_usbhs_msc_trace(uint32_t *resets, uint32_t *cswfail)
-{
-    if (resets  != NULL) { *resets  = n_msc_reset; }
-    if (cswfail != NULL) { *cswfail = n_csw_fail;  }
-    return ((uint32_t)last_ops[0]) | ((uint32_t)last_ops[1] << 8) |
-           ((uint32_t)last_ops[2] << 16) | ((uint32_t)last_ops[3] << 24);
 }
 
 uint32_t tiku_ra8p1_usbhs_msc_hash(uint32_t nblocks)

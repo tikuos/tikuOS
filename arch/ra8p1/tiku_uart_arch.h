@@ -31,9 +31,8 @@ void tiku_uart_rx_hook(void (*fn)(void));
 /**
  * @brief Bring up SCI8 at the console baud rate.
  *
- * The rate is TIKU_BOARD_UART_BAUD or the last tiku_uart_arch_set_baud()
- * value, and the divisor comes from the live SCICLK, MOCO's nominal 8 MHz
- * until a rung change moves it.
+ * The rate is TIKU_BOARD_UART_BAUD, and the divisor comes from the live
+ * SCICLK, MOCO's nominal 8 MHz until a rung change moves it.
  *
  * @note Re-run after any SCICLK change; repeated calls are safe.
  */
@@ -88,13 +87,6 @@ uint16_t tiku_uart_overrun_count(void);
 
 /** @brief Zero the overrun counter. */
 void tiku_uart_overrun_reset(void);
-
-/**
- * @brief Re-time the console for a new baud rate at the current SCICLK.
- *
- * @param baud  Line rate to program; 0 is ignored
- */
-void tiku_uart_arch_set_baud(unsigned long baud);
 
 #if defined(TIKU_UART_TX_QUEUE_ENABLE) && TIKU_UART_TX_QUEUE_ENABLE
 /** @brief Reserve @p bytes in the SCI8 TX ring atomically; 0 or -1 if full. */

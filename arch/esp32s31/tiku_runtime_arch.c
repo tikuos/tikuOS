@@ -683,4 +683,3 @@ void tiku_uart_overrun_reset(void)
     rx_overruns = 0;
     irq_restore(state);
 }
-

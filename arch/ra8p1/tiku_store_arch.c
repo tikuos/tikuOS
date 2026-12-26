@@ -122,47 +122,6 @@ int tiku_ra8p1_store_step(uint32_t *done)
     return 0;
 }
 
-tiku_store_state_t tiku_ra8p1_store_on_write(uint32_t lba, uint32_t blocks)
-{
-    const tiku_store_commit_t *c;
-    struct tiku_nvm_backend *be;
-    char name[TIKU_STORE_NAME_MAX + 1u];
-
-    (void)blocks;
-    if (lba != tiku_ra8p1_store_commit_lba()) {
-        return TIKU_STORE_IDLE;      /* an ordinary write; nothing to do */
-    }
-
-    c = (const tiku_store_commit_t *)(const void *)
-        (STORE_STAGE_BASE + ((uint32_t)lba * STORE_BLOCK));
-    if (c->magic != TIKU_STORE_MAGIC) {
-        return TIKU_STORE_ERR_MAGIC;
-    }
-    /* The payload must end before the sentinel block. */
-    if (c->len == 0UL ||
-        c->len > ((uint32_t)lba * STORE_BLOCK)) {
-        return TIKU_STORE_ERR_LEN;
-    }
-
-    memcpy(name, c->name, sizeof(name));
-    name[TIKU_STORE_NAME_MAX] = '\0';
-
-    be = tiku_ra8p1_xflash_backend();
-    if (be == NULL) {
-        return TIKU_STORE_ERR_WRITE;
-    }
-    if (tiku_bigblob_write(be, STORE_SLOT_OFF, name,
-                           (const void *)STORE_STAGE_BASE,
-                           c->len) != TIKU_BIGBLOB_OK) {
-        return TIKU_STORE_ERR_WRITE;
-    }
-    /* Verified from flash before TIKU_STORE_DONE is returned. */
-    if (tiku_bigblob_verify(be, STORE_SLOT_OFF) != TIKU_BIGBLOB_OK) {
-        return TIKU_STORE_ERR_VERIFY;
-    }
-    return TIKU_STORE_DONE;
-}
-
 int tiku_ra8p1_store_info(char *name, uint32_t *len)
 {
     struct tiku_nvm_backend *be = tiku_ra8p1_xflash_backend();

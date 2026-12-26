@@ -109,62 +109,9 @@ void tiku_rp2350_timer0_alarm0_isr(void) {
 /* DIAGNOSTICS                                                               */
 /*---------------------------------------------------------------------------*/
 
-/* Views of each stage between the counter and the ISR (counter, INTR, INTE,
- * INTS, NVIC) and a forced IRQ, for the htimer tests. */
-
 /** @brief Diagnostic: read the raw 32-bit lower word of the TIMER0
  *         free-running counter (TIMERAWL).
  * @return Current TIMERAWL register value. */
 uint32_t tiku_htimer_arch_diag_timerawl(void) {
     return _RP2350_REG(RP2350_TIMER0_TIMERAWL);
-}
-
-/** @brief Diagnostic: read the TIMER0 raw interrupt status for alarm 0
- *         (INTR bit 0).
- * @return Non-zero if the alarm-0 raw interrupt is latched. */
-uint32_t tiku_htimer_arch_diag_intr(void) {
-    return _RP2350_REG(RP2350_TIMER0_INTR) & 0x1U;
-}
-
-/** @brief Diagnostic: read the TIMER0 interrupt-enable register for
- *         alarm 0 (INTE bit 0).
- * @return Non-zero if the alarm-0 interrupt is currently unmasked. */
-uint32_t tiku_htimer_arch_diag_inte(void) {
-    return _RP2350_REG(RP2350_TIMER0_INTE) & 0x1U;
-}
-
-/** @brief Diagnostic: check whether TIMER0_IRQ_0 is pending in the NVIC
- *         interrupt set-pending register (ISPR0).
- * @return Non-zero if the IRQ is pending in the NVIC. */
-uint32_t tiku_htimer_arch_diag_nvic_pending(void) {
-    return *(volatile uint32_t *)RP2350_NVIC_ISPR0 & (1U << RP2350_IRQ_TIMER0_0);
-}
-
-/** @brief Diagnostic: check whether TIMER0_IRQ_0 is enabled in the NVIC
- *         interrupt set-enable register (ISER0).
- * @return Non-zero if the IRQ line is enabled in the NVIC. */
-uint32_t tiku_htimer_arch_diag_nvic_enabled(void) {
-    return *(volatile uint32_t *)RP2350_NVIC_ISER0 & (1U << RP2350_IRQ_TIMER0_0);
-}
-
-/** @brief Diagnostic: read the TIMER0 masked interrupt status for alarm 0
- *         (INTS bit 0: INTR masked by INTE, or forced by INTF).
- * @return Non-zero if the masked alarm-0 interrupt status is asserted. */
-uint32_t tiku_htimer_arch_diag_ints(void) {
-    return _RP2350_REG(RP2350_TIMER0_INTS) & 0x1U;
-}
-
-/** @brief Diagnostic: force-assert the TIMER0 alarm-0 IRQ via the INTF
- *         register, bypassing the INTR/INTE path.  The ISR then runs if the
- *         NVIC line and the vector table entry work. */
-void tiku_htimer_arch_diag_force_irq(void) {
-    /* INTF bit 0 asserts the IRQ whatever INTR and INTE hold. */
-    _RP2350_REG_SET(RP2350_TIMER0_INTF, 0x1U);
-}
-
-/** @brief Diagnostic: de-assert the TIMER0 alarm-0 force bit in INTF,
- *         cancelling any IRQ that was asserted by
- *         tiku_htimer_arch_diag_force_irq(). */
-void tiku_htimer_arch_diag_clear_force(void) {
-    _RP2350_REG_CLR(RP2350_TIMER0_INTF, 0x1U);
 }

@@ -66,4 +66,3 @@ flpr_trap:
     wfi
     j    1b
     .size flpr_trap, .-flpr_trap
-

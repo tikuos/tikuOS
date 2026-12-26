@@ -13,15 +13,15 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
- #ifndef TIKU_PLATFORM_H
- #define TIKU_PLATFORM_H
+#ifndef TIKU_PLATFORM_H
+#define TIKU_PLATFORM_H
 
- #include <tiku.h>
+#include <tiku.h>
 
- /*
-  * Device and board definitions come from the headers tiku_device_select.h
-  * selects through TIKU_DEVICE_* and TIKU_BOARD_* (for example
-  * TIKU_DEVICE_MSP430FR5994).
-  */
+/*
+ * Device and board definitions come from the headers tiku_device_select.h
+ * selects through TIKU_DEVICE_* and TIKU_BOARD_* (for example
+ * TIKU_DEVICE_MSP430FR5994).
+ */
 
 #endif

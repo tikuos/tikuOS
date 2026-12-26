@@ -204,21 +204,6 @@ int tiku_flpr_arch_conn_capture(const uint8_t *adv, uint32_t adv_len,
                                 const uint8_t *addr,
                                 tiku_flpr_conn_info_t *out);
 
-/** @brief Connection-event telemetry: see tiku_flpr_arch_conn_timing(). */
-typedef struct {
-    uint32_t misses;        /**< event windows that closed empty    */
-    uint32_t late_opens;    /**< windows opened past their start    */
-    uint32_t late_tx;       /**< replies whose TXEN never fired     */
-    uint32_t first;         /**< connEventCount of the first catch  */
-    uint32_t widen_us;      /**< the last window's widening, us     */
-    uint16_t interval;      /**< connInterval, 1.25 ms units        */
-    uint16_t winoffset;     /**< CONNECT_IND transmit window offset */
-    uint8_t  winsize;       /**< and its size, 1.25 ms units        */
-} tiku_flpr_conn_timing_t;
-
-/** @brief The held link's event telemetry and its CONNECT_IND window. */
-void tiku_flpr_arch_conn_timing(tiku_flpr_conn_timing_t *out);
-
 /** @brief The held link's parameters, from its CONNECT_IND. */
 typedef struct {
     uint16_t interval;      /**< connInterval, 1.25 ms units        */
@@ -245,21 +230,6 @@ void tiku_flpr_arch_conn_terminate(uint8_t reason);
 
 /** @brief 1 while the FLPR is holding a live connection. */
 int tiku_flpr_arch_conn_active(void);
-
-/**
- * @brief Advertising telemetry for the last (or running) advertise session.
- *
- * @param tx      ADV_IND PDUs transmitted.
- * @param scanreq SCAN_REQs addressed to this advertiser.
- * @param scanrsp SCAN_RSPs transmitted in reply.
- * @param other   other CRC-good PDUs seen in the post-ADV window.
- */
-void tiku_flpr_arch_adv_counts(uint32_t *tx, uint32_t *scanreq,
-                               uint32_t *scanrsp, uint32_t *other);
-
-/** @brief TIMER10 ticks (2 MHz) from the end of the last answered SCAN_REQ
- *         to the ADDRESS event of the SCAN_RSP. */
-uint32_t tiku_flpr_arch_adv_tifs(void);
 
 /** @brief TIMER10 ticks from a SCAN_REQ's end to the reply's TXEN, handed
  *         to the controller at the next advertise; 0 = its own figure. */
@@ -304,23 +274,6 @@ void tiku_flpr_arch_enc_key(const uint8_t ltk[16]);
  *         encrypting: 0 none yet, one more for each key refresh. */
 uint32_t tiku_flpr_arch_enc_on(void);
 
-/**
- * @brief Both steps at once for a caller that holds the key: a new
- *        request answered with @p ltk.
- * @return 1 on the call that serviced a request (SK now readable), else 0.
- */
-int tiku_flpr_arch_enc_service(const uint8_t ltk[16]);
-
-/** @brief Copy the session key (valid once enc_service() has returned 1). */
-void tiku_flpr_arch_enc_sk(uint8_t sk[16]);
-
-/** @brief Copy the session IV = IVm||IVs (valid after enc_service() == 1). */
-void tiku_flpr_arch_enc_iv(uint8_t iv[8]);
-
-/** @brief Effective max LL payload after LL_LENGTH_REQ: 0 before one, then
- *         min(peer MaxRxOctets, TIKU_FLPR_DLE_MAX_OCTETS), at least 27. */
-uint32_t tiku_flpr_arch_dle_max(void);
-
 /** @brief Current PHY (0 = 1M, 1 = 2M, 2 = Coded S8); @p at_evt gets
  *         conn_events at the switch. */
 uint32_t tiku_flpr_arch_conn_phy(uint32_t *at_evt);
@@ -355,19 +308,6 @@ void tiku_flpr_arch_phy_allow(uint32_t mask);
 /** @brief PHY updates ended or switched so far; @p status (may be NULL)
  *         gets the last one's, 0 or an HCI error code. */
 uint32_t tiku_flpr_arch_phy_done(uint32_t *status);
-
-/** @brief PHY-switch telemetry: MODE read back at the switch, and ADDRESS
- *         and CRCOK events caught off the 1M PHY.  Any pointer may be NULL. */
-void tiku_flpr_arch_conn_phy_diag(uint32_t *mode, uint32_t *addr,
-                                  uint32_t *crcok);
-
-/**
- * @brief LL updates the FLPR applied this connection.
- * @param chan_map  out: LL_CHANNEL_MAP_UPDATE_INDs followed to their Instant.
- * @param conn_upd  out: LL_CONNECTION_UPDATE_INDs followed to their Instant.
- * @return chan_map + conn_upd.
- */
-uint32_t tiku_flpr_arch_conn_updates(uint32_t *chan_map, uint32_t *conn_upd);
 
 /**
  * @brief Stop the FLPR's advertising or end its held link, then make the
@@ -482,10 +422,6 @@ int tiku_flpr_arch_enc_central_service(void);
 /** @brief The peripheral's refusal of the central's LL_ENC_REQ, as its
  *         error code, once; 0 when there was none. */
 uint32_t tiku_flpr_arch_enc_fail(void);
-
-/** @brief Always 0: the controller never sets conn_sub; the host stack
- *         tracks the NUS CCCD. */
-int tiku_flpr_arch_conn_subscribed(void);
 
 /**
  * @brief Select the link, 0 to TIKU_FLPR_LINKS - 1, that the conn_, enc_,

@@ -341,4 +341,3 @@ exec_endif(const char **p)
 {
     while (cur_peek(p)) cur_advance(p);
 }
-

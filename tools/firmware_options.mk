@@ -1,4 +1,10 @@
-# firmware_options.mk -- the build knobs a tool may offer, with their meaning.
+# Tiku Operating System v0.06
+# Simple. Persistent. Intelligent.
+# http://tiku-os.org
+#
+# Authors: Ambuj Varshney <ambuj@tiku-os.org>
+#
+# firmware_options.mk - The build knobs a tool may offer, with their meaning.
 #
 # `make options MCU=<mcu> [BOARD=<board>] [KNOB=value ...]` prints each knob's
 # value as this configuration resolves it, and whether it applies to the board.
@@ -9,7 +15,6 @@
 # Output, tab-separated: one header line, the boards this platform builds for,
 # then per knob: name, value, kind, group, applies (1/0), help.
 #
-# Authors: Ambuj Varshney <ambuj@tiku-os.org>
 # SPDX-License-Identifier: Apache-2.0
 
 TIKU_OPTIONS :=

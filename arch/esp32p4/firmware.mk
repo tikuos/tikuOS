@@ -1,6 +1,10 @@
-# firmware.mk -- the source lists of the native ESP32-P4 CPU0 firmware.
+# Tiku Operating System v0.06
+# Simple. Persistent. Intelligent.
+# http://tiku-os.org
 #
 # Authors: Ambuj Varshney <ambuj@tiku-os.org>
+#
+# firmware.mk - The source lists of the native ESP32-P4 CPU0 firmware.
 #
 # SPDX-License-Identifier: Apache-2.0
 

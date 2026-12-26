@@ -123,16 +123,6 @@ void tiku_ra8p1_usbhs_msc_poll(void);
 void tiku_ra8p1_usbhs_msc_out_stats(uint32_t *pkts, uint32_t *stalls);
 
 /**
- * @brief The last four SCSI opcodes, plus recovery counters.
- *
- * @param resets  receives Bulk-Only Reset requests served
- * @param cswfail receives status wrappers that could not be delivered
- * @return ring slots 0-3 packed little-endian, slot 0 in the low byte;
- *         accepted command n lands in slot n % 4
- */
-uint32_t tiku_ra8p1_usbhs_msc_trace(uint32_t *resets, uint32_t *cswfail);
-
-/**
  * @brief Where the most recent WRITE(10) landed, and how many have happened.
  *
  * @param lba    receives the first block of the last write

@@ -14,8 +14,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#ifndef TIKU_USB_CDC_ARCH_H_
-#define TIKU_USB_CDC_ARCH_H_
+#ifndef TIKU_RP2350_USB_CDC_ARCH_H_
+#define TIKU_RP2350_USB_CDC_ARCH_H_
 
 #include <stdint.h>
 #include <shell/tiku_shell_io.h>
@@ -156,4 +156,4 @@ void     tiku_usb_cdc_overrun_reset(void);
  */
 extern const tiku_shell_io_t tiku_shell_io_usbcdc;
 
-#endif /* TIKU_USB_CDC_ARCH_H_ */
+#endif /* TIKU_RP2350_USB_CDC_ARCH_H_ */

@@ -1,4 +1,13 @@
-# Shared compute sources, relative to the TikuOS repository root.
+# Tiku Operating System v0.06
+# Simple. Persistent. Intelligent.
+# http://tiku-os.org
+#
+# Authors: Ambuj Varshney <ambuj@tiku-os.org>
+#
+# sources.mk - The shared compute sources, relative to the repository root.
+#
+# SPDX-License-Identifier: Apache-2.0
+
 TIKU_COMPUTE_BACKEND ?= reference
 TIKU_COMPUTE_TRACE ?= 0
 TIKU_COMPUTE_SRCS := hal/compute/tiku_compute.c hal/compute/tiku_compute_ref.c

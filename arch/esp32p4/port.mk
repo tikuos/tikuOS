@@ -1,6 +1,10 @@
-# port.mk -- the ESP32-P4 RAM profiles and the rules that build them.
+# Tiku Operating System v0.06
+# Simple. Persistent. Intelligent.
+# http://tiku-os.org
 #
 # Authors: Ambuj Varshney <ambuj@tiku-os.org>
+#
+# port.mk - The ESP32-P4 RAM profiles and the rules that build them.
 #
 # SPDX-License-Identifier: Apache-2.0
 

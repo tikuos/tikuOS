@@ -440,4 +440,3 @@ uint64_t tiku_esp32c61_boot_lp_ticks(void) {
 int tiku_esp32c61_sleep_missed(void) {
     return sleep_missed;
 }
-

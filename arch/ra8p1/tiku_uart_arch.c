@@ -35,8 +35,8 @@
 #define CONSOLE_BRR \
     SCI_BRR_FOR(TIKU_RA8P1_PCLKA_BOOT_HZ, TIKU_BOARD_UART_BAUD)
 
-/** @brief Baud the console is currently programmed for. */
-static unsigned long uart_baud = TIKU_BOARD_UART_BAUD;
+/** @brief The console's baud rate. */
+static const unsigned long uart_baud = TIKU_BOARD_UART_BAUD;
 
 /* UM Table 39.11: 9600 baud from an 8 MHz SCICLK is CKS 0, BRR 25.  The
  * assert checks the formula, not the live configuration. */
@@ -522,11 +522,4 @@ void tiku_uart_printf(const char *fmt, ...)
         if (*fmt != '\0') { fmt++; }
     }
     va_end(ap);
-}
-
-void tiku_uart_arch_set_baud(unsigned long baud)
-{
-    if (baud == 0UL) { return; }
-    uart_baud = baud;
-    tiku_uart_init();   /* drains before it touches the divisor */
 }

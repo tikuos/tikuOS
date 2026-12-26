@@ -76,18 +76,6 @@ int tiku_ra8p1_store_busy(void);
 tiku_store_state_t tiku_ra8p1_store_last(void);
 
 /**
- * @brief Publish and verify a commit record's model before returning.
- *
- * Runs the whole import in one call, outside the state that
- * tiku_ra8p1_store_busy() and tiku_ra8p1_store_last() report.
- *
- * @param lba    first block of the write that just completed
- * @param blocks its length in blocks; unused
- * @return what happened; TIKU_STORE_IDLE when this was an ordinary write
- */
-tiku_store_state_t tiku_ra8p1_store_on_write(uint32_t lba, uint32_t blocks);
-
-/**
  * @brief Copy the stored model back into the staging window.
  *
  * @param out_ms receives how long it took, in milliseconds; may be NULL

@@ -576,4 +576,3 @@ void tiku_p4_dwgdma_chan_resume(unsigned ch)
     }
     TIKU_P4_REG_WRITE(CHN_RESUME0(ch), 1u);
 }
-

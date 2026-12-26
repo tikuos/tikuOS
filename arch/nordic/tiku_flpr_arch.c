@@ -1228,42 +1228,6 @@ uint32_t tiku_flpr_arch_enc_on(void)
     return FLPR_L0->enc_on;
 }
 
-int tiku_flpr_arch_enc_service(const uint8_t ltk[16])
-{
-    uint8_t  rand[8];
-    uint16_t ediv;
-
-    if (ltk == (const uint8_t *)0 || !tiku_flpr_arch_enc_request(rand, &ediv)) {
-        return 0;                                /* no new request           */
-    }
-    tiku_flpr_arch_enc_key(ltk);
-    return 1;
-}
-
-/* Copy the derived session key (valid once enc_service() has returned 1). */
-void tiku_flpr_arch_enc_sk(uint8_t sk[16])
-{
-    int i;
-    for (i = 0; i < 16; i++) {
-        sk[i] = FLPR_L0->enc_sk[i];
-    }
-}
-
-/* Copy the session IV = IVm||IVs (valid once enc_service() has returned 1). */
-void tiku_flpr_arch_enc_iv(uint8_t iv[8])
-{
-    int i;
-    for (i = 0; i < 8; i++) {
-        iv[i] = FLPR_L0->enc_iv[i];
-    }
-}
-
-/* Effective DLE max LL payload (0 until an LL_LENGTH_REQ is answered). */
-uint32_t tiku_flpr_arch_dle_max(void)
-{
-    return FLPR_L0->dle_max;
-}
-
 /* Current PHY (0 = 1M, 1 = 2M, 2 = Coded S8); @p at_evt gets the
  * conn_events count at the switch. */
 uint32_t tiku_flpr_arch_conn_phy(uint32_t *at_evt)
@@ -1334,61 +1298,6 @@ uint32_t tiku_flpr_arch_phy_done(uint32_t *status)
     return FLPR_L0->phy_done_seq;
 }
 
-/* PHY-switch telemetry: RADIO->MODE read back at the switch (4 = 2M) and the
- * ADDRESS and CRCOK events caught on the new PHY.  mode != 4 after a 2M
- * switch means the write did not take; mode == 4 with addr == 0 means the
- * receiver hears nothing on 2M. */
-void tiku_flpr_arch_conn_phy_diag(uint32_t *mode, uint32_t *addr,
-                                  uint32_t *crcok)
-{
-    if (mode != (uint32_t *)0) {
-        *mode = FLPR_L0->conn_phy_mode;
-    }
-    if (addr != (uint32_t *)0) {
-        *addr = FLPR_L0->conn_phy_addr;
-    }
-    if (crcok != (uint32_t *)0) {
-        *crcok = FLPR_L0->conn_phy_crcok;
-    }
-}
-
-/* Advertising telemetry: what the advertiser sent and what answered it. */
-void tiku_flpr_arch_adv_counts(uint32_t *tx, uint32_t *scanreq,
-                               uint32_t *scanrsp, uint32_t *other)
-{
-    if (tx != (uint32_t *)0) {
-        *tx = TIKU_FLPR_SHARED->adv_tx;
-    }
-    if (scanreq != (uint32_t *)0) {
-        *scanreq = TIKU_FLPR_SHARED->adv_scanreq;
-    }
-    if (scanrsp != (uint32_t *)0) {
-        *scanrsp = TIKU_FLPR_SHARED->adv_scanrsp;
-    }
-    if (other != (uint32_t *)0) {
-        *other = TIKU_FLPR_SHARED->adv_rxother;
-    }
-}
-
-uint32_t tiku_flpr_arch_adv_tifs(void)
-{
-    return TIKU_FLPR_SHARED->adv_tifs;
-}
-
-/* LL updates the FLPR applied at their Instant this connection. */
-uint32_t tiku_flpr_arch_conn_updates(uint32_t *chan_map, uint32_t *conn_upd)
-{
-    uint32_t cm = FLPR_L0->conn_cm;
-    uint32_t cu = FLPR_L0->conn_cu;
-    if (chan_map != (uint32_t *)0) {
-        *chan_map = cm;
-    }
-    if (conn_upd != (uint32_t *)0) {
-        *conn_upd = cu;
-    }
-    return cm + cu;
-}
-
 /* The held link's parameters, as its CONNECT_IND set them. */
 void tiku_flpr_arch_conn_params(tiku_flpr_conn_params_t *out)
 {
@@ -1406,19 +1315,6 @@ uint8_t tiku_flpr_arch_conn_reason(void)
 void tiku_flpr_arch_conn_terminate(uint8_t reason)
 {
     FLPR_L0->conn_term = (reason != 0u) ? reason : 0x13u;
-}
-
-/* Connection-event telemetry from the FLPR, and the CONNECT_IND's window. */
-void tiku_flpr_arch_conn_timing(tiku_flpr_conn_timing_t *out)
-{
-    out->misses     = FLPR_L0->conn_misses;
-    out->late_opens = FLPR_L0->conn_late;
-    out->late_tx    = FLPR_L0->conn_tx_late;
-    out->first      = FLPR_L0->conn_first;
-    out->widen_us   = FLPR_L0->conn_widen_us;
-    out->interval   = FLPR_L0->conn_interval;
-    out->winoffset  = FLPR_L0->conn_winoffset;
-    out->winsize    = FLPR_L0->conn_winsize;
 }
 
 /** @brief Wait, with the firmware kept awake, until it has taken the last
@@ -1787,13 +1683,6 @@ int tiku_flpr_arch_conn_init(const tiku_flpr_init_t *init)
     flpr_cmd_go(TIKU_FLPR_CMD_CONN_INIT);
     flpr_conn_posted |= (uint8_t)(1u << flpr_sel);
     return 0;
-}
-
-/* Always 0: the controller leaves conn_sub at 0; the host stack tracks
- * the NUS CCCD. */
-int tiku_flpr_arch_conn_subscribed(void)
-{
-    return (FLPR_L0->conn_sub != 0u) ? 1 : 0;
 }
 
 /* Peek: is a received L2CAP frame waiting (no consume)? */

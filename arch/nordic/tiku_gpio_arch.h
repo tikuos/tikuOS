@@ -14,8 +14,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#ifndef TIKU_GPIO_ARCH_H_
-#define TIKU_GPIO_ARCH_H_
+#ifndef TIKU_NORDIC_GPIO_ARCH_H_
+#define TIKU_NORDIC_GPIO_ARCH_H_
 
 #include <stdint.h>
 
@@ -164,4 +164,4 @@ int8_t tiku_gpio_arch_get_dir(uint8_t port, uint8_t pin);
  */
 int tiku_gpio_arch_is_peripheral(uint8_t port, uint8_t pin);
 
-#endif /* TIKU_GPIO_ARCH_H_ */
+#endif /* TIKU_NORDIC_GPIO_ARCH_H_ */
