@@ -8,8 +8,8 @@
  * tiku_wake_arch.c - MSP430 backend for the wake-source HAL.
  *
  * Reports which wake sources are armed: the two timers, UART RX, the WDT
- * interval interrupt and GPIO edges on P1-P4.  Every register access is
- * guarded by its OFS_<reg> macro, as the note below explains.
+ * interval interrupt and GPIO edges.  Every register access is guarded by
+ * its OFS_<reg> macro, as the note below explains.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -29,6 +29,8 @@
 void
 tiku_wake_arch_query(tiku_wake_sources_t *out)
 {
+    uint8_t armed;
+
     if (out == NULL) {
         return;
     }
@@ -67,9 +69,9 @@ tiku_wake_arch_query(tiku_wake_sources_t *out)
     }
 #endif
 
-    /* GPIO edge IRQs across P1..P4, the TIKU_WAKE_MAX_GPIO_PORTS entries of
-     * the HAL's per-port array.  The FR5994's P5-P8 also have interrupts;
-     * they are not reported. */
+    /* GPIO edge IRQs.  An edge armed on any port sets TIKU_WAKE_GPIO; the
+     * HAL's per-port array has TIKU_WAKE_MAX_GPIO_PORTS entries, which hold
+     * the masks of P1 to P4. */
 #if defined(OFS_P1IE)
     out->gpio_ie[0] = P1IE;
 #endif
@@ -83,8 +85,21 @@ tiku_wake_arch_query(tiku_wake_sources_t *out)
     out->gpio_ie[3] = P4IE;
 #endif
 
-    if (out->gpio_ie[0] | out->gpio_ie[1] |
-        out->gpio_ie[2] | out->gpio_ie[3]) {
+    armed = (uint8_t)(out->gpio_ie[0] | out->gpio_ie[1] |
+                      out->gpio_ie[2] | out->gpio_ie[3]);
+#if defined(OFS_P5IE)
+    armed |= P5IE;
+#endif
+#if defined(OFS_P6IE)
+    armed |= P6IE;
+#endif
+#if defined(OFS_P7IE)
+    armed |= P7IE;
+#endif
+#if defined(OFS_P8IE)
+    armed |= P8IE;
+#endif
+    if (armed != 0u) {
         out->sources |= TIKU_WAKE_GPIO;
     }
 }
