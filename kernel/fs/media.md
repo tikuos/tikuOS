@@ -27,7 +27,9 @@ prefixes remain resumable by ID. `finalize` marks the file complete.
 `finalize` checks length and digest, then publishes the object and replaces
 an existing visible name in one transaction. Readers already holding the
 old version retain its extent root. The hash checks byte integrity; it does
-not authenticate an untrusted model or manifest.
+not authenticate an untrusted model or manifest. An upload can be pending at a
+name whose stream is unfinished: the stream still syncs and finalizes, and the
+upload replaces it when it finalizes.
 
 `open_read` pins a committed snapshot. `read_at` verifies the requested
 4 KiB payload slices and returns at most 64 KiB. `close_read` releases the
@@ -212,7 +214,8 @@ cc -std=c99 -O2 -I. tools/tiku_mfs_image.c kernel/fs/tiku_mfs.c \
   000102030405060708090a0b0c0d0e0f 67108864
 /tmp/tiku_mfs_image list /tmp/media.img 000102030405060708090a0b0c0d0e0f
 python3 tools/tiku_mfs_read.py /tmp/media.img 000102030405060708090a0b0c0d0e0f
-make -C TikuBench/tests/host/kernel media-fs media-fs-mutations media-fs-images
+make -C TikuBench/tests/host/kernel media-fs media-fs-polled media-fs-mutations \
+  media-fs-images
 ```
 
 The C utility also accepts `put NAME INPUT SHA256`, `get NAME OUTPUT`,
@@ -229,9 +232,10 @@ missing, complete and torn current writes. It checks standard SHA-256 and
 CRC32C vectors, indexed reads, journal rollover, private-upload recovery,
 replacement, pinned readers, reclamation, relocation, full-volume finalization,
 service ownership, 1024-file creation and deletion, sorted directory
-pagination, bounded mount reads, catalog rotations under interrupted writes
-and sparse SDXC image export with an independent 128-file decoder check. Mutation tests remove
-publication and integrity guards and require assertion failures. These
+pagination, bounded mount reads, catalog rotations under interrupted writes,
+polled operations on a full volume and sparse SDXC image export with an
+independent 128-file decoder check. Mutation tests remove publication and
+integrity guards and require assertion failures. These
 models assume completed barriers preserve prior sectors; they do not
 qualify a physical card's internal flash controller.
 
@@ -507,10 +511,14 @@ performs the requested read, write or barrier and supplies its result after
 retiring the borrowed sector. Core progression does not call a block provider.
 The caller serializes the filesystem through completion or cancellation.
 
-An interrupted allocation or write freezes the mount until remount. Once a
-commit reaches the medium, cancellation cannot undo it. Transport ownership
-must retire before cancellation releases caller memory. Recovery selects the
-old or new transaction using the existing on-disk format.
+An operation that runs out of space returns `TIKU_MFS_SPACE` and publishes
+nothing. The mount stays usable: an open writer can finalize the prefix it
+has, and collection reclaims the whole segments the operation had filled. An
+I/O error, a corrupt sector or a cancellation after allocation began freezes
+the mount until remount. Once a commit reaches the medium, cancellation cannot
+undo it. Transport ownership must retire before cancellation releases caller
+memory. Recovery selects the old or new transaction using the existing on-disk
+format.
 
 `services/storage/tiku_media_checkpoint.h` owns queued CHECKPOINT requests.
 `services/storage/tiku_media_mutation.h` owns RENAME, DELETE_VERSION,

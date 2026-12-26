@@ -58,7 +58,8 @@ int tiku_mfs_mutation_resume_begin(tiku_mfs_t *,tiku_mfs_mutation_t *,uint64_t i
 /** @brief Append 1..TIKU_MFS_CHUNK immutable borrowed bytes to the owned writer.
  * @note Steps hash at most 64 payload bytes or request one sector operation.
  * Partial old chunks are validated and copied. Success updates the draft;
- * flush commits its prefix. Cancellation after allocation requires remount. */
+ * flush commits its prefix. SPACE leaves the draft as it was, and flush can
+ * still complete the object. Cancellation after allocation requires remount. */
 int tiku_mfs_mutation_append_begin(tiku_mfs_t *,tiku_mfs_mutation_t *,const void *,uint32_t);
 /** @brief Commit a writer prefix, or verify and publish its final contents.
  * @note A nonzero final verifies the expected atomic digest and releases the
@@ -87,7 +88,9 @@ int tiku_mfs_mutation_tree_begin(tiku_mfs_t *,tiku_mfs_mutation_t *,uint64_t id,
  * fit TIKU_MFS_CHUNK; the writable buffer must hold that many bytes and remain
  * borrowed through completion or cancellation. It must not overlap owner or
  * filesystem storage. The operation validates source slices and digests, assigns
- * new identities, then publishes once. Serialize the mount throughout the job. */
+ * new identities, then publishes once. A subtree larger than the free space
+ * returns SPACE before any write; one whose catalog exhausts the space returns
+ * it later, with nothing published. Serialize the mount throughout the job. */
 int tiku_mfs_mutation_tree_copy_begin(tiku_mfs_t *,tiku_mfs_mutation_t *,uint64_t id,
                                       const char *source,const char *target,void *buffer,uint32_t capacity);
 /** @brief Read staged payload bytes and validated total; total is zero during preflight.
@@ -105,7 +108,10 @@ int tiku_mfs_mutation_step(tiku_mfs_t *,tiku_mfs_mutation_t *);
 int tiku_mfs_mutation_io(tiku_mfs_mutation_t *,uint64_t *lba,void **sector);
 /** @brief Retire one requested operation with a zero or negative result. */
 int tiku_mfs_mutation_supply(tiku_mfs_mutation_t *,int result);
-/** @brief Return the completed result, or BUSY before completion. */
+/** @brief Return the completed result, or BUSY before completion.
+ * @note After SPACE or LIMIT nothing was published and the mount stays usable;
+ * sectors the operation allocated stay unused until collection. IO, CORRUPT or
+ * a cancellation after allocation began freezes the mount until remount. */
 int tiku_mfs_mutation_result(const tiku_mfs_mutation_t *);
 /** @brief Return the visible result ID after success; zero for deletion/error/pending. */
 uint64_t tiku_mfs_mutation_id(const tiku_mfs_mutation_t *);

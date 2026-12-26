@@ -662,7 +662,9 @@ static int change_catalog(tiku_mfs_t *f,const tiku_mfs_object_t *o,int remove)
         else if(name.pending==o->id)name.pending=0;
         else return TIKU_MFS_CORRUPT;
     }else if(o->visible){
-        if(name.pending&&name.pending!=o->id)return TIKU_MFS_CORRUPT;
+        /* The name's own stream leaves an upload pending beside it; an upload
+         * is published only from the pending place. */
+        if(name.pending&&name.pending!=o->id&&name.visible!=o->id)return TIKU_MFS_CORRUPT;
         replace=name.visible!=o->id?name.visible:0;name.visible=o->id;
         if(name.pending==o->id)name.pending=0;
     }else{
@@ -1535,6 +1537,7 @@ struct tiku_mfs_mutation {
     uint8_t copy_digest[32];
     void *copy_buffer;
     uint64_t copy_id,copy_prepared,copy_total;
+    uint64_t copy_sectors;  /* what the copy allocates at the least */
     uint64_t tree_id;
     uint32_t tree_count;
     char tree_source[64],tree_target[64];
@@ -1561,10 +1564,13 @@ tiku_mfs_mutation_t *tiku_mfs_mutation_init(void *memory,size_t size)
     if(!memory||size<sizeof(tiku_mfs_mutation_t)||(uintptr_t)memory%_Alignof(tiku_mfs_mutation_t))return NULL;
     memset(memory,0,sizeof(tiku_mfs_mutation_t));return memory;
 }
-/** @brief Complete an operation, freezing an interrupted allocation/publication. */
+/** @brief Complete an operation, freezing an interrupted allocation/publication.
+ *  SPACE and LIMIT are decided before the journal record is written: the
+ *  published roots stand, the mount stays usable, and the sectors allocated so
+ *  far stay unused until collection. */
 static int mutation_done(tiku_mfs_t *f,tiku_mfs_mutation_t *m,int result)
 {
-    if(result&&(m->changed
+    if(result&&((m->changed&&result!=TIKU_MFS_SPACE&&result!=TIKU_MFS_LIMIT)
 #if TIKU_MEDIA_DIRECTORIES_ENABLE
         ||m->directory==2
 #endif
@@ -1619,6 +1625,12 @@ static int mutation_reserve(tiku_mfs_t *f,tiku_mfs_mutation_t *m,uint32_t *scann
         }
     }
     return *scanned==f->segments-1?TIKU_MFS_SPACE:1;
+}
+/** @brief Sectors left in the open segment and the free ones. */
+static uint64_t room(const tiku_mfs_t *f)
+{
+    unsigned at=(unsigned)(f->tail%TIKU_MFS_SEGMENT);
+    return (uint64_t)f->free_segments*TIKU_MFS_SEGMENT+(at?TIKU_MFS_SEGMENT-at:0u);
 }
 /** @brief Reserve one catalog sector through the bounded allocator. */
 static int mutation_allocate(tiku_mfs_t *f,tiku_mfs_mutation_t *m,uint32_t *scanned,uint64_t *lba)
@@ -1953,9 +1965,11 @@ static int mutation_append_step(tiku_mfs_t *f,tiku_mfs_mutation_t *m)
         c->length=c->prefix+c->take;c->height=m->object.height?m->object.height:1;
         while(c->height<=DEPTH&&(c->chunk>>(4*c->height)))++c->height;
         if(c->height>DEPTH)return mutation_done(f,m,TIKU_MFS_LIMIT);
-        unsigned left=f->tail%TIKU_MFS_SEGMENT?TIKU_MFS_SEGMENT-(unsigned)(f->tail%TIKU_MFS_SEGMENT):0;
-        if((uint64_t)f->free_segments*TIKU_MFS_SEGMENT+left<
-           (c->length+511)/512+2u+c->height+CATALOG_RESERVE)return mutation_done(f,m,TIKU_MFS_SPACE);
+        /* The payload's rest goes to the next chunk; its room is checked
+         * here too, before this chunk is written. */
+        unsigned need=(c->length+511)/512+2u+c->height,rest=m->payload_size-m->payload_at-c->take;
+        if(rest)need+=(rest+511)/512+2u+c->height;
+        if(room(f)<need+CATALOG_RESERVE)return mutation_done(f,m,TIKU_MFS_SPACE);
         c->ref=m->object.root;c->level=c->height;m->phase=MUT_STREAM_DESCEND;return 1;
     }
     case MUT_STREAM_DESCEND:
@@ -2186,6 +2200,9 @@ int tiku_mfs_mutation_step(tiku_mfs_t *f,tiku_mfs_mutation_t *m)
                     if(m->object.length>TIKU_MFS_CHUNK||UINT64_MAX-m->copy_total<m->object.length)
                         return mutation_done(f,m,TIKU_MFS_LIMIT);
                     m->copy_total+=m->object.length;
+                    /* Payload, frame and extent index, then at least a
+                     * descriptor and one node in each catalog index. */
+                    m->copy_sectors+=(m->object.length?(m->object.length+511)/512+3u:0u)+3u;
                 }
             }
             mutation_tree_next(f,m);return 1;
@@ -2194,9 +2211,7 @@ int tiku_mfs_mutation_step(tiku_mfs_t *f,tiku_mfs_mutation_t *m)
 #endif
         if(m->replace){
             if(f->next_id==UINT64_MAX)return mutation_done(f,m,TIKU_MFS_LIMIT);
-            unsigned left=f->tail%TIKU_MFS_SEGMENT?TIKU_MFS_SEGMENT-(unsigned)(f->tail%TIKU_MFS_SEGMENT):0;
-            if((uint64_t)f->free_segments*TIKU_MFS_SEGMENT+left<
-               (m->payload_size+511)/512+3u+CATALOG_RESERVE)return mutation_done(f,m,TIKU_MFS_SPACE);
+            if(room(f)<(m->payload_size+511)/512+3u+CATALOG_RESERVE)return mutation_done(f,m,TIKU_MFS_SPACE);
         }
         if(f->sequence==UINT64_MAX||names_version==UINT64_MAX)return mutation_done(f,m,TIKU_MFS_LIMIT);
         if(f->recovered||f->journal==TIKU_MFS_JOURNAL){
@@ -2230,9 +2245,7 @@ int tiku_mfs_mutation_step(tiku_mfs_t *f,tiku_mfs_mutation_t *m)
 #if TIKU_MEDIA_DIRECTORIES_ENABLE
         if(m->tree)m->tree_started=1;
         if(m->copy&&!m->copy_ready){
-            unsigned left=f->tail%TIKU_MFS_SEGMENT?TIKU_MFS_SEGMENT-(unsigned)(f->tail%TIKU_MFS_SEGMENT):0;
-            if((uint64_t)f->free_segments*TIKU_MFS_SEGMENT+left<
-               (m->object.length+511)/512+3u+CATALOG_RESERVE)return mutation_done(f,m,TIKU_MFS_SPACE);
+            if(room(f)<(m->object.length+511)/512+3u+CATALOG_RESERVE)return mutation_done(f,m,TIKU_MFS_SPACE);
             memcpy(m->copy_digest,m->object.digest,32);
             m->directory=m->object.policy==TIKU_MFS_DIRECTORY;
             m->payload=m->copy_buffer;m->payload_size=(uint32_t)m->object.length;m->payload_at=0;
@@ -2416,6 +2429,8 @@ int tiku_mfs_mutation_step(tiku_mfs_t *f,tiku_mfs_mutation_t *m)
             if(!m->tree_count)return mutation_done(f,m,TIKU_MFS_NOENT);
             if(m->copy&&UINT64_MAX-f->next_id<m->tree_count)return mutation_done(f,m,TIKU_MFS_LIMIT);
             if(!m->remove&&!strcmp(m->tree_source,m->tree_target))return mutation_done(f,m,0);
+            /* The last object's metadata may come from the reserve. */
+            if(m->copy&&room(f)<m->copy_sectors-3u+CATALOG_RESERVE)return mutation_done(f,m,TIKU_MFS_SPACE);
             m->tree=2;m->id=m->tree_id;m->scanned=m->prefix_at=0;
             memcpy(m->source,m->tree_source,64);memcpy(m->target,m->tree_target,64);
             if(m->tree_id){mutation_seek(m,f->ids,CATALOG_IDS,m->id,NULL,0);m->phase=MUT_ID;}
