@@ -117,7 +117,11 @@ static void bt_help(void)
 #if (TIKU_BT_LINK_UPDATE + 0)
 #if (TIKU_BT_EXTENDED + 0)
     SHELL_PRINTF("bt advertise-ext <name> 1m|coded [1m|2m|coded]\n");
-    SHELL_PRINTF("bt advset [N stop | N name [1m|coded [1m|2m|coded]]]\n");
+    SHELL_PRINTF("bt advset [N stop | N name [1m|coded [1m|2m|coded]] [long] [scan]]\n");
+#if (TIKU_BT_PERIODIC + 0)
+    SHELL_PRINTF("bt periodic N stop | N data <text> | N <text> [interval_ms] [1m|coded [1m|2m|coded]]\n");
+    SHELL_PRINTF("bt psync [<scan slot> | stop]\n");
+#endif
     SHELL_PRINTF("bt scan-ext 1m|coded|both [prefix]\n");
     SHELL_PRINTF("bt connect <addr> public|random [1m|coded]\n");
 #endif
@@ -563,11 +567,17 @@ static int parse_u16(const char *s, uint16_t *out)
 }
 
 #if (TIKU_BT_EXTENDED + 0)
-/** @brief Inspect advertising sets or control one independent beacon. */
+/**
+ * @brief Inspect advertising sets or control one independent beacon.
+ *
+ * `long` fills the data to TIKU_BT_EXT_ADV_MAX bytes with the name last;
+ * `scan` makes the set scannable, the data its scan response.
+ */
 static void bt_advset(uint8_t argc, const char *argv[])
 {
     uint16_t set;
-    uint8_t ad[31] = {2U, 1U, 6U}, primary = 1U, secondary = 1U;
+    uint8_t ad[TIKU_BT_EXT_ADV_MAX] = {2U, 1U, 6U}, primary = 1U, secondary = 1U;
+    uint8_t is_long = 0U, scan = 0U, phys = 0U, len = 3U, a;
     unsigned n;
     int rc;
     if (argc == 2U) {
@@ -577,22 +587,127 @@ static void bt_advset(uint8_t argc, const char *argv[])
             SHELL_PRINTF("  %d: %s\n", i, tiku_bt_advertise_set_active((uint8_t)i) ? "active" : "off");
         return;
     }
-    if (argc < 4U || argc > 6U || parse_u16(argv[2], &set) || set >= TIKU_BT_ADV_SET_MAX) {
-        SHELL_PRINTF("usage: bt advset [N stop | N name [1m|coded [1m|2m|coded]]]\n");
+    if (argc < 4U || argc > 8U || parse_u16(argv[2], &set) || set >= TIKU_BT_ADV_SET_MAX) {
+        SHELL_PRINTF("usage: bt advset [N stop | N name [1m|coded [1m|2m|coded]] [long] [scan]]\n");
         return;
     }
-    if (str_eq(argv[3], "stop") && argc == 4U) {
+    if (str_eq(argv[3], "stop")) {
+        if (argc != 4U) {
+            SHELL_PRINTF("usage: bt advset N stop\n");
+            return;
+        }
         rc = tiku_bt_advertise_set_stop((uint8_t)set);
     } else {
-        if (argc >= 5U) primary = bt_phy_arg(argv[4]);
-        secondary = argc == 6U ? bt_phy_arg(argv[5]) : primary;
+        for (a = 4U; a < argc; ++a) {
+            if (str_eq(argv[a], "long")) is_long = 1U;
+            else if (str_eq(argv[a], "scan")) scan = 1U;
+            else if (phys == 0U) { primary = secondary = bt_phy_arg(argv[a]); phys = 1U; }
+            else if (phys == 1U) { secondary = bt_phy_arg(argv[a]); phys = 2U; }
+            else primary = 0U;                 /* a third PHY: refused below */
+        }
         n = 0U;
-        while (argv[3][n] && n < sizeof ad - 5U) ++n;
-        ad[3] = (uint8_t)(n + 1U); ad[4] = 9U;
-        memcpy(ad + 5, argv[3], n);
-        rc = tiku_bt_advertise_set((uint8_t)set, primary, secondary, 100U, ad, (uint8_t)(n + 5U));
+        while (argv[3][n] && n < 26U) ++n;
+        if (is_long) {
+            /* Manufacturer data of company 0xFFFF pads the name to the end. */
+            ad[len] = (uint8_t)(sizeof ad - 6U - n);
+            ad[len + 1U] = 0xFFU; ad[len + 2U] = 0xFFU; ad[len + 3U] = 0xFFU;
+            memset(&ad[len + 4U], 0, sizeof ad - 9U - n);
+            len = (uint8_t)(sizeof ad - 2U - n);
+        }
+        ad[len] = (uint8_t)(n + 1U); ad[len + 1U] = 9U;
+        memcpy(&ad[len + 2U], argv[3], n);
+        len = (uint8_t)(len + 2U + n);
+        rc = scan ? tiku_bt_advertise_set_scannable((uint8_t)set, primary, secondary, 100U, ad, len)
+                  : tiku_bt_advertise_set((uint8_t)set, primary, secondary, 100U, ad, len);
     }
     SHELL_PRINTF("bt: advertising set %u rc=%d\n", (unsigned)set, rc);
+}
+#endif
+
+#if (TIKU_BT_PERIODIC + 0)
+/** @brief Start a periodic train on a set, change its data, or stop it:
+ *         `bt periodic N <text> [interval_ms] [1m|coded [1m|2m|coded]]`,
+ *         `bt periodic N data <text>`, `bt periodic N stop`. */
+static void bt_periodic(uint8_t argc, const char *argv[])
+{
+    uint16_t set, interval = 100U;
+    uint8_t ad[32] = {2U, 1U, 6U}, data[32], primary = 1U, secondary = 1U, phys = 0U, a;
+    unsigned n = 0U;
+    int rc;
+    if (argc < 4U || argc > 7U || parse_u16(argv[2], &set) || set == 0U ||
+        set >= TIKU_BT_ADV_SET_MAX) {
+        SHELL_PRINTF("usage: bt periodic N stop | N data <text> | N <text> [interval_ms] [1m|coded [1m|2m|coded]]\n");
+        return;
+    }
+    if (str_eq(argv[3], "stop")) {
+        if (argc != 4U) {
+            SHELL_PRINTF("usage: bt periodic N stop\n");
+            return;
+        }
+        rc = tiku_bt_periodic_stop((uint8_t)set);
+    } else if (str_eq(argv[3], "data")) {
+        if (argc != 5U) {
+            SHELL_PRINTF("usage: bt periodic N data <text>\n");
+            return;
+        }
+        /* New data for the running train, framed as at its start. */
+        while (argv[4][n] && n < 26U) ++n;
+        data[0] = (uint8_t)(n + 3U); data[1] = 0xFFU; data[2] = 0xFFU; data[3] = 0xFFU;
+        memcpy(&data[4], argv[4], n);
+        rc = tiku_bt_periodic_data((uint8_t)set, data, (uint8_t)(n + 4U));
+    } else {
+        for (a = 4U; a < argc; ++a) {
+            uint16_t ms;
+            if (parse_u16(argv[a], &ms) == 0) interval = ms;
+            else if (phys == 0U) { primary = secondary = bt_phy_arg(argv[a]); phys = 1U; }
+            else if (phys == 1U) { secondary = bt_phy_arg(argv[a]); phys = 2U; }
+            else primary = 0U;                 /* a third PHY: refused below */
+        }
+        /* The set advertises the text as its name; the train carries it as
+         * manufacturer data of company 0xFFFF. */
+        while (argv[3][n] && n < 26U) ++n;
+        ad[3] = (uint8_t)(n + 1U); ad[4] = 9U;
+        memcpy(&ad[5], argv[3], n);
+        data[0] = (uint8_t)(n + 3U); data[1] = 0xFFU; data[2] = 0xFFU; data[3] = 0xFFU;
+        memcpy(&data[4], argv[3], n);
+        rc = tiku_bt_periodic_advertise((uint8_t)set, primary, secondary, interval,
+                                        ad, (uint8_t)(n + 5U), data, (uint8_t)(n + 4U));
+    }
+    SHELL_PRINTF("bt: periodic set %u rc=%d\n", (unsigned)set, rc);
+}
+
+/** @brief Sync to the periodic train of a scan entry, end the sync, or show
+ *         it: `bt psync <slot>`, `bt psync stop`, `bt psync`. */
+static void bt_psync(uint8_t argc, const char *argv[])
+{
+    tiku_bt_periodic_sync_t ps;
+    tiku_bt_scan_entry_t entries[TIKU_BT_SCAN_MAX];
+    uint16_t slot;
+    uint8_t i;
+    int rc;
+    if (argc == 2U) {
+        tiku_bt_periodic_sync_info(&ps);
+        SHELL_PRINTF("bt: periodic sync %s sid=%u phy=%u interval=%u reports=%lu len=%u rssi=%d data=",
+                     ps.state == 2U ? "held" : ps.state == 1U ? "sought" : "none",
+                     (unsigned)ps.sid, (unsigned)ps.phy, (unsigned)ps.interval,
+                     (unsigned long)ps.reports, (unsigned)ps.len, (int)ps.rssi_dbm);
+        for (i = 0U; i < ps.len && i < TIKU_BT_PERIODIC_KEEP; ++i) {
+            SHELL_PRINTF("%c", (ps.data[i] >= 0x20U && ps.data[i] < 0x7FU) ? (char)ps.data[i] : '.');
+        }
+        SHELL_PRINTF("\n");
+        return;
+    }
+    if (str_eq(argv[2], "stop")) {
+        rc = tiku_bt_periodic_sync_stop();
+    } else if (parse_u16(argv[2], &slot) != 0 || slot == 0U ||
+               slot > (uint16_t)tiku_bt_scan_results(entries, TIKU_BT_SCAN_MAX)) {
+        SHELL_PRINTF("usage: bt psync [<scan slot> | stop]\n");
+        return;
+    } else {
+        rc = tiku_bt_periodic_sync(entries[slot - 1U].addr_type, entries[slot - 1U].addr,
+                                   entries[slot - 1U].sid, 4000U);
+    }
+    SHELL_PRINTF("bt: periodic sync rc=%d\n", rc);
 }
 #endif
 
@@ -1604,6 +1719,16 @@ void tiku_shell_cmd_bt(uint8_t argc, const char *argv[])
         bt_status();
         return;
     }
+#if (TIKU_BT_PERIODIC + 0)
+    if (str_eq(argv[1], "periodic")) {
+        bt_periodic(argc, argv);
+        return;
+    }
+    if (str_eq(argv[1], "psync")) {
+        bt_psync(argc, argv);
+        return;
+    }
+#endif
 #if (TIKU_BT_EXTENDED + 0)
     if (str_eq(argv[1], "advset")) {
         bt_advset(argc, argv);

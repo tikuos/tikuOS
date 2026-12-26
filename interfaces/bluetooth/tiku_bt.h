@@ -24,6 +24,8 @@
 #ifndef TIKU_BT_ADV_SET_MAX
 #if defined(PLATFORM_ESP32P4) || defined(PLATFORM_ESP32C6)
 #define TIKU_BT_ADV_SET_MAX 4
+#elif (TIKU_DRV_BLE_FLPR_ENABLE + 0)
+#define TIKU_BT_ADV_SET_MAX 2           /* the nRF54L FLPR's sets */
 #else
 #define TIKU_BT_ADV_SET_MAX 1
 #endif
@@ -41,6 +43,12 @@
 #else
 #define TIKU_BT_EXTENDED 0
 #endif
+#endif
+
+/** @brief Periodic advertising and the sync to a periodic train, with the
+ *         extended commands. */
+#ifndef TIKU_BT_PERIODIC
+#define TIKU_BT_PERIODIC (TIKU_BT_EXTENDED + 0)
 #endif
 
 #if (TIKU_BT_EXTENDED + 0)
@@ -66,6 +74,64 @@ int tiku_bt_advertising_sets(void);
  */
 int tiku_bt_advertise_set(uint8_t set, uint8_t primary, uint8_t secondary,
     uint16_t interval_ms, const uint8_t *ad, uint8_t ad_len);
+/**
+ * @brief Start a scannable set 1..N-1: it carries no AD data of its own and
+ *        answers an active scanner with up to 251 bytes of scan response.
+ * @param rsp      The response's AD records
+ * @param rsp_len  Their length, 1 to TIKU_BT_EXT_ADV_MAX
+ * @return Driver status, as tiku_bt_advertise_set()
+ */
+int tiku_bt_advertise_set_scannable(uint8_t set, uint8_t primary, uint8_t secondary,
+    uint16_t interval_ms, const uint8_t *rsp, uint8_t rsp_len);
+#if (TIKU_BT_PERIODIC + 0)
+/** @brief Bytes kept of a periodic train's last report. */
+#define TIKU_BT_PERIODIC_KEEP 32U
+
+/** @brief The periodic sync as tiku_bt_periodic_sync_info() reads it. */
+typedef struct {
+    uint8_t  state;             /**< 0 none, 1 looked for, 2 held */
+    uint8_t  sid;               /**< the train's advertising SID */
+    uint8_t  phy;               /**< 1 for 1M, 2 for 2M, 3 for Coded */
+    int8_t   rssi_dbm;          /**< of the last report */
+    uint16_t interval;          /**< the train's interval, 1.25 ms units */
+    uint16_t len;               /**< bytes in the last report */
+    uint32_t reports;           /**< whole reports since the sync was made */
+    uint8_t  data[TIKU_BT_PERIODIC_KEEP]; /**< the last report's first bytes */
+} tiku_bt_periodic_sync_t;
+
+/**
+ * @brief Start a periodic train on set 1..N-1: the set advertises @p ad,
+ *        not connectable, and sends @p data every @p interval_ms.
+ * @param ad      AD records of the set's own advertising; NULL with length 0
+ * @param data    The train's data, up to TIKU_BT_EXT_ADV_MAX bytes
+ * @return Driver status; a failed step leaves the set off
+ */
+int tiku_bt_periodic_advertise(uint8_t set, uint8_t primary, uint8_t secondary,
+    uint16_t interval_ms, const uint8_t *ad, uint8_t ad_len,
+    const uint8_t *data, uint8_t len);
+/**
+ * @brief Give set @p set's running train new data, up to 248 bytes; the
+ *        train goes on, and receivers in sync see the new data.
+ * @return Driver status; TIKU_DRV_ERR_INVALID with no train on the set
+ */
+int tiku_bt_periodic_data(uint8_t set, const uint8_t *data, uint8_t len);
+/** @brief Stop set @p set's periodic train and the set. */
+int tiku_bt_periodic_stop(uint8_t set);
+/**
+ * @brief Ask for the sync to the train of advertiser @p addr and @p sid; a
+ *        scan on the train's primary PHY has to run for it to be found.
+ * @param addr        The advertiser, MSB first as a scan entry gives it
+ * @param timeout_ms  Without a packet for this long the sync is lost
+ * @return Driver status; TIKU_BT_ERR_BUSY while a sync exists
+ */
+int tiku_bt_periodic_sync(uint8_t addr_type, const uint8_t addr[6], uint8_t sid,
+    uint16_t timeout_ms);
+/** @brief End the sync, looked for or held. */
+int tiku_bt_periodic_sync_stop(void);
+/** @brief Copy the sync's state and last report to @p out. */
+void tiku_bt_periodic_sync_info(tiku_bt_periodic_sync_t *out);
+#endif
+
 /** @brief Stop one set; handle zero selects the GAP advertiser. */
 int tiku_bt_advertise_set_stop(uint8_t set);
 /** @brief Return whether the selected set is active; unknown handles return zero. */
