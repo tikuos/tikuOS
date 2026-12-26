@@ -19,10 +19,16 @@
 #include <stddef.h>
 #include <string.h>
 
-/* Bytes of cell values one move can carry.  The values are copied out before
- * anything is written, because on an in-place part the old image is the live
- * one; a cell that does not fit re-primes. */
-#define MOVE_SNAP_BYTES  1536u
+/* Bytes of values one in-place move copies out.  There the old image is the
+ * live one, so a value that changes place is copied before anything is
+ * written; one past the bound re-primes.  The copy sits on the boot stack,
+ * inside the 32 KB these ports reserve.  A mirror's old image is a separate
+ * copy, which the move reads directly. */
+#if TIKU_DURABLE_IN_PLACE || defined(TIKU_NVM_MEDIA_HOST)
+#define MOVE_SNAP_BYTES  4096u
+#else
+#define MOVE_SNAP_BYTES  1u
+#endif
 
 /** @brief FNV-1a over the entry count and the entries in use. */
 static uint32_t manifest_sum(const tiku_persist_manifest_t *m)
@@ -177,8 +183,7 @@ int tiku_persist_move(const tiku_persist_move_env_t *e)
 {
     tiku_persist_manifest_t cur, old;
     uint8_t  snap[MOVE_SNAP_BYTES];
-    uint16_t from[TIKU_PERSIST_MANIFEST_MAX];   /* snap offset per entry */
-    uint8_t  moving[TIKU_PERSIST_MANIFEST_MAX];
+    const uint8_t *from[TIKU_PERSIST_MANIFEST_MAX]; /* value; NULL: not moving */
     size_t   offs[4], used = 0;
     int      n_offs = 0, have_old, moved = 0, k;
     uint16_t i, saved;
@@ -196,25 +201,28 @@ int tiku_persist_move(const tiku_persist_move_env_t *e)
         return 0;                           /* laid out as recorded */
     }
 
-    /* Copy every movable value out before a single byte is written. */
-    memset(moving, 0, sizeof moving);
+    /* Find every movable value, and copy out those a write could reach,
+     * before a single byte is written. */
+    memset(from, 0, sizeof from);
     have_old = manifest_find(e->old, e->old_len, &old, offs, 4, &n_offs);
     for (i = 0; have_old && i < cur.count; i++) {
         const tiku_persist_where_t *o = manifest_key(&old, cur.at[i].key);
 
         if (o == NULL || o->size != cur.at[i].size ||
-            manifest_key(&cur, cur.at[i].key) == NULL ||
-            used + o->size > sizeof snap) {
+            manifest_key(&cur, cur.at[i].key) == NULL) {
             continue;
         }
         memcpy(&key, e->old + o->gate, sizeof key);
         if (key != cur.at[i].key) {
             continue;                       /* it was never valid there */
         }
-        memcpy(snap + used, e->old + o->data, o->size);
-        from[i]   = (uint16_t)used;
-        moving[i] = 1;
-        used     += o->size;
+        if (e->old != e->live || o->data == cur.at[i].data) {
+            from[i] = e->old + o->data;     /* a mirror's copy, or its place */
+        } else if (used + o->size <= sizeof snap) {
+            memcpy(snap + used, e->old + o->data, o->size);
+            from[i] = snap + used;
+            used   += o->size;
+        }
     }
 
     tiku_atomic_enter();
@@ -234,7 +242,7 @@ int tiku_persist_move(const tiku_persist_move_env_t *e)
      * moving has its gate cleared. */
     for (i = 0; i < cur.count; i++) {
         memcpy(&key, e->live + cur.at[i].gate, sizeof key);
-        if (!moving[i] && key == cur.at[i].key) {
+        if (from[i] == NULL && key == cur.at[i].key) {
             move_word(e->live + cur.at[i].gate, 0u);
         }
     }
@@ -245,16 +253,18 @@ int tiku_persist_move(const tiku_persist_move_env_t *e)
         uint8_t *data = e->live + cur.at[i].data;
         uint8_t *gate = e->live + cur.at[i].gate;
 
-        if (!moving[i]) {
+        if (from[i] == NULL) {
             continue;
         }
         memcpy(&key, gate, sizeof key);
         if (key == cur.at[i].key &&
-            memcmp(data, snap + from[i], cur.at[i].size) == 0) {
+            memcmp(data, from[i], cur.at[i].size) == 0) {
             continue;                       /* already where it belongs */
         }
         move_word(gate, 0u);
-        tiku_mem_arch_nvm_write(data, snap + from[i], cur.at[i].size);
+        if (from[i] != data) {
+            tiku_mem_arch_nvm_write(data, from[i], cur.at[i].size);
+        }
         move_word(gate, cur.at[i].key);     /* commit point, after the value */
         moved++;
     }

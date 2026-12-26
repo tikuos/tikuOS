@@ -1390,9 +1390,11 @@ uint32_t tiku_persist_counter_peek(tiku_persist_counter_t *c);
  * durable image.  With the cell table, the first boot of an image whose layout
  * differs finds the manifest the last image wrote in the durable image as
  * last persisted, and moves each cell whose key and size still match, value
- * first, gate last; every other cell's gate is cleared, so it re-primes.  A
- * missing or damaged manifest resets every unverified cell.  An interrupted
- * move may lose values but never validates one by a leftover gate alone.
+ * first, gate last; every other cell's gate is cleared, so it re-primes.
+ * Where durable data lives in place, the values that change place in one move
+ * may total 4,096 bytes; a cell past that re-primes.  A missing or damaged
+ * manifest resets every unverified cell.  An interrupted move may lose values
+ * but never validates one by a leftover gate alone.
  */
 
 /** @brief Where one cell lives, as offsets into the durable image. */
