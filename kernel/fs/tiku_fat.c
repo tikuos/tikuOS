@@ -137,7 +137,7 @@ tiku_fat_err_t tiku_fat_mount(tiku_fat_t *fs, tiku_fat_read_fn read, void *ctx)
     uint8_t sec[TIKU_FAT_SECTOR];
     tiku_fat_err_t rc;
     unsigned i;
-    int wrong_width;
+    int wrong_width, unread = 0;
 
     if (fs == NULL || read == NULL) { return TIKU_FAT_ERR_ARG; }
     fs->read = read;
@@ -167,13 +167,20 @@ tiku_fat_err_t tiku_fat_mount(tiku_fat_t *fs, tiku_fat_read_fn read, void *ctx)
         uint8_t  part[TIKU_FAT_SECTOR];
 
         if (type == 0u || start == 0u || count == 0u) { continue; }
-        if (read(start, 1u, part, ctx) != 0) { continue; }
+        if (read(start, 1u, part, ctx) != 0) {
+            /* A partition entry's first byte is 0x00 or 0x80; anything else
+             * is boot code, whose "partition" may lie past the device. */
+            if ((e[0] & 0x7Fu) == 0u) { unread = 1; }
+            continue;
+        }
         rc = bpb_parse(fs, part, start);
         if (rc == TIKU_FAT_OK) { return rc; }
         if (rc == TIKU_FAT_ERR_NOT_FAT32) { wrong_width = 1; }
     }
-    /* A FAT of the wrong width anywhere on the device returns
+    /* The volume may be in the partition that could not be read.  Otherwise a
+     * FAT of the wrong width anywhere on the device returns
      * TIKU_FAT_ERR_NOT_FAT32, whichever candidate was parsed last. */
+    if (unread) { return TIKU_FAT_ERR_IO; }
     return wrong_width ? TIKU_FAT_ERR_NOT_FAT32 : TIKU_FAT_ERR_NOFS;
 }
 
@@ -181,7 +188,13 @@ tiku_fat_err_t tiku_fat_mount(tiku_fat_t *fs, tiku_fat_read_fn read, void *ctx)
 /* THE FAT                                                                   */
 /*---------------------------------------------------------------------------*/
 
-/** @brief First absolute sector of a data cluster. */
+/** @brief Whether @p clus is one of the volume's data clusters. */
+static int clus_ok(const tiku_fat_t *fs, uint32_t clus)
+{
+    return clus >= 2u && clus < fs->clusters + 2u;
+}
+
+/** @brief First absolute sector of a data cluster; clus_ok() holds for it. */
 static uint32_t clus_lba(const tiku_fat_t *fs, uint32_t clus)
 {
     return fs->data_lba + ((clus - 2u) * fs->sec_per_clus);
@@ -199,9 +212,7 @@ static tiku_fat_err_t fat_next(tiku_fat_t *fs, uint32_t clus, uint32_t *next)
     uint8_t sec[TIKU_FAT_SECTOR];
     uint32_t off, lba, v;
 
-    if (clus < 2u || clus >= fs->clusters + 2u) {
-        return TIKU_FAT_ERR_CORRUPT;
-    }
+    if (!clus_ok(fs, clus)) { return TIKU_FAT_ERR_CORRUPT; }
     off = clus * 4u;
     lba = fs->fat_lba + (off / fs->bytes_per_sec);
     if (fs->read(lba, 1u, sec, fs->ctx) != 0) { return TIKU_FAT_ERR_IO; }
@@ -209,7 +220,7 @@ static tiku_fat_err_t fat_next(tiku_fat_t *fs, uint32_t clus, uint32_t *next)
     v = rd32(&sec[off % fs->bytes_per_sec]) & CLUS_MASK;
     if (v >= CLUS_EOC_MIN) { *next = 0u; return TIKU_FAT_OK; }  /* end     */
     if (v == CLUS_FREE || v == CLUS_BAD) { return TIKU_FAT_ERR_CORRUPT; }
-    if (v < 2u || v >= fs->clusters + 2u) { return TIKU_FAT_ERR_CORRUPT; }
+    if (!clus_ok(fs, v)) { return TIKU_FAT_ERR_CORRUPT; }
     *next = v;
     return TIKU_FAT_OK;
 }
@@ -262,10 +273,10 @@ static void lfn_chars(const uint8_t *e, char *dst)
 }
 
 /** @brief Point @p dir at the first entry of the directory at @p clus. */
-static tiku_fat_err_t dir_start(tiku_fat_t *fs, uint32_t clus,
+static tiku_fat_err_t dir_start(const tiku_fat_t *fs, uint32_t clus,
                                 tiku_fat_dir_t *dir)
 {
-    (void)fs;
+    if (!clus_ok(fs, clus)) { return TIKU_FAT_ERR_CORRUPT; }
     dir->clus        = clus;
     dir->sec_in_clus = 0u;
     dir->ent_in_sec  = 0u;
@@ -423,6 +434,7 @@ static tiku_fat_err_t path_walk(tiku_fat_t *fs, const char *path,
         unsigned len = 0u;
         tiku_fat_dir_t dir;
         tiku_fat_dirent_t e;
+        tiku_fat_err_t rc;
         int found = 0;
 
         while (p[len] != '\0' && p[len] != '/') { len++; }
@@ -434,9 +446,10 @@ static tiku_fat_err_t path_walk(tiku_fat_t *fs, const char *path,
 
         if (!out->is_dir) { return TIKU_FAT_ERR_NOTDIR; }
 
-        dir_start(fs, clus, &dir);
+        rc = dir_start(fs, clus, &dir);
+        if (rc != TIKU_FAT_OK) { return rc; }
         for (;;) {
-            tiku_fat_err_t rc = tiku_fat_readdir(fs, &dir, &e);
+            rc = tiku_fat_readdir(fs, &dir, &e);
             if (rc == TIKU_FAT_ERR_NOENT) { break; }
             if (rc != TIKU_FAT_OK)        { return rc; }
             if (name_eq(seg, e.name, len)) { found = 1; break; }
@@ -474,6 +487,10 @@ tiku_fat_err_t tiku_fat_open(tiku_fat_t *fs, const char *path,
     rc = path_walk(fs, path, &e);
     if (rc != TIKU_FAT_OK) { return rc; }
     if (e.is_dir)          { return TIKU_FAT_ERR_NOTDIR; }
+    /* An empty file has no cluster, and its entry says 0. */
+    if (e.size != 0u && !clus_ok(fs, e.first_clus)) {
+        return TIKU_FAT_ERR_CORRUPT;
+    }
 
     f->first_clus = e.first_clus;
     f->size       = e.size;
@@ -595,7 +612,7 @@ tiku_fat_err_t tiku_fat_verify(tiku_fat_t *fs, tiku_fat_file_t *f)
     if (f->size == 0u)           { return TIKU_FAT_OK; }
 
     per_clus = (uint32_t)fs->sec_per_clus * fs->bytes_per_sec;
-    want     = (f->size + per_clus - 1u) / per_clus;
+    want     = (f->size - 1u) / per_clus + 1u;
     clus     = f->first_clus;
 
     for (;;) {
@@ -621,7 +638,7 @@ tiku_fat_err_t tiku_fat_runs(tiku_fat_t *fs, tiku_fat_file_t *f,
     if (f->size == 0u) { return TIKU_FAT_OK; }
 
     per_clus  = fs->sec_per_clus;
-    left      = (f->size + fs->bytes_per_sec - 1u) / fs->bytes_per_sec;
+    left      = (f->size - 1u) / fs->bytes_per_sec + 1u;
     clus      = f->first_clus;
     run_start = clus;
     run_len   = 0u;
@@ -652,5 +669,5 @@ tiku_fat_err_t tiku_fat_runs(tiku_fat_t *fs, tiku_fat_file_t *f,
         if (next == 0u) { break; }
         clus = next;
     }
-    return TIKU_FAT_OK;
+    return left == 0u ? TIKU_FAT_OK : TIKU_FAT_ERR_CORRUPT;  /* too short  */
 }

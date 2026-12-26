@@ -114,7 +114,11 @@ typedef struct {
  *
  * Accepts a whole-device filesystem or an MBR-partitioned one.  The FAT width
  * comes from the cluster count, and the boot sector's type label, which the
- * spec calls informational, is ignored.  FAT12/16 is TIKU_FAT_ERR_NOT_FAT32.
+ * spec calls informational, is ignored.
+ *
+ * @return TIKU_FAT_OK; TIKU_FAT_ERR_NOT_FAT32 for FAT12/16; TIKU_FAT_ERR_IO
+ *         when no volume mounts and sector 0 or a partition's first sector
+ *         could not be read; another TIKU_FAT_ERR_* for a volume refused
  */
 tiku_fat_err_t tiku_fat_mount(tiku_fat_t *fs, tiku_fat_read_fn read,
                               void *ctx);
@@ -133,7 +137,12 @@ tiku_fat_err_t tiku_fat_opendir(tiku_fat_t *fs, const char *path,
 tiku_fat_err_t tiku_fat_readdir(tiku_fat_t *fs, tiku_fat_dir_t *dir,
                                 tiku_fat_dirent_t *out);
 
-/** @brief Resolve @p path to a file (not a directory). */
+/**
+ * @brief Resolve @p path to a file (not a directory).
+ *
+ * TIKU_FAT_ERR_CORRUPT when the file has bytes and its first cluster lies
+ * outside the volume; the rest of the chain is not read here.
+ */
 tiku_fat_err_t tiku_fat_open(tiku_fat_t *fs, const char *path,
                              tiku_fat_file_t *f);
 
@@ -154,6 +163,10 @@ tiku_fat_err_t tiku_fat_seek(tiku_fat_t *fs, tiku_fat_file_t *f,
  * A run is a span of consecutive clusters, which a caller can hand to the
  * block layer as one transfer.  @p cb is called with an absolute LBA and a
  * sector count, and may stop the walk by returning non-zero.
+ *
+ * @return TIKU_FAT_OK, also when @p cb stopped the walk; TIKU_FAT_ERR_CORRUPT
+ *         for a chain that ends before the file's size, after its runs have
+ *         been reported; TIKU_FAT_ERR_IO for a FAT sector that does not read
  */
 tiku_fat_err_t tiku_fat_runs(tiku_fat_t *fs, tiku_fat_file_t *f,
                              int (*cb)(uint32_t lba, uint32_t nsec, void *ctx),
