@@ -51,7 +51,9 @@ int tiku_db_board_extent(uint32_t *off, uint32_t *len);
 /**
  * @brief Layout hook: live tables in the extent at region offset @p off.
  *
- * @return The count; 0 when the extent holds no store
+ * @return The count, tables with a damaged entry included; 0 when the extent
+ *         holds no store; at least 1 when it holds one whose header fails its
+ *         check or names another medium
  */
 int tiku_db_board_live(void *ctx, size_t off, size_t len);
 

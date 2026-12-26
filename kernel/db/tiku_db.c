@@ -808,9 +808,45 @@ int tiku_db_next(tiku_db_cursor_t *cur, tiku_db_row_t *row)
     return 0;
 }
 
+/**
+ * @brief Set @p out's sum and mean from the total hi * 2^32 + lo.
+ *
+ * The total is wider than int64_t, which a handful of 64-bit times passes;
+ * the mean always fits.
+ */
+static void agg_finish(tiku_db_agg_t *out, int64_t hi, uint64_t lo)
+{
+    uint64_t mag, quot, rest;
+    int neg;
+
+    if (out->count == 0u) {
+        return;
+    }
+    hi += (int64_t)(lo >> 32);
+    lo &= 0xFFFFFFFFu;
+    out->sum = hi > INT32_MAX ? INT64_MAX
+             : hi < INT32_MIN ? INT64_MIN
+             : hi * ((int64_t)1 << 32) + (int64_t)lo;
+
+    /* Divide the magnitude, then restore the sign. */
+    neg = hi < 0;
+    mag = (uint64_t)hi;
+    if (neg) {
+        mag = ~mag + (lo == 0u);
+        lo = (0u - lo) & 0xFFFFFFFFu;
+    }
+    quot = mag / out->count;
+    rest = mag % out->count;
+    quot = (quot << 32) + ((rest << 32) | lo) / out->count;
+    out->mean = !neg ? (int64_t)quot
+              : quot == 0u ? 0 : -(int64_t)(quot - 1u) - 1;
+}
+
 int tiku_db_agg(tiku_db_cursor_t *cur, uint8_t col, tiku_db_agg_t *out)
 {
     tiku_db_row_t row;
+    int64_t hi = 0;
+    uint64_t lo = 0;
     int rc;
 
     if (cur == NULL || cur->db == NULL || out == NULL) {
@@ -829,13 +865,15 @@ int tiku_db_agg(tiku_db_cursor_t *cur, uint8_t col, tiku_db_agg_t *out)
         if (out->count == 0u || v > out->max) {
             out->max = v;
         }
-        out->sum += v;
+        /* v is high * 2^32 + low, low from 0 to 2^32 - 1. */
+        hi += (v - (int64_t)(uint32_t)v) / ((int64_t)1 << 32);
+        lo += (uint32_t)v;
         out->count++;
     }
     if (rc < 0) {
         return rc;
     }
-    out->mean = out->count ? out->sum / (int64_t)out->count : 0;
+    agg_finish(out, hi, lo);
     return TIKU_DB_OK;
 }
 

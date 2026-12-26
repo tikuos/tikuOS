@@ -208,8 +208,8 @@ typedef struct {
     uint32_t count;
     int64_t  min;
     int64_t  max;
-    int64_t  sum;
-    int64_t  mean;      /**< sum / count; 0 when count is 0                   */
+    int64_t  sum;       /**< INT64_MAX or INT64_MIN when the total is past it */
+    int64_t  mean;      /**< the total / count, toward 0; 0 when count is 0   */
 } tiku_db_agg_t;
 
 /** @brief What a table has done and how long it has left. */
@@ -262,7 +262,8 @@ uint32_t tiku_db_identity(const tiku_db_t *db);
  *
  * Reads the header and the table entries only.
  *
- * @param tables  Receives the count
+ * @param tables  Receives the count, entries that fail their check included;
+ *                0 when the header is refused
  * @return TIKU_DB_OK, TIKU_DB_ERR_INVAL, TIKU_DB_ERR_NOSTORE,
  *         TIKU_DB_ERR_MEDIA or TIKU_DB_ERR_CORRUPT
  */

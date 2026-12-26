@@ -100,13 +100,18 @@ int tiku_db_board_live(void *ctx, size_t off, size_t len)
 {
     tiku_nvm_backend_t be;
     uint8_t n = 0;
+    int rc;
 
     (void)ctx;
-    if (!bind(&be, off, len) ||
-        tiku_db_probe(&be, tiku_nvm_media(), &n) != TIKU_DB_OK) {
+    if (!bind(&be, off, len)) {
         return 0;
     }
-    return n;
+    rc = tiku_db_probe(&be, tiku_nvm_media(), &n);
+    if (rc == TIKU_DB_ERR_NOSTORE || rc == TIKU_DB_ERR_INVAL) {
+        return 0;
+    }
+    /* A store this build cannot read may hold tables. */
+    return (rc != TIKU_DB_OK && n == 0u) ? 1 : n;
 }
 
 int tiku_db_board_carve(void *ctx, size_t off, size_t len)

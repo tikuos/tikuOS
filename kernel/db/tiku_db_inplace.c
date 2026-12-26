@@ -338,6 +338,7 @@ int tiku_db_probe(const tiku_nvm_backend_t *be, const tiku_db_media_t *m,
     uint32_t v;
     uint16_t v16;
     uint8_t i, n = 0;
+    int rc = TIKU_DB_OK;
 
     if (be == NULL || be->base == NULL || m == NULL || tables == NULL ||
         !media_ok(m) || be->size < TDB_DYN_OFF + 64u) {
@@ -366,13 +367,13 @@ int tiku_db_probe(const tiku_nvm_backend_t *be, const tiku_db_media_t *m,
         if (v == TDB_TABLE_LIVE) {
             memcpy(&v, e + TDB_T_CHECK, sizeof v);
             if (fnv(e + 4u, TDB_TENT_BYTES - 8u) != v) {
-                return TIKU_DB_ERR_CORRUPT;
+                rc = TIKU_DB_ERR_CORRUPT;
             }
             n++;
         }
     }
     *tables = n;
-    return TIKU_DB_OK;
+    return rc;
 }
 
 /*---------------------------------------------------------------------------*/
