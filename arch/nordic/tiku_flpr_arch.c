@@ -238,8 +238,8 @@ int tiku_flpr_arch_busy(void)
      * tiku_flpr_arch_beacon() bounds only by overflow; a connection
      * advertise (up to 4000 channel attempts) and the hold that follows a
      * CONNECT_IND (conn_state 1, until the link ends) do not advance it. */
-    if (flpr_beacon_posted || (flpr_conn_posted & 0x80u) != 0u) {
-        return 1;                               /* a beacon, or the scanner */
+    if (flpr_beacon_posted || (flpr_conn_posted & 0xF0u) != 0u) {
+        return 1;                       /* a beacon, a set, or the scanner */
     }
     for (i = 0u; i < TIKU_FLPR_LINKS; i++) {
         st = TIKU_FLPR_SHARED->link[i].conn_state;
@@ -1483,8 +1483,9 @@ void tiku_flpr_arch_conn_rx_drop(void)
 /* The scanner's bit in flpr_conn_posted, above the links'. */
 #define FLPR_POSTED_SCAN  0x80u
 
-int tiku_flpr_arch_scan(uint8_t phys)
+int tiku_flpr_arch_scan(uint8_t mode, const uint8_t *scana)
 {
+    uint8_t  phys = (uint8_t)(mode & 0x05u);
     uint32_t spin;
 
     if (!tiku_flpr_arch_running()) {
@@ -1497,8 +1498,16 @@ int tiku_flpr_arch_scan(uint8_t phys)
         }
         flpr_radio_ns(1);
         flpr_conn_posted |= FLPR_POSTED_SCAN;
+        if ((mode & TIKU_FLPR_SCAN_ACTIVE) != 0u &&
+            scana != (const uint8_t *)0) {
+            for (spin = 0u; spin < 6u; spin++) {
+                TIKU_FLPR_SHARED->scan_addr[spin] = scana[spin];
+            }
+        } else {
+            mode = phys;                        /* passive */
+        }
     }
-    TIKU_FLPR_SHARED->scan_req = phys;
+    TIKU_FLPR_SHARED->scan_req = (phys != 0u) ? mode : 0u;
     flpr_cmd_go(TIKU_FLPR_CMD_SCAN);
     if (phys == 0u) {
         /* Off the radio before it is taken back. */
@@ -1558,31 +1567,153 @@ void tiku_flpr_arch_conn_stop(void)
 /* Extended advertising for the next conn_start: the kind (0 legacy) with
  * its PHYs, secondary channel and ADI, taken by that call. */
 static uint8_t  flpr_ext_kind, flpr_ext_pri, flpr_ext_sec, flpr_ext_ch;
-static uint16_t flpr_ext_adi;
+static uint16_t flpr_ext_adi, flpr_ext_at;
 
-int tiku_flpr_arch_conn_start_ext(const uint8_t *pdu, uint32_t len,
-                                  const uint8_t *addr, uint8_t connectable,
+int tiku_flpr_arch_conn_start_ext(uint16_t at, const uint8_t *addr,
                                   uint8_t pri_phy, uint8_t sec_phy,
                                   uint8_t aux_ch, uint16_t adi)
 {
-    uint32_t i;
-
-    if (!tiku_flpr_arch_running() || len > TIKU_FLPR_DLE_BUF_SIZE ||
+    if (!tiku_flpr_arch_running() || at >= TIKU_FLPR_POOL_BYTES ||
         aux_ch > 36u) {
         return -1;
     }
-    /* The caller starts a set only with no advertiser's job running, so
-     * nothing reads the page's PDU while it is written. */
-    flpr_cmd_wait();
-    for (i = 0u; i < len; i++) {
-        TIKU_FLPR_SHARED->ext_pdu[i] = pdu[i];
-    }
-    flpr_ext_kind = connectable ? 2u : 1u;
+    flpr_ext_kind = 2u;
     flpr_ext_pri = pri_phy;
     flpr_ext_sec = sec_phy;
     flpr_ext_ch = aux_ch;
     flpr_ext_adi = adi;
-    return tiku_flpr_arch_conn_start(pdu, 0u, (const uint8_t *)0, 0u, addr);
+    flpr_ext_at = at;
+    return tiku_flpr_arch_conn_start((const uint8_t *)0, 0u,
+                                     (const uint8_t *)0, 0u, addr);
+}
+
+uint8_t *tiku_flpr_arch_pool(void)
+{
+    return (uint8_t *)TIKU_FLPR_SHARED->pool;
+}
+
+/* A set's bit in flpr_conn_posted, between the links' and the scanner's. */
+#define FLPR_POSTED_SET(i)  ((uint8_t)(0x10u << (i)))
+
+int tiku_flpr_arch_set(uint8_t set, const tiku_flpr_set_t *in)
+{
+    volatile tiku_flpr_set_t *to;
+    const uint8_t *src = (const uint8_t *)in;
+    uint32_t i, spin;
+
+    if (!tiku_flpr_arch_running() || set >= TIKU_FLPR_SETS ||
+        in == (const tiku_flpr_set_t *)0) {
+        return -1;
+    }
+    to = &TIKU_FLPR_SHARED->set[set];
+    flpr_cmd_wait();
+    if (in->kind != 0u) {
+        flpr_radio_ns(1);
+        flpr_conn_posted |= FLPR_POSTED_SET(set);
+    }
+    for (i = 0u; i < sizeof *in; i++) {
+        ((volatile uint8_t *)to)[i] = src[i];
+    }
+    TIKU_FLPR_SHARED->cmd_link = set;
+    __asm__ volatile ("dsb 0xF" ::: "memory");
+    TIKU_FLPR_SHARED->cmd = TIKU_FLPR_CMD_SET;
+    __asm__ volatile ("dsb 0xF" ::: "memory");
+    flpr_nap_end();
+    NRF_VPR00_NS->TASKS_TRIGGER[TIKU_FLPR_WAKE_TASK] = 1u;
+    if (in->kind == 0u) {
+        /* Off the radio before it is taken back. */
+        for (spin = 0u; spin < 4000000u &&
+                        (TIKU_FLPR_SHARED->cmd != 0u ||
+                         (TIKU_FLPR_SHARED->set_on & (1u << set)) != 0u);
+             spin++) {
+            if ((spin & 0x3FFFu) == 0u) {
+                tiku_watchdog_kick();
+            }
+        }
+        flpr_conn_posted &= (uint8_t)~FLPR_POSTED_SET(set);
+        if (flpr_conn_posted == 0u) {
+            flpr_radio_ns(0);
+        }
+    }
+    return 0;
+}
+
+int tiku_flpr_arch_pool_hold(uint8_t on)
+{
+    uint32_t spin, want = (on != 0u) ? 1u : 0u;
+
+    if (!tiku_flpr_arch_running()) {
+        return -1;
+    }
+    flpr_cmd_wait();
+    TIKU_FLPR_SHARED->pool_hold = want;
+    flpr_cmd_go(TIKU_FLPR_CMD_HOLD);
+    for (spin = 0u; spin < 4000000u &&
+                    (TIKU_FLPR_SHARED->cmd != 0u ||
+                     TIKU_FLPR_SHARED->pool_held != want); spin++) {
+        if ((spin & 0x3FFFu) == 0u) {
+            tiku_watchdog_kick();
+        }
+    }
+    return (TIKU_FLPR_SHARED->pool_held == want) ? 0 : -1;
+}
+
+uint32_t tiku_flpr_arch_set_events(uint8_t set)
+{
+    return (set < TIKU_FLPR_SETS) ? TIKU_FLPR_SHARED->set_tx[set] : 0u;
+}
+
+/* The sync's bit in flpr_conn_posted, between the sets' and the scanner's. */
+#define FLPR_POSTED_SYNC  0x40u
+
+int tiku_flpr_arch_sync(const tiku_flpr_sync_t *req)
+{
+    const uint8_t *src = (const uint8_t *)req;
+    uint32_t i, spin;
+
+    if (!tiku_flpr_arch_running() || req == (const tiku_flpr_sync_t *)0) {
+        return -1;
+    }
+    flpr_cmd_wait();
+    if (req->seek != 0u) {
+        flpr_radio_ns(1);
+        flpr_conn_posted |= FLPR_POSTED_SYNC;
+    }
+    for (i = 0u; i < sizeof *req; i++) {
+        ((volatile uint8_t *)&TIKU_FLPR_SHARED->sync_req)[i] = src[i];
+    }
+    flpr_cmd_go(TIKU_FLPR_CMD_SYNC);
+    if (req->seek == 0u) {
+        /* Off the radio before it is taken back. */
+        for (spin = 0u; spin < 4000000u &&
+                        (TIKU_FLPR_SHARED->cmd != 0u ||
+                         TIKU_FLPR_SHARED->sync_state != TIKU_FLPR_SYNC_OFF);
+             spin++) {
+            if ((spin & 0x3FFFu) == 0u) {
+                tiku_watchdog_kick();
+            }
+        }
+        flpr_conn_posted &= (uint8_t)~FLPR_POSTED_SYNC;
+        if (flpr_conn_posted == 0u) {
+            flpr_radio_ns(0);
+        }
+    }
+    return 0;
+}
+
+uint8_t tiku_flpr_arch_sync_state(uint8_t *phy, uint16_t *interval,
+                                  uint8_t *sca)
+{
+    if (phy != (uint8_t *)0) {
+        *phy = TIKU_FLPR_SHARED->sync_phy;
+    }
+    if (interval != (uint16_t *)0) {
+        *interval = TIKU_FLPR_SHARED->sync_interval;
+    }
+    if (sca != (uint8_t *)0) {
+        *sca = TIKU_FLPR_SHARED->sync_sca;
+    }
+    return (uint8_t)TIKU_FLPR_SHARED->sync_state;
 }
 
 int tiku_flpr_arch_conn_start(const uint8_t *adv, uint32_t adv_len,
@@ -1621,6 +1752,7 @@ int tiku_flpr_arch_conn_start(const uint8_t *adv, uint32_t adv_len,
     in->sec_phy = flpr_ext_sec;
     in->aux_ch = flpr_ext_ch;
     in->adi = flpr_ext_adi;
+    in->ext_at = flpr_ext_at;
     flpr_ext_kind = 0u;
     flpr_cmd_go(TIKU_FLPR_CMD_CONN_ADV);
     flpr_conn_posted |= (uint8_t)(1u << flpr_sel);

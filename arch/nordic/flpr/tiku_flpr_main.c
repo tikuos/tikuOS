@@ -139,10 +139,11 @@ static void flpr_beacon_burst(void)
     }
 }
 
-/* RX probe target.  The M33 sets RXADDRESSES, BASE0 and the packet format
- * while the RADIO is secure; the probe writes only FREQUENCY, DATAWHITE,
- * PACKETPTR, SHORTS and the RX task. */
-static uint8_t rxprobe_buf[TIKU_FLPR_DLE_BUF_SIZE] __attribute__((aligned(4)));
+/* RX DMA target, the RX probe's too: it must hold [S0][LEN][S1] +
+ * PCNF1.MAXLEN (TIKU_FLPR_DLE_MAX_OCTETS) bytes.  The DMA writes up to MAXLEN on any
+ * address match, CRC-valid or not, so a smaller buffer is overrun into the
+ * next .bss object. */
+static uint8_t conn_rx[TIKU_FLPR_DLE_BUF_SIZE] __attribute__((aligned(4)));
 
 /**
  * @brief Listen on advertising channel 37 for 1500 short RX windows and
@@ -163,7 +164,7 @@ static void flpr_rxprobe(tiku_flpr_shared_t *sh)
     /* Shorts: READY_START, ADDRESS_RSSISTART, RXREADY_START and
      * PHYEND_DISABLE.  Each window polls up to 40000 times. */
     for (attempt = 0u; attempt < 1500u; attempt++) {
-        r->PACKETPTR = (uint32_t)rxprobe_buf;
+        r->PACKETPTR = (uint32_t)conn_rx;
         r->SHORTS = (1u << 0) | (1u << 4) | (1u << 18) | (1u << 19);
         r->EVENTS_DISABLED = 0u;
         r->EVENTS_ADDRESS  = 0u;
@@ -195,7 +196,7 @@ static void flpr_rxprobe(tiku_flpr_shared_t *sh)
                 for (i = 0u; i < 200u; i++) {
                 }
                 for (i = 0u; i < 15u; i++) {
-                    sh->rx_first[i] = rxprobe_buf[i];
+                    sh->rx_first[i] = conn_rx[i];
                 }
                 sh->rx_first_len = 15u;
                 got_first = 1u;
@@ -220,12 +221,6 @@ static void flpr_rxprobe(tiku_flpr_shared_t *sh)
 static uint8_t conn_adv[48] __attribute__((aligned(4)));
 /* The SCAN_RSP answering a SCAN_REQ: the ADV_IND payload under PDU type 4. */
 static uint8_t conn_rsp[48] __attribute__((aligned(4)));
-/* RX DMA target: it must hold [S0][LEN][S1] + PCNF1.MAXLEN
- * (TIKU_FLPR_DLE_MAX_OCTETS) bytes.  The DMA writes up to MAXLEN on any
- * address match, CRC-valid or not, so a smaller buffer is overrun into the
- * next .bss object. */
-static uint8_t conn_rx[TIKU_FLPR_DLE_BUF_SIZE] __attribute__((aligned(4)));
-
 /* --- Link-layer helpers (the same logic as tiku_radio_arch.c) --- */
 
 /** @brief BLE data-channel index -> RADIO FREQUENCY register value. */
@@ -1388,6 +1383,13 @@ static uint8_t conn_wait(volatile uint32_t *ev, uint32_t n)
     return 0u;
 }
 
+/** @brief Stop the RADIO, and wait until it is off. */
+static void flpr_radio_off(void)
+{
+    NRF_RADIO_NS->TASKS_DISABLE = 1u;
+    (void)conn_wait(&NRF_RADIO_NS->EVENTS_DISABLED, 8000u);
+}
+
 static uint8_t conn_datrx2[TIKU_FLPR_DLE_BUF_SIZE] __attribute__((aligned(4)));
 
 /** @brief Take a new packet's payload from @p b: decrypted when the link
@@ -1492,8 +1494,7 @@ static uint8_t conn_more(tiku_flpr_shared_t *sh, uint32_t limit,
         r->TASKS_RXEN = 1u;
         if (prev != (uint8_t *)0) {
             if (conn_take(prev, sh)) {
-                r->TASKS_DISABLE = 1u;
-                (void)conn_wait(&r->EVENTS_DISABLED, 8000u);
+                flpr_radio_off();
                 return 1u;
             }
             prev = (uint8_t *)0;
@@ -1509,8 +1510,7 @@ static uint8_t conn_more(tiku_flpr_shared_t *sh, uint32_t limit,
         }
         got = (uint8_t)(r->EVENTS_ADDRESS != 0u);
         if (!got) {
-            r->TASKS_DISABLE = 1u;              /* the peer ended the event  */
-            (void)conn_wait(&r->EVENTS_DISABLED, 8000u);
+            flpr_radio_off();              /* the peer ended the event  */
             break;
         }
         (void)conn_wait(&r->EVENTS_PHYEND, CONN_PKT_SPINS);
@@ -1616,9 +1616,54 @@ static uint32_t fll_event_end(uint32_t next)
     return next;
 }
 /* The job under way, one at a time: 0 none, 1 advertising, 2 initiating;
- * its slot; and the TIMER10 time of the advertiser's next event. */
+ * and its slot. */
 static uint8_t  job_kind, job_slot;
-static uint32_t adv_next;
+
+/* An advertiser between its events, the job's or a set's: the ADV_EXT_IND
+ * it sends on the primaries; the TIMER10 ticks an event takes at most and
+ * the TIMER10 time of the next; its advDelay generator and the host's gap;
+ * its AUX_ADV_IND and AUX_SCAN_RSP in the pool; its kind
+ * (tiku_flpr_conn_t's ext, 0 off), PHYs and secondary channel; and the
+ * AdvA it answers for. */
+struct fadv {
+    uint8_t  extpdu[12];
+    uint32_t span, next, lcg, gap_us;
+    const volatile uint8_t *pdu, *rsp;
+    /* A set's periodic train: the TIMER10 ticks of its interval (0 none)
+     * and the start of its next AUX_SYNC_IND; its access address and CRC
+     * init; that PDU in the pool; and its event counter. */
+    uint32_t per_ticks, per_next, per_aa, per_crcinit;
+    const volatile uint8_t *per_pdu;
+    uint16_t per_ctr;
+    uint8_t  ext, pri, sec, aux_ch;
+    uint8_t  addr[6];
+};
+
+/* The periodic sync: its TIKU_FLPR_SYNC_ state; the train it looks for;
+ * and once found its PHY, channel map, event counter, access address, CRC
+ * init, interval in TIMER10 ticks, the start of its next AUX_SYNC_IND with
+ * the ticks that start may be late by, the last one taken, the ticks
+ * without one that lose it, and both clocks' accuracy in ppm. */
+static struct {
+    uint8_t  on, phy, sid, atype;
+    uint8_t  addr[6], chm[5];
+    uint16_t ctr;
+    uint32_t aa, crcinit, ticks, next, unit, last, timeout, ppm;
+} psy;
+static struct fadv fadv_ctx[TIKU_FLPR_SETS + 1u];
+/* The job's advertiser, behind the sets'; and the one worked on. */
+#define FADV_JOB    (&fadv_ctx[TIKU_FLPR_SETS])
+static struct fadv *fa = FADV_JOB;
+#define adv_extpdu  (fa->extpdu)
+#define adv_span    (fa->span)
+#define adv_next    (fa->next)
+#define adv_lcg     (fa->lcg)
+#define adv_gap_us  (fa->gap_us)
+#define adv_ext     (fa->ext)
+#define adv_pri     (fa->pri)
+#define adv_sec     (fa->sec)
+#define adv_aux_ch  (fa->aux_ch)
+#define adv_addr    (fa->addr)
 
 /** @brief Work on link @p i from here on. */
 static void fll_use(tiku_flpr_shared_t *sh, uint8_t i)
@@ -1666,16 +1711,22 @@ static void fll_radio_adv(NRF_RADIO_Type *r)
     r->CRCINIT = 0x00555555u;                    /* advertising CRC init     */
 }
 
+/** @brief Set the RADIO for access address @p aa with CRC init
+ *         @p crcinit, on @p phy. */
+static void fll_radio_aa(NRF_RADIO_Type *r, uint32_t aa, uint32_t crcinit,
+                         uint32_t phy)
+{
+    r->BASE0   = aa << 8;                        /* BALEN=3: base in top 3 B */
+    r->PREFIX0 = (aa >> 24) & 0xFFu;
+    r->CRCINIT = crcinit & 0x00FFFFFFu;
+    fll_radio_phy(r, phy);
+}
+
 /** @brief Set the RADIO for the link in use: its access address, CRC init
  *         and PHY. */
 static void fll_radio_link(NRF_RADIO_Type *r)
 {
-    uint32_t aa = ls->conn_aa;
-
-    r->BASE0   = aa << 8;                        /* BALEN=3: base in top 3 B */
-    r->PREFIX0 = (aa >> 24) & 0xFFu;
-    r->CRCINIT = ls->conn_crcinit & 0x00FFFFFFu;
-    fll_radio_phy(r, ls->conn_phy);
+    fll_radio_aa(r, ls->conn_aa, ls->conn_crcinit, ls->conn_phy);
 }
 
 /**
@@ -1694,7 +1745,12 @@ static uint32_t flpr_nap_all(tiku_flpr_shared_t *sh, uint32_t target)
             fll_links[i].h_last -= base;
             fll_links[i].h_t0 -= base;
         }
-        adv_next -= base;
+        for (i = 0u; i <= TIKU_FLPR_SETS; i++) {
+            fadv_ctx[i].next -= base;
+            fadv_ctx[i].per_next -= base;
+        }
+        psy.next -= base;
+        psy.last -= base;
     }
     return base;
 }
@@ -2126,8 +2182,7 @@ static uint8_t flpr_link_event(tiku_flpr_shared_t *sh)
                 (void)conn_wait(&r->EVENTS_READY, 20000u);
             }
             if (fll_stopped(sh)) {
-                r->TASKS_DISABLE = 1u;
-                (void)conn_wait(&r->EVENTS_DISABLED, 8000u);
+                flpr_radio_off();
                 break;
             }
             (void)conn_wait(&r->EVENTS_DISABLED,
@@ -2157,8 +2212,7 @@ static uint8_t flpr_link_event(tiku_flpr_shared_t *sh)
                                 CONN_PKT_SPINS);
                 t_end = t->CC[3];                /* the answer's end       */
             }
-            r->TASKS_DISABLE = 1u;
-            (void)conn_wait(&r->EVENTS_DISABLED, 8000u);
+            flpr_radio_off();
             r->EVENTS_DISABLED = 0u;
             __asm__ volatile ("fence iorw, iorw" ::: "memory");
             newdata = 0u;
@@ -2284,8 +2338,7 @@ static uint8_t flpr_link_event(tiku_flpr_shared_t *sh)
             }
         }
         if (!got) {
-            r->TASKS_DISABLE = 1u;
-            (void)conn_wait(&r->EVENTS_DISABLED, 8000u);
+            flpr_radio_off();
             /* Missed: keep the schedule (the central hops on regardless),
              * and the transmit window's uncertainty until a first catch. */
             ls->conn_misses = ls->conn_misses + 1u;
@@ -2440,8 +2493,7 @@ static void flpr_link_end(void)
 {
     NRF_RADIO_Type *r = NRF_RADIO_NS;
 
-    r->TASKS_DISABLE = 1u;
-    (void)conn_wait(&r->EVENTS_DISABLED, 8000u);
+    flpr_radio_off();
     /* The advertising configuration again: the next owner of the radio, a
      * beacon of the M33's among them, inherits what a link set. */
     fll_radio_adv(r);
@@ -2589,18 +2641,10 @@ static void flpr_adv_take_link(uint32_t t_end)
                   ((conn_rx[0] & 0x80u) ? 0x02u : 0x00u));
 }
 
-/* The advertiser between its events: the AdvA it answers for, the channel
- * and attempt it is at, its advDelay generator and the host's gap. */
-static uint8_t  adv_addr[6], adv_chan;
-static uint32_t adv_lcg, adv_gap_us, adv_attempt;
-
-/* Extended advertising: the job's kind (tiku_flpr_conn_t's ext), its PHYs
- * and secondary channel, and the ADV_EXT_IND it sends on the primaries. */
-static uint8_t adv_ext, adv_pri, adv_sec, adv_aux_ch;
-static uint8_t adv_extpdu[12] __attribute__((aligned(4)));
-/* TIMER10 ticks an advertising event takes at most: it gives way to a link
- * event due sooner after its start. */
-static uint32_t adv_span;
+/* The job's legacy advertiser between its events: the channel and the
+ * attempt it is at. */
+static uint8_t  adv_chan;
+static uint32_t adv_attempt;
 
 /** @brief Microseconds on air of a PDU with @p len payload octets on
  *         @p phy: 0 1M, 1 2M, 2 Coded S8. */
@@ -2610,13 +2654,164 @@ static uint32_t flpr_air_us(uint32_t phy, uint32_t len)
                        : (phy == 1u) ? 4u * (len + 11u) : 8u * (len + 10u);
 }
 
+/** @brief Hand the RADIO's next reception conn_rx, the events of the last
+ *         cleared; the packet's end disables the radio. */
+static void flpr_rx_arm(void)
+{
+    NRF_RADIO_Type *r = NRF_RADIO_NS;
+
+    r->SHORTS = (1u << 0) | (1u << 19) | (1u << 4);
+    r->PACKETPTR = (uint32_t)conn_rx;
+    r->EVENTS_ADDRESS  = 0u;
+    r->EVENTS_PHYEND   = 0u;
+    r->EVENTS_DISABLED = 0u;
+    r->EVENTS_CRCOK    = 0u;
+    (void)r->EVENTS_DISABLED;
+}
+
 /**
- * @brief One extended advertising event: ADV_EXT_IND on 37, 38 and 39, each
- *        with the offset to the one AUX_ADV_IND that follows on the
- *        secondary channel, every start timed by COMPARE[0].
+ * @brief Where a field of the extended header of the PDU at @p b is.
+ * @param b     The PDU as the RADIO holds it: S0, LENGTH, the S1 slot, then
+ *              the payload
+ * @param want  The field's flag bit: 0 AdvA, 1 TargetA, 3 ADI, 4 AuxPtr,
+ *              5 SyncInfo
+ * @return Its index in @p b, or 0 when the header has none
+ */
+static uint8_t flpr_ext_at(const volatile uint8_t *b, uint8_t want)
+{
+    static const uint8_t size[7] = { 6u, 6u, 1u, 2u, 3u, 18u, 1u };
+    uint8_t hl = (uint8_t)(b[3] & 0x3Fu), at = 5u, k;
+
+    if (b[1] < 2u || hl == 0u || hl >= b[1]) {
+        return 0u;
+    }
+    for (k = 0u; k < 7u; k++) {
+        if ((b[4] & (uint8_t)(1u << k)) != 0u) {
+            if (k == want) {
+                return ((uint8_t)(at + size[k]) <= (uint8_t)(4u + hl)) ? at
+                                                                      : 0u;
+            }
+            at = (uint8_t)(at + size[k]);
+        }
+    }
+    return 0u;
+}
+#define flpr_ext_field(want)  flpr_ext_at(conn_rx, (want))
+
+/** @brief The offset an AuxPtr at @p a names, in microseconds. */
+static uint32_t flpr_aux_off_us(const volatile uint8_t *a)
+{
+    return ((uint32_t)a[1] | (((uint32_t)a[2] & 0x1Fu) << 8)) *
+           (((a[0] & 0x80u) != 0u) ? 300u : 30u);
+}
+
+/**
+ * @brief Send the PDU at @p p when COMPARE[0] fires TXEN, under the
+ *        RADIO's @p shorts.
+ * @return 1 once the packet is under way; 0 when TXEN had not come 1 ms
+ *         after the compare's time
+ */
+static uint8_t flpr_tx_at(const volatile uint8_t *p, uint32_t shorts)
+{
+    NRF_RADIO_Type *r = NRF_RADIO_NS;
+    NRF_DPPIC_Type *d = NRF_DPPIC10_NS;
+
+    r->SHORTS = shorts;
+    r->PACKETPTR = (uint32_t)(uintptr_t)p;
+    r->EVENTS_READY = 0u;
+    r->EVENTS_DISABLED = 0u;
+    (void)r->EVENTS_DISABLED;
+    d->CHENSET = (1u << FLPR_DPPI_CH_TXEN);
+    while (r->EVENTS_READY == 0u &&
+           (int32_t)(t10_now() - NRF_TIMER10_NS->CC[0]) <
+               (int32_t)(1000u * T10_PER_US)) {
+    }
+    d->CHENCLR = (1u << FLPR_DPPI_CH_TXEN);
+    return (uint8_t)(r->EVENTS_READY != 0u);
+}
+
+/** @brief Microseconds from the start of the PDU at @p p, on @p phy, to
+ *         the end of the last AUX_CHAIN_IND behind it. */
+static uint32_t flpr_chain_us(const volatile uint8_t *p, uint32_t phy)
+{
+    uint32_t us = 0u;
+    uint8_t  ap;
+
+    while ((ap = flpr_ext_at(p, 4u)) != 0u) {
+        us += flpr_aux_off_us(&p[ap]) + 10u;
+        p += 3u + p[1];
+    }
+    return us + flpr_air_us(phy, p[1]);
+}
+
+/**
+ * @brief Send the AUX_CHAIN_INDs behind the PDU at @p p, whose start
+ *        COMPARE[0] timed: each on the channel its AuxPtr names, 10 us
+ *        into the unit of that offset.
+ */
+static void flpr_chain_tx(const volatile uint8_t *p)
+{
+    NRF_RADIO_Type *r = NRF_RADIO_NS;
+    NRF_TIMER_Type *t = NRF_TIMER10_NS;
+    uint8_t ap, ch;
+
+    while ((ap = flpr_ext_at(p, 4u)) != 0u) {
+        ch = (uint8_t)(p[ap] & 0x3Fu);
+        t->CC[0] += (flpr_aux_off_us(&p[ap]) + 10u) * T10_PER_US;
+        t->EVENTS_COMPARE[0] = 0u;
+        p += 3u + p[1];
+        r->FREQUENCY = flpr_data_freq(ch);
+        r->DATAWHITE = 0x00890000u | (0x40u | ch);
+        if ((int32_t)(t->CC[0] - t10_now()) <= 0 ||
+            !flpr_tx_at(p, (1u << 0) | (1u << 19))) {
+            return;                             /* behind: the chain is cut */
+        }
+        (void)conn_wait(&r->EVENTS_DISABLED, CONN_PKT_SPINS);
+    }
+}
+
+/**
+ * @brief Set up the advertiser in use for extended advertising, its kind,
+ *        PHYs, channel and PDUs taken: the ADV_EXT_IND with @p adi and the
+ *        ticks an event takes.
+ */
+static void flpr_adv_ext_setup(uint16_t adi)
+{
+    /* To the end of the AUX_ADV_IND's chain; for a connectable set the
+     * request and the answer, for a scannable one the request and the
+     * response's chain, with their two T_IFS; 1 ms to spare. */
+    adv_span = ((adv_pri == 2u) ? 7240u : 2410u) + 1000u +
+               flpr_chain_us(fa->pdu, adv_sec);
+    if (adv_ext == 2u) {
+        adv_span += 300u + flpr_air_us(adv_sec, 34u) +
+                    flpr_air_us(adv_sec, 14u);
+    } else if (adv_ext == 3u) {
+        adv_span += 300u + flpr_air_us(adv_sec, 12u) +
+                    flpr_chain_us(fa->rsp, adv_sec);
+    }
+    adv_span *= T10_PER_US;
+    /* ADV_EXT_IND: extended header 6 with the set's AdvMode, ADI and an
+     * AuxPtr whose offset each packet fills in. */
+    adv_extpdu[0] = 0x07u;
+    adv_extpdu[1] = 7u;
+    adv_extpdu[3] = (uint8_t)(6u | ((adv_ext == 2u) ? 0x40u : 0x00u) |
+                              ((adv_ext == 3u) ? 0x80u : 0x00u));
+    adv_extpdu[2] = adv_extpdu[3];
+    adv_extpdu[4] = 0x18u;
+    adv_extpdu[5] = (uint8_t)adi;
+    adv_extpdu[6] = (uint8_t)(adi >> 8);
+    adv_extpdu[7] = adv_aux_ch;
+}
+
+/**
+ * @brief One extended advertising event of the advertiser in use:
+ *        ADV_EXT_IND on 37, 38 and 39, each with the offset to the
+ *        AUX_ADV_IND that follows on the secondary channel, every start
+ *        timed by COMPARE[0]; then the AUX_CHAIN_INDs behind it.
  *
- * A connectable set then listens for an AUX_CONNECT_REQ to its AdvA and
- * answers AUX_CONNECT_RSP.
+ * A connectable set listens for an AUX_CONNECT_REQ to its AdvA and answers
+ * AUX_CONNECT_RSP.  A scannable set listens for an AUX_SCAN_REQ and answers
+ * with its AUX_SCAN_RSP and that PDU's chain.
  *
  * @return 1 when a link was asked for and taken into the conn_* fields
  */
@@ -2624,7 +2819,6 @@ static uint8_t flpr_adv_ext_event(tiku_flpr_shared_t *sh)
 {
     NRF_RADIO_Type *r = NRF_RADIO_NS;
     NRF_TIMER_Type *t = NRF_TIMER10_NS;
-    NRF_DPPIC_Type *d = NRF_DPPIC10_NS;
     /* Microseconds, in the AuxPtr's 30 us units: from one ADV_EXT_IND's
      * start to the next, and from the first to the AUX_ADV_IND. */
     uint32_t gap = (adv_pri == 2u) ? 2010u : 600u;
@@ -2632,10 +2826,47 @@ static uint8_t flpr_adv_ext_event(tiku_flpr_shared_t *sh)
     uint32_t t0 = t10_now() + 400u * T10_PER_US, t_end, win, i;
     uint8_t  k;
 
+    k = (uint8_t)((fa->per_ticks != 0u) ? flpr_ext_at(fa->pdu, 5u) : 0u);
+    if (k != 0u) {
+        /* SyncInfo: from this AUX_ADV_IND's start to the train's first
+         * AUX_SYNC_IND 300 us or more after its end, in 30 us units or
+         * 300 us ones, those less 2.4576 s when over it; and that event's
+         * counter.  0 where the field cannot say it. */
+        volatile uint8_t *si = (volatile uint8_t *)&fa->pdu[k];
+        uint32_t at = t0 + (aux + 10u) * T10_PER_US, pn = fa->per_next;
+        uint32_t ctr = fa->per_ctr, unit = 0u;
+
+        while ((int32_t)(pn - at) <
+               (int32_t)((flpr_air_us(adv_sec, fa->pdu[1]) + 300u)
+                         * T10_PER_US)) {
+            pn += fa->per_ticks;
+            ctr++;
+        }
+        i = (pn - at) / T10_PER_US;
+        if (i < 245760u) {
+            i /= 30u;
+        } else {
+            unit = 0x20u;
+            if (i >= 2457600u) {
+                i -= 2457600u;
+                unit = 0x60u;
+            }
+            i /= 300u;
+            if (i > 8191u) {
+                i = 0u;
+            }
+        }
+        si[0] = (uint8_t)i;
+        si[1] = (uint8_t)((i >> 8) | unit);
+        si[16] = (uint8_t)ctr;
+        si[17] = (uint8_t)(ctr >> 8);
+    }
     fll_radio_phy(r, adv_pri);
     for (k = 0u; k < 4u; k++) {
         /* The AUX_ADV_IND starts 10 us into the unit its offsets name. */
         uint32_t at = (k < 3u) ? k * gap : aux + 10u;
+        const volatile uint8_t *p = adv_extpdu;
+        uint32_t shorts = (1u << 0) | (1u << 19);
 
         if (k < 3u) {
             uint32_t off = (aux - k * gap) / 30u;
@@ -2644,62 +2875,48 @@ static uint8_t flpr_adv_ext_event(tiku_flpr_shared_t *sh)
             adv_extpdu[9] = (uint8_t)((off >> 8) | ((uint32_t)adv_sec << 5));
             r->FREQUENCY = beacon_freq[k];
             r->DATAWHITE = 0x00890000u | (0x40u | beacon_widx[k]);
-            r->PACKETPTR = (uint32_t)adv_extpdu;
-            r->SHORTS = (1u << 0) | (1u << 19);
         } else {
             fll_radio_phy(r, adv_sec);
             r->FREQUENCY = flpr_data_freq(adv_aux_ch);
             r->DATAWHITE = 0x00890000u | (0x40u | adv_aux_ch);
-            r->PACKETPTR = (uint32_t)(uintptr_t)sh->ext_pdu;
-            /* A connectable set turns to RX at the packet's end. */
-            r->SHORTS = (adv_ext == 2u)
-                ? ((1u << 0) | (1u << 19) | (1u << 3) | (1u << 4))
-                : ((1u << 0) | (1u << 19));
+            p = fa->pdu;
+            /* A set that takes a request turns to RX at the packet's
+             * end. */
+            if (adv_ext != 1u) {
+                shorts |= (1u << 3) | (1u << 4);
+            }
         }
         t->CC[0] = t0 + at * T10_PER_US - CONN_TX_RAMP_TICKS;
         t->EVENTS_COMPARE[0] = 0u;
-        r->EVENTS_READY = 0u;
-        r->EVENTS_DISABLED = 0u;
-        (void)r->EVENTS_DISABLED;
-        if ((int32_t)(t->CC[0] - t10_now()) <= 0) {
+        if ((int32_t)(t->CC[0] - t10_now()) <= 0 || !flpr_tx_at(p, shorts)) {
             return 0u;                          /* behind: the event is cut */
-        }
-        d->CHENSET = (1u << FLPR_DPPI_CH_TXEN);
-        while (r->EVENTS_READY == 0u &&
-               (int32_t)(t10_now() - t->CC[0]) < (int32_t)(1000u * T10_PER_US)) {
-        }
-        d->CHENCLR = (1u << FLPR_DPPI_CH_TXEN);
-        if (r->EVENTS_READY == 0u) {
-            return 0u;
         }
         (void)conn_wait(&r->EVENTS_DISABLED, CONN_PKT_SPINS);
     }
-    sh->adv_tx++;
-    if (adv_ext != 2u) {
+    if (fa == FADV_JOB) {
+        sh->adv_tx++;
+    } else {
+        sh->set_tx[fa - fadv_ctx]++;
+    }
+    if (adv_ext == 1u) {
+        flpr_chain_tx(fa->pdu);
         return 0u;
     }
     /* The RX leg: a request's access address is in by T_IFS and the PHY's
      * preamble and address, with 110 us to spare. */
-    r->SHORTS = (1u << 0) | (1u << 19) | (1u << 4);
-    r->PACKETPTR = (uint32_t)conn_rx;
-    r->EVENTS_PHYEND   = 0u;
-    r->EVENTS_DISABLED = 0u;
-    r->EVENTS_CRCOK    = 0u;
-    r->EVENTS_ADDRESS  = 0u;
-    (void)r->EVENTS_PHYEND;
+    flpr_rx_arm();
     t_end = t->CC[3];
     win = (150u + conn_aa_us(adv_sec) + 110u) * T10_PER_US;
     while (r->EVENTS_ADDRESS == 0u && (uint32_t)(t10_now() - t_end) < win) {
     }
-    /* An AUX_CONNECT_REQ ends within its 34 octets' time of ADDRESS; a
-     * longer packet is not waited out. */
+    /* An AUX_CONNECT_REQ ends within its 34 octets' time of ADDRESS, an
+     * AUX_SCAN_REQ sooner; a longer packet is not waited out. */
     win = t10_now() + (flpr_air_us(adv_sec, 34u) + 200u) * T10_PER_US;
     while (r->EVENTS_ADDRESS != 0u && r->EVENTS_PHYEND == 0u &&
            (int32_t)(t10_now() - win) < 0) {
     }
     if (r->EVENTS_PHYEND == 0u) {
-        r->TASKS_DISABLE = 1u;
-        (void)conn_wait(&r->EVENTS_DISABLED, 8000u);
+        flpr_radio_off();
         return 0u;
     }
     /* The answer would go T_IFS after this packet's end. */
@@ -2708,28 +2925,31 @@ static uint8_t flpr_adv_ext_event(tiku_flpr_shared_t *sh)
     t->EVENTS_COMPARE[0] = 0u;
     (void)conn_wait(&r->EVENTS_DISABLED, 8000u);
     __asm__ volatile ("fence iorw, iorw" ::: "memory");
-    if (r->EVENTS_CRCOK == 0u || (conn_rx[0] & 0x0Fu) != 0x05u ||
-        conn_rx[1] != 34u) {
+    if (r->EVENTS_CRCOK == 0u ||
+        (conn_rx[0] & 0x0Fu) != ((adv_ext == 3u) ? 0x03u : 0x05u) ||
+        conn_rx[1] != ((adv_ext == 3u) ? 12u : 34u)) {
         return 0u;
     }
     for (i = 0u; i < 6u; i++) {
         if (conn_rx[9u + i] != adv_addr[i]) {
             return 0u;
         }
+    }
+    if (adv_ext == 3u) {
+        if (flpr_tx_at(fa->rsp, (1u << 0) | (1u << 19))) {
+            sh->adv_scanrsp++;
+            (void)conn_wait(&r->EVENTS_DISABLED, CONN_PKT_SPINS);
+            flpr_chain_tx(fa->rsp);
+        }
+        return 0u;
+    }
+    for (i = 0u; i < 6u; i++) {
         conn_rsp[11u + i] = conn_rx[3u + i];    /* TargetA: the InitA      */
     }
     /* AUX_CONNECT_RSP, RxAdd the initiator's address type. */
     conn_rsp[0] = (uint8_t)((conn_rsp[0] & 0x4Fu) |
                             ((conn_rx[0] & 0x40u) ? 0x80u : 0x00u));
-    r->SHORTS = (1u << 0) | (1u << 19);
-    r->PACKETPTR = (uint32_t)conn_rsp;
-    r->EVENTS_READY = 0u;
-    r->EVENTS_DISABLED = 0u;
-    (void)r->EVENTS_DISABLED;
-    d->CHENSET = (1u << FLPR_DPPI_CH_TXEN);
-    (void)conn_wait(&r->EVENTS_READY, 20000u);
-    d->CHENCLR = (1u << FLPR_DPPI_CH_TXEN);
-    if (r->EVENTS_READY == 0u) {
+    if (!flpr_tx_at(conn_rsp, (1u << 0) | (1u << 19))) {
         return 0u;                              /* TXEN never came         */
     }
     (void)conn_wait(&r->EVENTS_DISABLED, CONN_PKT_SPINS);
@@ -2801,27 +3021,11 @@ static uint8_t flpr_adv_step(tiku_flpr_shared_t *sh, uint8_t begin)
         adv_aux_ch = in->aux_ch;
         adv_span = 5000u * T10_PER_US;
         if (adv_ext != 0u) {
-            /* To the AUX_ADV_IND's end, and for a connectable set the
-             * request and the answer with their two T_IFS; 1 ms to spare. */
-            adv_span = ((adv_pri == 2u) ? 7240u : 2410u) + 1000u +
-                       flpr_air_us(adv_sec, sh->ext_pdu[1]);
-            if (adv_ext == 2u) {
-                adv_span += 300u + flpr_air_us(adv_sec, 34u) +
-                            flpr_air_us(adv_sec, 14u);
-            }
-            adv_span *= T10_PER_US;
-            /* ADV_EXT_IND: extended header 6 with the set's AdvMode, ADI
-             * and an AuxPtr whose offset each packet fills in; and the
-             * AUX_CONNECT_RSP, extended header 13 with AdvA and TargetA. */
-            adv_extpdu[0] = 0x07u;
-            adv_extpdu[1] = 7u;
-            adv_extpdu[3] = (uint8_t)(6u | ((adv_ext == 2u) ? 0x40u : 0x00u));
-            adv_extpdu[2] = adv_extpdu[3];
-            adv_extpdu[4] = 0x18u;
-            adv_extpdu[5] = (uint8_t)in->adi;
-            adv_extpdu[6] = (uint8_t)(in->adi >> 8);
-            adv_extpdu[7] = adv_aux_ch;
-            conn_rsp[0] = (uint8_t)(0x08u | (sh->ext_pdu[0] & 0x40u));
+            fa->pdu = &sh->pool[in->ext_at % TIKU_FLPR_POOL_BYTES];
+            flpr_adv_ext_setup(in->adi);
+            /* The AUX_CONNECT_RSP: extended header 13 with AdvA and
+             * TargetA. */
+            conn_rsp[0] = (uint8_t)(0x08u | (fa->pdu[0] & 0x40u));
             conn_rsp[1] = 14u;
             conn_rsp[2] = 0x0Du;
             conn_rsp[3] = 0x0Du;
@@ -3038,109 +3242,186 @@ static inline uint32_t flpr_cycles(void)
 static uint8_t  lis_turn, lis_phys, lis_ptype, lis_otype;
 static uint8_t  lis_peer[6], lis_own[6];
 static uint32_t lis_t0, lis_span;
-/* The scanner's PHYs, in the same bits; 0 while it is off. */
-static uint8_t  scan_phys;
+/* The scanner's PHYs, in the same bits; 0 while it is off.  An active
+ * scan's request with its ScanA, and its backoff (Core Vol 6 Part B
+ * 4.4.3.2): scannable adverts to pass over before the next request, the
+ * most that count is drawn from, and the run of responses that came (above
+ * 0) or did not. */
+static uint8_t  scan_phys, scan_active;
+static uint8_t  scan_reqpdu[16] __attribute__((aligned(4)));
+static uint16_t scan_bo_count = 1u, scan_bo_limit = 1u;
+static int8_t   scan_bo_run;
+static uint32_t scan_lcg = 1u;
 
 /**
  * @brief Hand the advertising PDU in conn_rx to the M33 as a scan report,
  *        when f2a is free: its payload, with f2a_link 0xFF and f2a_llid the
- *        header's first octet, @p pri << 8, @p sec << 10 and the RSSI's
- *        magnitude << 16.
+ *        header's first octet, @p pri << 8, @p sec << 10, @p flags and the
+ *        RSSI's magnitude << 16.
+ *
+ * A response, a chained PDU or one of the periodic train waits up to 150 us
+ * for the report before it to be taken.
+ *
  * @param sec  The secondary PHY it came on, or 3 for a primary channel
+ * @return 1 when the report was handed over
  */
-static void flpr_scan_report(tiku_flpr_shared_t *sh, uint32_t pri,
-                             uint32_t sec)
+static uint8_t flpr_scan_report(tiku_flpr_shared_t *sh, uint32_t pri,
+                                uint32_t sec, uint32_t flags)
 {
     uint32_t i, n = conn_rx[1];
 
+    if ((flags & (TIKU_FLPR_REP_RSP | TIKU_FLPR_REP_CHAIN |
+                  TIKU_FLPR_REP_SYNC)) != 0u) {
+        uint32_t dead = t10_now() + 150u * T10_PER_US;
+
+        while (sh->f2a_ack != sh->f2a_seq &&
+               (int32_t)(t10_now() - dead) < 0) {
+        }
+    }
     if (sh->f2a_ack != sh->f2a_seq) {
-        return;                                 /* the last one waits      */
+        return 0u;                              /* the last one waits      */
     }
     for (i = 0u; i < n; i++) {
         sh->f2a_buf[i] = conn_rx[3u + i];
     }
     sh->f2a_len = n;
     sh->f2a_link = 0xFFu;
-    sh->f2a_llid = (uint32_t)conn_rx[0] | (pri << 8) | (sec << 10) |
+    sh->f2a_llid = (uint32_t)conn_rx[0] | (pri << 8) | (sec << 10) | flags |
                    ((NRF_RADIO_NS->RSSISAMPLE & 0x7Fu) << 16);
     sh->f2a_seq = sh->f2a_seq + 1u;
     flpr_doorbell_to_app();
+    return 1u;
 }
 
-/**
- * @brief Where a field of the extended header of the PDU in conn_rx is.
- * @param want  Its flag's bit: 0 AdvA, 1 TargetA, 3 ADI, 4 AuxPtr
- * @return Its index in conn_rx, or 0 when the header has none
- */
-static uint8_t flpr_ext_field(uint8_t want)
+/** @brief The scan backoff after a request whose response came (@p got)
+ *         or did not: two alike in a row halve or double the limit, 1 to
+ *         256, and the next count is drawn from 1 to the limit. */
+static void flpr_scan_backoff(uint8_t got)
 {
-    static const uint8_t size[7] = { 6u, 6u, 1u, 2u, 3u, 18u, 1u };
-    uint8_t hl = (uint8_t)(conn_rx[3] & 0x3Fu), at = 5u, b;
-
-    if (conn_rx[1] < 2u || hl == 0u || hl >= conn_rx[1]) {
-        return 0u;
-    }
-    for (b = 0u; b < 7u; b++) {
-        if ((conn_rx[4] & (uint8_t)(1u << b)) != 0u) {
-            if (b == want) {
-                return ((uint8_t)(at + size[b]) <= (uint8_t)(4u + hl)) ? at
-                                                                      : 0u;
-            }
-            at = (uint8_t)(at + size[b]);
+    if (got) {
+        scan_bo_run = (int8_t)((scan_bo_run > 0) ? 2 : 1);
+        if (scan_bo_run == 2 && scan_bo_limit > 1u) {
+            scan_bo_limit >>= 1;
+        }
+    } else {
+        scan_bo_run = (int8_t)((scan_bo_run < 0) ? -2 : -1);
+        if (scan_bo_run == -2 && scan_bo_limit < 256u) {
+            scan_bo_limit <<= 1;
         }
     }
-    return 0u;
+    if (scan_bo_run == 2 || scan_bo_run == -2) {
+        scan_bo_run = 0;
+    }
+    scan_lcg = scan_lcg * 1103515245u + 12345u;
+    scan_bo_count = (uint16_t)(1u + ((scan_lcg >> 16) & (scan_bo_limit - 1u)));
 }
 
 /**
- * @brief Follow the AuxPtr of the ADV_EXT_IND in conn_rx, heard on PHY
- *        @p pri, to its AUX_ADV_IND before TIMER10 reads @p until.
+ * @brief Answer the scannable advert in conn_rx, its AdvA at @p at, with a
+ *        scan request at COMPARE[0], and take the response into conn_rx.
  *
- * The scanner reports the AUX_ADV_IND.  The initiator answers its peer's
- * connectable one with AUX_CONNECT_REQ, the CONNECT_IND's octets, and
- * takes the AUX_CONNECT_RSP.
+ * The advert is reported while the request goes out.  The request waits
+ * its turn in the backoff.
  *
- * @return 1 when the initiator's link is made
+ * @param phy  The PHY of the exchange: 0 1M, 1 2M, 2 Coded
+ * @param sec  The advert's secondary PHY for its report, 3 for none
+ * @return 0 when no request went and the advert is still to report; 1 after
+ *         a request with no response; 2 with the AdvA's response in conn_rx
  */
-static uint8_t flpr_aux_follow(tiku_flpr_shared_t *sh, uint32_t pri,
-                               uint8_t init, uint32_t until)
+static uint8_t flpr_scan_ask(tiku_flpr_shared_t *sh, uint8_t at, uint32_t phy,
+                             uint32_t pri, uint32_t sec)
 {
     NRF_RADIO_Type *r = NRF_RADIO_NS;
     NRF_TIMER_Type *t = NRF_TIMER10_NS;
-    NRF_DPPIC_Type *d = NRF_DPPIC10_NS;
-    uint8_t  ap = flpr_ext_field(4u), ch, i;
-    uint32_t sec, unit, open, dead, t_end;
+    uint32_t dead, t_end;
+    uint8_t  i, ok;
 
-    if (ap == 0u) {
-        if (!init) {
-            flpr_scan_report(sh, pri, 3u);      /* the whole advert        */
-        }
+    if (scan_bo_count > 1u) {
+        scan_bo_count--;
         return 0u;
     }
-    ch = (uint8_t)(conn_rx[ap] & 0x3Fu);
-    unit = ((conn_rx[ap] & 0x80u) != 0u) ? 300u : 30u;
-    sec = (uint32_t)conn_rx[ap + 2u] >> 5;
-    /* The AUX_ADV_IND starts in the unit after its offset from this
-     * packet's start, which ADDRESS dates. */
-    open = t->CC[4] - conn_aa_us(pri) * T10_PER_US +
-           ((uint32_t)conn_rx[ap + 1u] |
-            (((uint32_t)conn_rx[ap + 2u] & 0x1Fu) << 8)) * unit * T10_PER_US;
-    /* Time for the longest AUX_ADV_IND and the exchange after it. */
+    /* RxAdd names the advertiser's address type. */
+    scan_reqpdu[0] = (uint8_t)(0x03u |
+        ((scan_active & TIKU_FLPR_SCAN_RANDOM) ? 0x40u : 0x00u) |
+        ((conn_rx[0] & 0x40u) ? 0x80u : 0x00u));
+    for (i = 0u; i < 6u; i++) {
+        scan_reqpdu[9u + i] = conn_rx[at + i];
+    }
+    if (!flpr_tx_at(scan_reqpdu,
+                    (1u << 0) | (1u << 19) | (1u << 3) | (1u << 4))) {
+        return 0u;                              /* TXEN never came         */
+    }
+    (void)flpr_scan_report(sh, pri, sec, 0u);
+    sh->adv_scanreq++;
+    (void)conn_wait(&r->EVENTS_DISABLED, CONN_PKT_SPINS);
+    t_end = t->CC[3];                           /* the request's end       */
+    flpr_rx_arm();
+    dead = t_end + (150u + conn_aa_us(phy) + 110u) * T10_PER_US;
+    while (r->EVENTS_ADDRESS == 0u && (int32_t)(t10_now() - dead) < 0) {
+    }
+    if (r->EVENTS_ADDRESS == 0u ||
+        !conn_wait(&r->EVENTS_PHYEND, CONN_PKT_SPINS)) {
+        flpr_radio_off();
+        flpr_scan_backoff(0u);
+        return 1u;
+    }
+    (void)conn_wait(&r->EVENTS_DISABLED, 8000u);
+    __asm__ volatile ("fence iorw, iorw" ::: "memory");
+    /* A SCAN_RSP's AdvA leads its payload; an AUX_SCAN_RSP names it in its
+     * extended header. */
+    at = 3u;
+    ok = (uint8_t)(r->EVENTS_CRCOK != 0u && conn_rx[1] >= 6u);
+    if (sec != 3u) {
+        at = flpr_ext_field(0u);
+        ok = (uint8_t)(r->EVENTS_CRCOK != 0u && at != 0u &&
+                       (conn_rx[0] & 0x0Fu) == 0x07u);
+    } else if ((conn_rx[0] & 0x0Fu) != 0x04u) {
+        ok = 0u;
+    }
+    for (i = 0u; ok && i < 6u; i++) {
+        if (conn_rx[at + i] != scan_reqpdu[9u + i]) {
+            ok = 0u;
+        }
+    }
+    flpr_scan_backoff(ok);
+    if (ok) {
+        sh->adv_scanrsp++;
+    }
+    return (uint8_t)(1u + ok);
+}
+
+/**
+ * @brief Receive into conn_rx the PDU the AuxPtr at conn_rx[@p ap] points
+ *        to, when its exchange can end before TIMER10 reads @p until.
+ *
+ * The PDU that holds the AuxPtr came on @p phy, and ADDRESS dated it.
+ * COMPARE[0] is left set for an answer T_IFS after the PDU received.
+ *
+ * @return The PHY the PDU came on, or 0xFF with none, or one with a bad
+ *         CRC
+ */
+static uint32_t flpr_aux_rx(uint8_t ap, uint32_t phy, uint32_t until)
+{
+    NRF_RADIO_Type *r = NRF_RADIO_NS;
+    NRF_TIMER_Type *t = NRF_TIMER10_NS;
+    uint8_t  ch = (uint8_t)(conn_rx[ap] & 0x3Fu);
+    uint32_t unit = ((conn_rx[ap] & 0x80u) != 0u) ? 300u : 30u;
+    uint32_t sec = (uint32_t)conn_rx[ap + 2u] >> 5, open, dead;
+
+    /* It starts in the unit after its offset from the start of the PDU
+     * that points to it. */
+    open = t->CC[4] - conn_aa_us(phy) * T10_PER_US +
+           flpr_aux_off_us(&conn_rx[ap]) * T10_PER_US;
+    /* Time for the longest PDU and the exchange after it. */
     if (ch > 36u || sec > 2u ||
         (int32_t)(until - open) <
             (int32_t)(((sec == 2u) ? 24000u : 4000u) * T10_PER_US)) {
-        return 0u;
+        return 0xFFu;
     }
     fll_radio_phy(r, sec);
     r->FREQUENCY = flpr_data_freq(ch);
     r->DATAWHITE = 0x00890000u | (0x40u | ch);
-    r->SHORTS = (1u << 0) | (1u << 19) | (1u << 4);
-    r->PACKETPTR = (uint32_t)conn_rx;
-    r->EVENTS_ADDRESS  = 0u;
-    r->EVENTS_PHYEND   = 0u;
-    r->EVENTS_DISABLED = 0u;
-    r->EVENTS_CRCOK    = 0u;
-    (void)r->EVENTS_DISABLED;
+    flpr_rx_arm();
     /* RX on 300 us ahead; ADDRESS is in a unit, the PHY's preamble and
      * address and 100 us after the window opens. */
     while ((int32_t)(t10_now() - (open - 300u * T10_PER_US)) < 0) {
@@ -3151,22 +3432,140 @@ static uint8_t flpr_aux_follow(tiku_flpr_shared_t *sh, uint32_t pri,
     }
     if (r->EVENTS_ADDRESS == 0u ||
         !conn_wait(&r->EVENTS_PHYEND, CONN_PKT_SPINS)) {
-        r->TASKS_DISABLE = 1u;
-        (void)conn_wait(&r->EVENTS_DISABLED, 8000u);
-        return 0u;
+        flpr_radio_off();
+        return 0xFFu;
     }
-    /* A request would go T_IFS after this packet's end. */
-    t_end = t->CC[3];
-    t->CC[0] = t_end + adv_txen_ticks - ((sec == 2u) ? 40u : 0u);
+    /* An answer would go T_IFS after this packet's end. */
+    t->CC[0] = t->CC[3] + adv_txen_ticks - ((sec == 2u) ? 40u : 0u);
     t->EVENTS_COMPARE[0] = 0u;
     (void)conn_wait(&r->EVENTS_DISABLED, 8000u);
     __asm__ volatile ("fence iorw, iorw" ::: "memory");
     if (r->EVENTS_CRCOK == 0u || (conn_rx[0] & 0x0Fu) != 0x07u) {
+        return 0xFFu;
+    }
+    return sec;
+}
+
+/**
+ * @brief Take the sync looked for from the AUX_ADV_IND in conn_rx, heard
+ *        on @p phy and dated by ADDRESS: its AdvA, address type and SID
+ *        are the train's, and its SyncInfo gives the next AUX_SYNC_IND.
+ *
+ * The M33 is told once the first AUX_SYNC_IND is in.
+ */
+static void flpr_sync_take(tiku_flpr_shared_t *sh, uint32_t phy)
+{
+    uint8_t  si = flpr_ext_field(5u), aa = flpr_ext_field(0u);
+    uint8_t  ad = flpr_ext_field(3u), i;
+    uint32_t us;
+
+    if (si == 0u || aa == 0u || ad == 0u ||
+        (conn_rx[ad + 1u] >> 4) != psy.sid ||
+        ((conn_rx[0] >> 6) & 1u) != psy.atype) {
+        return;
+    }
+    for (i = 0u; i < 6u; i++) {
+        if (conn_rx[aa + i] != psy.addr[i]) {
+            return;
+        }
+    }
+    us = (uint32_t)conn_rx[si] | (((uint32_t)conn_rx[si + 1u] & 0x1Fu) << 8);
+    psy.ticks = ((uint32_t)conn_rx[si + 2u] |
+                 ((uint32_t)conn_rx[si + 3u] << 8)) * 1250u * T10_PER_US;
+    if (us == 0u || psy.ticks < 7500u * T10_PER_US) {
+        return;                                 /* no offset, no interval  */
+    }
+    /* The AUX_SYNC_IND starts within a unit of its offset from this PDU's
+     * start. */
+    psy.unit = ((conn_rx[si + 1u] & 0x20u) != 0u) ? 300u : 30u;
+    us = us * psy.unit + (((conn_rx[si + 1u] & 0x40u) != 0u) ? 2457600u : 0u);
+    psy.unit *= T10_PER_US;
+    psy.last = NRF_TIMER10_NS->CC[4] - conn_aa_us(phy) * T10_PER_US;
+    psy.next = psy.last + us * T10_PER_US;
+    for (i = 0u; i < 5u; i++) {
+        psy.chm[i] = conn_rx[si + 4u + i];
+    }
+    psy.chm[4] &= 0x1Fu;
+    psy.ppm = fll_sca_table[conn_rx[si + 8u] >> 5] + CONN_SCA_LOCAL;
+    psy.aa = (uint32_t)conn_rx[si + 9u] | ((uint32_t)conn_rx[si + 10u] << 8) |
+             ((uint32_t)conn_rx[si + 11u] << 16) |
+             ((uint32_t)conn_rx[si + 12u] << 24);
+    psy.crcinit = (uint32_t)conn_rx[si + 13u] |
+                  ((uint32_t)conn_rx[si + 14u] << 8) |
+                  ((uint32_t)conn_rx[si + 15u] << 16);
+    psy.ctr = (uint16_t)(conn_rx[si + 16u] | ((uint16_t)conn_rx[si + 17u] << 8));
+    psy.phy = (uint8_t)phy;
+    psy.on = TIKU_FLPR_SYNC_ON;
+    sh->sync_phy = (uint8_t)phy;
+    sh->sync_sca = (uint8_t)(conn_rx[si + 8u] >> 5);
+    sh->sync_interval = (uint16_t)(conn_rx[si + 2u] |
+                                   ((uint16_t)conn_rx[si + 3u] << 8));
+    sh->sync_rx = 0u;
+    sh->sync_miss = 0u;
+}
+
+/**
+ * @brief Follow the AuxPtr of the ADV_EXT_IND in conn_rx, heard on PHY
+ *        @p pri, to its AUX_ADV_IND before TIMER10 reads @p until.
+ *
+ * The scanner reports it, the AUX_SCAN_RSP an active scan draws, and up to
+ * four AUX_CHAIN_INDs behind them.  The initiator answers its peer's
+ * connectable one with AUX_CONNECT_REQ and takes the AUX_CONNECT_RSP.
+ *
+ * @return 1 when the initiator's link is made, or the scanner took the
+ *         periodic sync looked for
+ */
+static uint8_t flpr_aux_follow(tiku_flpr_shared_t *sh, uint32_t pri,
+                               uint8_t init, uint32_t until)
+{
+    NRF_RADIO_Type *r = NRF_RADIO_NS;
+    NRF_TIMER_Type *t = NRF_TIMER10_NS;
+    uint8_t  ap = flpr_ext_field(4u), i;
+    uint32_t sec, dead, t_end;
+
+    if (ap == 0u) {
+        if (!init) {
+            (void)flpr_scan_report(sh, pri, 3u, 0u);    /* the whole advert */
+        }
+        return 0u;
+    }
+    sec = flpr_aux_rx(ap, pri, until);
+    if (sec == 0xFFu) {
         return 0u;
     }
     if (!init) {
-        flpr_scan_report(sh, pri, sec);
-        return 0u;
+        uint32_t flags = 0u;
+        uint8_t  got = 0u, gap, hops = 0u, took = 0u;
+
+        if (psy.on == TIKU_FLPR_SYNC_SEEK) {
+            flpr_sync_take(sh, sec);
+            took = (uint8_t)(psy.on == TIKU_FLPR_SYNC_ON);
+        }
+        /* A scannable one is asked for its response, which carries the
+         * set's SID to its report. */
+        ap = flpr_ext_field(0u);
+        if (scan_active && (conn_rx[3] >> 6) == 2u && ap != 0u) {
+            i = flpr_ext_field(3u);
+            if (i != 0u) {
+                flags = TIKU_FLPR_REP_SID_OK |
+                        ((uint32_t)(conn_rx[i + 1u] >> 4) << 24);
+            }
+            got = flpr_scan_ask(sh, ap, sec, pri, sec);
+            if (got == 1u) {
+                return 0u;                      /* asked, and no response  */
+            }
+            flags = (got == 2u) ? (flags | TIKU_FLPR_REP_RSP) : 0u;
+        }
+        gap = (uint8_t)!flpr_scan_report(sh, pri, sec, flags);
+        while ((ap = flpr_ext_field(4u)) != 0u && hops++ < 4u) {
+            sec = flpr_aux_rx(ap, sec, until);
+            if (sec == 0xFFu) {
+                break;
+            }
+            gap = (uint8_t)!flpr_scan_report(sh, pri, sec,
+                flags | TIKU_FLPR_REP_CHAIN | (gap ? TIKU_FLPR_REP_GAP : 0u));
+        }
+        return took;                            /* the sync's turn nears   */
     }
     ap = flpr_ext_field(0u);
     if (ap == 0u || (conn_rx[3] >> 6) != 1u) {
@@ -3182,26 +3581,12 @@ static uint8_t flpr_aux_follow(tiku_flpr_shared_t *sh, uint32_t pri,
     lis_ptype = (uint8_t)((conn_rx[0] >> 6) & 1u);
     conn_adv[0] = (uint8_t)(0x05u | (lis_otype ? 0x40u : 0x00u) |
                             (lis_ptype ? 0x80u : 0x00u));
-    r->SHORTS = (1u << 0) | (1u << 19) | (1u << 3) | (1u << 4);
-    r->PACKETPTR = (uint32_t)conn_adv;
-    r->EVENTS_READY = 0u;
-    r->EVENTS_DISABLED = 0u;
-    (void)r->EVENTS_DISABLED;
-    d->CHENSET = (1u << FLPR_DPPI_CH_TXEN);
-    (void)conn_wait(&r->EVENTS_READY, 20000u);
-    d->CHENCLR = (1u << FLPR_DPPI_CH_TXEN);
-    if (r->EVENTS_READY == 0u) {
+    if (!flpr_tx_at(conn_adv, (1u << 0) | (1u << 19) | (1u << 3) | (1u << 4))) {
         return 0u;                              /* TXEN never came         */
     }
     (void)conn_wait(&r->EVENTS_DISABLED, CONN_PKT_SPINS);
     t_end = t->CC[3];                           /* the request's end       */
-    r->SHORTS = (1u << 0) | (1u << 19) | (1u << 4);
-    r->PACKETPTR = (uint32_t)conn_rx;
-    r->EVENTS_ADDRESS  = 0u;
-    r->EVENTS_PHYEND   = 0u;
-    r->EVENTS_DISABLED = 0u;
-    r->EVENTS_CRCOK    = 0u;
-    (void)r->EVENTS_DISABLED;
+    flpr_rx_arm();
     dead = t_end + (150u + conn_aa_us(sec) + 110u) * T10_PER_US;
     while (r->EVENTS_ADDRESS == 0u && (int32_t)(t10_now() - dead) < 0) {
     }
@@ -3212,8 +3597,7 @@ static uint8_t flpr_aux_follow(tiku_flpr_shared_t *sh, uint32_t pri,
            (int32_t)(t10_now() - dead) < 0) {
     }
     if (r->EVENTS_PHYEND == 0u) {
-        r->TASKS_DISABLE = 1u;
-        (void)conn_wait(&r->EVENTS_DISABLED, 8000u);
+        flpr_radio_off();
         return 0u;
     }
     (void)conn_wait(&r->EVENTS_DISABLED, 8000u);
@@ -3235,6 +3619,145 @@ static uint8_t flpr_aux_follow(tiku_flpr_shared_t *sh, uint32_t pri,
     return 1u;
 }
 
+/** @brief Set the RADIO's channel to data channel @p ch. */
+static void flpr_radio_chan(uint8_t ch)
+{
+    NRF_RADIO_NS->FREQUENCY = flpr_data_freq(ch);
+    NRF_RADIO_NS->DATAWHITE = 0x00890000u | (0x40u | ch);
+}
+
+/**
+ * @brief One periodic advertising event of the advertiser in use: its
+ *        AUX_SYNC_IND at the train's time, on the channel CSA#2 draws for
+ *        the event, and the AUX_CHAIN_INDs behind it.
+ */
+static void flpr_per_event(tiku_flpr_shared_t *sh)
+{
+    static const uint8_t all[5] = { 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0x1Fu };
+    NRF_RADIO_Type *r = NRF_RADIO_NS;
+    NRF_TIMER_Type *t = NRF_TIMER10_NS;
+
+    fll_radio_aa(r, fa->per_aa, fa->per_crcinit, adv_sec);
+    flpr_radio_chan(flpr_csa2(fa->per_ctr, fa->per_aa, all));
+    t->CC[0] = fa->per_next - CONN_TX_RAMP_TICKS;
+    t->EVENTS_COMPARE[0] = 0u;
+    if ((int32_t)(t->CC[0] - t10_now()) > 0 &&
+        flpr_tx_at(fa->per_pdu, (1u << 0) | (1u << 19))) {
+        (void)conn_wait(&r->EVENTS_DISABLED, CONN_PKT_SPINS);
+        flpr_chain_tx(fa->per_pdu);
+        sh->per_tx[fa - fadv_ctx]++;
+    }
+    fa->per_next += fa->per_ticks;
+    fa->per_ctr++;
+}
+
+/** @brief TIMER10 ticks the sync's next AUX_SYNC_IND may start early or
+ *         late by: both clocks' drift since the last one taken, and 32 us;
+ *         4 ms at most. */
+static uint32_t flpr_sync_widen(void)
+{
+    uint32_t w = (((psy.next - psy.last) / 1000u) * psy.ppm) / 1000u +
+                 32u * T10_PER_US;
+
+    return (w > 4000u * T10_PER_US) ? 4000u * T10_PER_US : w;
+}
+
+/**
+ * @brief One event of the periodic sync: receive the AUX_SYNC_IND in its
+ *        window on the channel CSA#2 draws, date the train by it, report
+ *        it, and with @p chain up to four AUX_CHAIN_INDs behind it.
+ *
+ * The first one with a good CRC tells the M33 the sync is made.
+ */
+static void flpr_sync_event(tiku_flpr_shared_t *sh, uint8_t chain)
+{
+    NRF_RADIO_Type *r = NRF_RADIO_NS;
+    NRF_TIMER_Type *t = NRF_TIMER10_NS;
+    uint32_t w = flpr_sync_widen(), phy = psy.phy, dead;
+    uint8_t  ap, gap, hops = 0u;
+
+    fll_radio_aa(r, psy.aa, psy.crcinit, phy);
+    flpr_radio_chan(flpr_csa2(psy.ctr, psy.aa, psy.chm));
+    flpr_rx_arm();
+    /* RX on 300 us ahead of the window. */
+    while ((int32_t)(t10_now() - (psy.next - w - 300u * T10_PER_US)) < 0) {
+    }
+    r->TASKS_RXEN = 1u;
+    dead = psy.next + psy.unit + w + (conn_aa_us(phy) + 100u) * T10_PER_US;
+    while (r->EVENTS_ADDRESS == 0u && (int32_t)(t10_now() - dead) < 0) {
+    }
+    if (r->EVENTS_ADDRESS != 0u &&
+        conn_wait(&r->EVENTS_PHYEND, CONN_PKT_SPINS)) {
+        /* The train runs from this packet's start; one with a good CRC
+         * keeps the sync from its timeout. */
+        psy.next = t->CC[4] - conn_aa_us(phy) * T10_PER_US;
+        psy.unit = 0u;
+        (void)conn_wait(&r->EVENTS_DISABLED, 8000u);
+        __asm__ volatile ("fence iorw, iorw" ::: "memory");
+        sh->sync_rx++;
+        if (r->EVENTS_CRCOK != 0u && (conn_rx[0] & 0x0Fu) == 0x07u) {
+            psy.last = psy.next;
+            if (sh->sync_state != TIKU_FLPR_SYNC_ON) {
+                sh->sync_state = TIKU_FLPR_SYNC_ON;
+                flpr_doorbell_to_app();
+            }
+            gap = (uint8_t)!flpr_scan_report(sh, phy, phy,
+                                             TIKU_FLPR_REP_SYNC);
+            while (chain && (ap = flpr_ext_field(4u)) != 0u && hops++ < 4u) {
+                phy = flpr_aux_rx(ap, phy,
+                                  t10_now() + 60000u * T10_PER_US);
+                if (phy == 0xFFu) {
+                    break;
+                }
+                gap = (uint8_t)!flpr_scan_report(sh, phy, phy,
+                    TIKU_FLPR_REP_SYNC | TIKU_FLPR_REP_CHAIN |
+                    (gap ? TIKU_FLPR_REP_GAP : 0u));
+            }
+        }
+    } else {
+        flpr_radio_off();
+        sh->sync_miss++;
+    }
+    psy.next += psy.ticks;
+    psy.ctr++;
+}
+
+/** @brief The TIMER10 time periodic event @p i needs the radio from: a
+ *         set's AUX_SYNC_IND to send, or with TIKU_FLPR_SETS the sync's
+ *         window. */
+static uint32_t flpr_per_time(uint8_t i)
+{
+    return (i < TIKU_FLPR_SETS)
+        ? fadv_ctx[i].per_next
+        : psy.next - flpr_sync_widen() - 300u * T10_PER_US;
+}
+
+/** @brief TIMER10 ticks periodic event @p i takes at most: a set's
+ *         AUX_SYNC_IND and its chain, or the sync's window and the longest
+ *         PDU, with 1 ms to spare. */
+static uint32_t flpr_per_span(uint8_t i)
+{
+    return (i < TIKU_FLPR_SETS)
+        ? (flpr_chain_us(fadv_ctx[i].per_pdu, fadv_ctx[i].sec) + 1000u)
+              * T10_PER_US
+        : 2u * flpr_sync_widen() + psy.unit +
+              (flpr_air_us(psy.phy, 255u) + 1300u) * T10_PER_US;
+}
+
+/** @brief Pass over periodic event @p i: the train moves on an interval,
+ *         and a sync counts the miss. */
+static void flpr_per_skip(tiku_flpr_shared_t *sh, uint8_t i)
+{
+    if (i < TIKU_FLPR_SETS) {
+        fadv_ctx[i].per_next += fadv_ctx[i].per_ticks;
+        fadv_ctx[i].per_ctr++;
+    } else {
+        psy.next += psy.ticks;
+        psy.ctr++;
+        sh->sync_miss++;
+    }
+}
+
 /**
  * @brief Listen on the advertising channels until TIMER10 reads @p until,
  *        a turn of FLPR_INIT_CHAN_CYC a channel, on each PHY asked for in
@@ -3244,7 +3767,8 @@ static uint8_t flpr_aux_follow(tiku_flpr_shared_t *sh, uint32_t pri,
  * ADV_EXT_IND.  The initiator (@p init) answers its peer's ADV_IND with
  * the CONNECT_IND in conn_adv, or connects through its extended advert.
  *
- * @return 1 when the initiator's link is made, its timeline origin set
+ * @return 1 when the initiator's link is made, its timeline origin set, or
+ *         the scanner took the periodic sync looked for
  */
 static uint8_t flpr_listen(tiku_flpr_shared_t *sh, uint8_t init,
                            uint32_t until)
@@ -3285,8 +3809,7 @@ static uint8_t flpr_listen(tiku_flpr_shared_t *sh, uint8_t init,
                    sh->cmd == 0u && (int32_t)(until - t10_now()) > 0) {
             }
             if (r->EVENTS_PHYEND == 0u) {
-                r->TASKS_DISABLE = 1u;           /* the turn is over        */
-                (void)conn_wait(&r->EVENTS_DISABLED, 8000u);
+                flpr_radio_off();           /* the turn is over        */
                 break;
             }
             /* A packet ended: within T_IFS, is it the peer's ADV_IND?  The
@@ -3303,8 +3826,27 @@ static uint8_t flpr_listen(tiku_flpr_shared_t *sh, uint8_t init,
             if (type == 0x07u) {
                 connected = flpr_aux_follow(sh, pri, init, until);
             } else if (!init) {
-                if (pri == 0u && type != 0x03u && type != 0x05u) {
-                    flpr_scan_report(sh, 0u, 3u);
+                /* Legacy PDUs, on 1M: an advert, with the SCAN_RSP an
+                 * active scan's request draws from a scannable one. */
+                if (pri == 0u && type != 0x03u && type != 0x04u &&
+                    type != 0x05u) {
+                    uint8_t got = 0u;
+
+                    /* The exchange takes 1 ms more: only with 300 us left
+                     * of the turn at the advert's end. */
+                    if (scan_active && (type == 0x00u || type == 0x06u) &&
+                        conn_rx[1] >= 6u && conn_rx[1] <= 37u &&
+                        (int32_t)(until - NRF_TIMER10_NS->CC[3]) >
+                            (int32_t)(300u * T10_PER_US)) {
+                        got = flpr_scan_ask(sh, 3u, 0u, 0u, 3u);
+                    }
+                    if (got == 0u) {
+                        (void)flpr_scan_report(sh, 0u, 3u, 0u);
+                    } else if (got == 2u) {
+                        (void)flpr_scan_report(sh, 0u, 3u,
+                            TIKU_FLPR_REP_RSP |
+                            ((type == 0x00u) ? TIKU_FLPR_REP_CONN : 0u));
+                    }
                 }
             } else if (pri == 0u && type == 0x00u && conn_rx[1] >= 6u &&
                        conn_rx[1] <= 37u) {
@@ -3340,8 +3882,7 @@ static uint8_t flpr_listen(tiku_flpr_shared_t *sh, uint8_t init,
                         connected = 1u;
                         fll->h_t0 = NRF_TIMER10_NS->CC[3];   /* its end    */
                     } else {
-                        r->TASKS_DISABLE = 1u;   /* TXEN never came          */
-                        (void)conn_wait(&r->EVENTS_DISABLED, 8000u);
+                        flpr_radio_off();   /* TXEN never came          */
                     }
                 }
             }
@@ -3475,6 +4016,10 @@ static uint8_t flpr_init_step(tiku_flpr_shared_t *sh, uint8_t begin,
 #define FLL_LEAD_TICKS       (300u * T10_PER_US)
 #define FLL_INIT_LEAD_TICKS  (1500u * T10_PER_US)
 #define FLL_INIT_TURN_TICKS  (100000u * T10_PER_US)
+/* TIMER10 ticks: a periodic event is slept for until this long before it
+ * needs the radio, and passed over with less than the second left. */
+#define FLPR_PER_LEAD_TICKS  (600u * T10_PER_US)
+#define FLPR_PER_MIN_TICKS   (150u * T10_PER_US)
 
 /**
  * @brief Pass over the event of the link in use that its time has gone
@@ -3550,6 +4095,90 @@ static void fll_a2f_sweep(tiku_flpr_shared_t *sh)
 /* 1 while TIMER10 runs wired for the links (flpr_conn_adv_timing()). */
 static uint8_t timeline_on;
 
+/** @brief Nonzero while a slot, the scanner, a set or the sync holds the
+ *         radio. */
+static uint8_t flpr_held(void)
+{
+    uint8_t k, held = scan_phys;
+
+    for (k = 0u; k < TIKU_FLPR_LINKS; k++) {
+        held |= (uint8_t)(slot_kind[k] != SLOT_FREE);
+    }
+    for (k = 0u; k < TIKU_FLPR_SETS; k++) {
+        held |= fadv_ctx[k].ext;
+    }
+    return (uint8_t)(held | psy.on);
+}
+
+/** @brief With nothing left that holds the radio, stop the timeline and
+ *         unwire the RADIO from TIMER10, before the M33 is told. */
+static void flpr_timeline_drop(void)
+{
+    if (!flpr_held() && timeline_on) {
+        timeline_on = 0u;
+        flpr_conn_adv_timing(NRF_RADIO_NS, 0u);  /* nothing may fire TXEN    */
+    }
+    __asm__ volatile ("fence iorw, iorw" ::: "memory");
+}
+
+/** @brief Take set @p i from the page: advertise it from now on, or with
+ *         kind 0 stop it. */
+static void flpr_set_take(tiku_flpr_shared_t *sh, uint8_t i)
+{
+    const volatile tiku_flpr_set_t *in = &sh->set[i];
+    uint32_t ticks;
+    uint8_t  k;
+
+    fa = &fadv_ctx[i];
+    adv_ext = (uint8_t)((in->kind == 1u || in->kind == 3u) ? in->kind : 0u);
+    if (adv_ext == 0u) {
+        return;
+    }
+    adv_pri = in->pri_phy;
+    adv_sec = in->sec_phy;
+    adv_aux_ch = in->aux_ch;
+    adv_gap_us = in->gap_us;
+    for (k = 0u; k < 6u; k++) {
+        adv_addr[k] = in->addr[k];
+    }
+    fa->pdu = &sh->pool[in->adv_at % TIKU_FLPR_POOL_BYTES];
+    fa->rsp = &sh->pool[in->rsp_at % TIKU_FLPR_POOL_BYTES];
+    flpr_adv_ext_setup(in->adi);
+    adv_lcg = flpr_cycles() | 1u;
+    adv_next = t10_now();
+    if ((sh->set_on & (1u << i)) == 0u) {
+        sh->set_tx[i] = 0u;
+    }
+    /* Its periodic train.  The train the set ran before it last stopped,
+     * the same access address and interval on a timeline that has run on
+     * since, goes on from its counter and its times; any other starts at
+     * event 0, 10 ms from now. */
+    ticks = (adv_ext == 1u)
+        ? (uint32_t)in->per_interval * 1250u * T10_PER_US : 0u;
+    if (ticks == 0u || ticks != fa->per_ticks || in->per_aa != fa->per_aa) {
+        fa->per_ctr = 0u;
+        fa->per_next = adv_next + 10000u * T10_PER_US;
+        sh->per_tx[i] = 0u;
+    }
+    fa->per_ticks = ticks;
+    fa->per_pdu = &sh->pool[in->per_at % TIKU_FLPR_POOL_BYTES];
+    fa->per_aa = in->per_aa;
+    fa->per_crcinit = in->per_crcinit;
+}
+
+/** @brief Start the timeline: TIMER10 from zero, wired to the RADIO.  No
+ *         train a set ran on an earlier timeline goes on. */
+static void flpr_timeline_start(void)
+{
+    uint8_t k;
+
+    for (k = 0u; k < TIKU_FLPR_SETS; k++) {
+        fadv_ctx[k].per_aa = 0u;
+    }
+    flpr_conn_adv_timing(NRF_RADIO_NS, FLPR_ADV_TXEN_TICKS);
+    timeline_on = 1u;
+}
+
 /**
  * @brief Free slot @p i and report @p state, 2 for a job that made no link
  *        or 3 for a link that ended.
@@ -3559,21 +4188,11 @@ static uint8_t timeline_on;
  */
 static void flpr_slot_close(tiku_flpr_shared_t *sh, uint8_t i, uint32_t state)
 {
-    uint8_t k, held = 0u;
-
     if (slot_kind[i] == SLOT_JOB) {
         job_kind = 0u;
     }
     slot_kind[i] = SLOT_FREE;
-    for (k = 0u; k < TIKU_FLPR_LINKS; k++) {
-        held |= (uint8_t)(slot_kind[k] != SLOT_FREE);
-    }
-    held |= scan_phys;
-    if (!held && timeline_on) {
-        timeline_on = 0u;
-        flpr_conn_adv_timing(NRF_RADIO_NS, 0u);  /* nothing may fire TXEN    */
-    }
-    __asm__ volatile ("fence iorw, iorw" ::: "memory");
+    flpr_timeline_drop();
     sh->link[i].conn_state = state;
 }
 
@@ -3591,65 +4210,120 @@ static void flpr_job_done(tiku_flpr_shared_t *sh, uint8_t rc)
 }
 
 /**
- * @brief Run the links, the job that makes the next one and the scanner,
- *        from the first TIKU_FLPR_CMD_CONN_ADV, _CONN_INIT or _SCAN until
- *        no slot holds any and the scanner is off.
+ * @brief Run the links, the job that makes the next one, the sets, the
+ *        scanner and the periodic sync, from the first
+ *        TIKU_FLPR_CMD_CONN_ADV, _CONN_INIT, _SCAN, _SET or _SYNC until
+ *        none of them holds the radio.
  *
  * Each pass takes a command, then runs what is due first: a link's event,
- * or the advertiser's.  The initiator, or else the scanner, listens in
- * between.  Any other command ends everything.
+ * a periodic train's, or an advertiser's that ends before those.  The
+ * initiator or the scanner listens in between; another command ends all.
  */
 static void flpr_links_run(tiku_flpr_shared_t *sh)
 {
     NRF_RADIO_Type *r = NRF_RADIO_NS;
-    uint8_t i;
+    uint8_t i, hold;
 
     for (i = 0u; i < TIKU_FLPR_LINKS; i++) {
         slot_kind[i] = SLOT_FREE;
     }
+    for (i = 0u; i < TIKU_FLPR_SETS; i++) {
+        fadv_ctx[i].ext = 0u;
+    }
+    scan_phys = 0u;
+    psy.on = TIKU_FLPR_SYNC_OFF;
+    hold = 0u;
     job_kind = 0u;
     flpr_hfclk_kick();
-    flpr_conn_adv_timing(r, FLPR_ADV_TXEN_TICKS);
-    timeline_on = 1u;
+    flpr_timeline_start();
     /* An AUX_ADV_IND's payload runs to 255 octets, as a link's does with
      * its MIC. */
     r->PCNF1 = (r->PCNF1 & ~0xFFu) | 255u;
     for (;;) {
         uint32_t cmd = sh->cmd, now;
-        int32_t  d, dlink = 0, dadv = 0;
-        uint8_t  pick = 0xFFu, any = 0u, adv_fits = 0u;
+        int32_t  d, dlink = 0, dadv = 0, dh = 0, dnext;
+        uint8_t  pick = 0xFFu, any = 0u, aset = 0xFFu, hk = 0xFFu, have;
+        struct fadv *an;
 
         fll_a2f_sweep(sh);
-        if (cmd == TIKU_FLPR_CMD_SCAN && (sh->scan_req & 0x05u) == 0u) {
-            /* The scanner stops.  With no slot in use the M33 takes the
-             * radio and TIMER10 back once it reads scan_on 0, so they are
-             * let go of first and nothing here touches them after. */
-            scan_phys = 0u;
-            for (i = 0u; i < TIKU_FLPR_LINKS &&
-                         slot_kind[i] == SLOT_FREE; i++) {
+        if ((cmd == TIKU_FLPR_CMD_SCAN && (sh->scan_req & 0x05u) == 0u) ||
+            (cmd == TIKU_FLPR_CMD_SET && sh->cmd_link < TIKU_FLPR_SETS &&
+             sh->set[sh->cmd_link].kind == 0u) ||
+            (cmd == TIKU_FLPR_CMD_SYNC && sh->sync_req.seek == 0u)) {
+            /* The scanner, a set or the sync stops.  With nothing else
+             * held the M33 takes the radio and TIMER10 back once it reads
+             * scan_on 0, the set's bit clear or sync_state off, so they
+             * are let go of first and nothing here touches them after. */
+            if (cmd == TIKU_FLPR_CMD_SCAN) {
+                scan_phys = 0u;
+            } else if (cmd == TIKU_FLPR_CMD_SET) {
+                fadv_ctx[sh->cmd_link].ext = 0u;
+            } else {
+                psy.on = TIKU_FLPR_SYNC_OFF;
             }
-            if (i == TIKU_FLPR_LINKS) {
-                if (timeline_on) {
-                    timeline_on = 0u;
-                    flpr_conn_adv_timing(r, 0u);
-                }
-                __asm__ volatile ("fence iorw, iorw" ::: "memory");
+            flpr_timeline_drop();
+            if (cmd == TIKU_FLPR_CMD_SCAN) {
                 sh->scan_on = 0u;
-                sh->cmd = 0u;
+            } else if (cmd == TIKU_FLPR_CMD_SET) {
+                sh->set_on = sh->set_on & ~(1u << sh->cmd_link);
+            } else {
+                sh->sync_state = TIKU_FLPR_SYNC_OFF;
+            }
+            sh->cmd = 0u;
+            if (!timeline_on) {
                 break;
             }
-            sh->scan_on = 0u;
-            sh->cmd = 0u;
             continue;
         }
         if ((cmd == TIKU_FLPR_CMD_CONN_ADV || cmd == TIKU_FLPR_CMD_CONN_INIT ||
-             cmd == TIKU_FLPR_CMD_SCAN) && !timeline_on) {
+             cmd == TIKU_FLPR_CMD_SCAN || cmd == TIKU_FLPR_CMD_SET ||
+             cmd == TIKU_FLPR_CMD_SYNC || cmd == TIKU_FLPR_CMD_HOLD) &&
+            !timeline_on) {
             /* The last slot's end stopped the timeline. */
-            flpr_conn_adv_timing(r, FLPR_ADV_TXEN_TICKS);
-            timeline_on = 1u;
+            flpr_timeline_start();
         }
-        if (cmd == TIKU_FLPR_CMD_SCAN) {
+        if (cmd == TIKU_FLPR_CMD_HOLD) {
+            /* The sets send nothing while the M33 rewrites the pool. */
+            hold = (uint8_t)(sh->pool_hold != 0u);
+            sh->pool_held = hold;
+            sh->cmd = 0u;
+        } else if (cmd == TIKU_FLPR_CMD_SYNC) {
+            /* The train to look for while the scanner runs. */
+            psy.sid = sh->sync_req.sid;
+            psy.atype = (uint8_t)(sh->sync_req.addr_type & 1u);
+            for (i = 0u; i < 6u; i++) {
+                psy.addr[i] = sh->sync_req.addr[i];
+            }
+            psy.timeout = (uint32_t)sh->sync_req.timeout * 10000u *
+                          T10_PER_US;
+            psy.on = TIKU_FLPR_SYNC_SEEK;
+            sh->sync_state = TIKU_FLPR_SYNC_SEEK;
+            sh->cmd = 0u;
+        } else if (cmd == TIKU_FLPR_CMD_SET) {
+            i = (uint8_t)sh->cmd_link;
+            if (i < TIKU_FLPR_SETS) {
+                flpr_set_take(sh, i);
+                if (fadv_ctx[i].ext != 0u) {
+                    sh->set_on = sh->set_on | (1u << i);
+                }
+            }
+            sh->cmd = 0u;
+        } else if (cmd == TIKU_FLPR_CMD_SCAN) {
             scan_phys = (uint8_t)(sh->scan_req & 0x05u);
+            scan_active = (uint8_t)(sh->scan_req &
+                (TIKU_FLPR_SCAN_ACTIVE | TIKU_FLPR_SCAN_RANDOM));
+            if ((scan_active & TIKU_FLPR_SCAN_ACTIVE) == 0u) {
+                scan_active = 0u;
+            }
+            /* SCAN_REQ: ScanA, then the AdvA each request fills in. */
+            scan_reqpdu[1] = 12u;
+            for (i = 0u; i < 6u; i++) {
+                scan_reqpdu[3u + i] = sh->scan_addr[i];
+            }
+            scan_lcg = flpr_cycles() | 1u;
+            scan_bo_count = 1u;
+            scan_bo_limit = 1u;
+            scan_bo_run = 0;
             sh->scan_on = scan_phys;
             sh->cmd = 0u;
         } else if (cmd == TIKU_FLPR_CMD_CONN_ADV ||
@@ -3659,6 +4333,7 @@ static void flpr_links_run(tiku_flpr_shared_t *sh)
                 job_kind == 0u) {
                 fll_use(sh, i);
                 fll_radio_adv(r);
+                fa = FADV_JOB;
                 if (cmd == TIKU_FLPR_CMD_CONN_ADV) {
                     (void)flpr_adv_step(sh, 1u);
                     job_kind = 1u;
@@ -3707,27 +4382,82 @@ static void flpr_links_run(tiku_flpr_shared_t *sh)
             }
             continue;
         }
-        if (job_kind == 1u) {
-            /* The advertiser's event fits when it ends, begun at its time
-             * or now if that has gone by, before the next link event. */
-            dadv = (int32_t)(adv_next - now);
-            any = 1u;
-            adv_fits = (uint8_t)(pick == 0xFFu ||
-                                 ((dadv > 0) ? dadv : 0) +
-                                     (int32_t)adv_span < dlink);
+        if (psy.on == TIKU_FLPR_SYNC_ON &&
+            (uint32_t)(now - psy.last) > psy.timeout) {
+            /* The sync's timeout went by without a packet: it is lost. */
+            psy.on = TIKU_FLPR_SYNC_OFF;
+            flpr_timeline_drop();
+            sh->sync_state = TIKU_FLPR_SYNC_LOST;
+            flpr_doorbell_to_app();
+            if (!timeline_on) {
+                break;
+            }
+            continue;
         }
+        /* The periodic event due first: a set's AUX_SYNC_IND, or with
+         * TIKU_FLPR_SETS the sync's.  One whose time has come too near is
+         * passed over, and so is one that would run into the next link
+         * event; a link event due sooner goes first. */
+        for (i = 0u; i <= TIKU_FLPR_SETS; i++) {
+            if ((i < TIKU_FLPR_SETS)
+                    ? (hold || fadv_ctx[i].ext == 0u ||
+                       fadv_ctx[i].per_ticks == 0u)
+                    : (psy.on != TIKU_FLPR_SYNC_ON)) {
+                continue;
+            }
+            while ((d = (int32_t)(flpr_per_time(i) - now)) <
+                   (int32_t)FLPR_PER_MIN_TICKS) {
+                flpr_per_skip(sh, i);
+            }
+            if (hk == 0xFFu || d < dh) {
+                hk = i;
+                dh = d;
+            }
+        }
+        if (hk != 0xFFu && pick != 0xFFu) {
+            if (dlink <= dh) {
+                hk = 0xFFu;
+            } else if (dh + (int32_t)flpr_per_span(hk) >= dlink) {
+                flpr_per_skip(sh, hk);
+                continue;
+            }
+        }
+        have = (uint8_t)(hk != 0xFFu || pick != 0xFFu);
+        dnext = (hk != 0xFFu) ? dh : dlink;
+        any |= (uint8_t)(have | psy.on);
+        /* The advertiser due first, the job's or a set's, of those whose
+         * event fits: it ends, begun at its time or now if that has gone
+         * by, before the next link or periodic event. */
+        for (i = 0u; i <= TIKU_FLPR_SETS; i++) {
+            an = &fadv_ctx[i];
+            if ((i == TIKU_FLPR_SETS) ? (job_kind != 1u) : (an->ext == 0u)) {
+                continue;
+            }
+            any = 1u;
+            if (hold && i < TIKU_FLPR_SETS) {
+                continue;                       /* its PDUs are in hand    */
+            }
+            d = (int32_t)(an->next - now);
+            if ((!have || ((d > 0) ? d : 0) + (int32_t)an->span < dnext) &&
+                (aset == 0xFFu || d < dadv)) {
+                aset = i;
+                dadv = d;
+            }
+        }
+        an = &fadv_ctx[(aset != 0xFFu) ? aset : 0u];
         if (!any && job_kind == 0u && scan_phys == 0u) {
             break;                              /* nothing left to run       */
         }
         if (job_kind == 2u || scan_phys != 0u) {
             /* The initiator, or else the scanner, until the next event of
-             * a link, or of the advertiser when that fits, nears. */
-            uint32_t until = (pick == 0xFFu)
+             * a link or a periodic train, or of the advertiser when that
+             * fits, nears. */
+            uint32_t until = (!have)
                 ? now + FLL_INIT_TURN_TICKS
-                : fll_links[pick].h_nominal - FLL_INIT_LEAD_TICKS;
-            if (adv_fits &&
-                (int32_t)(adv_next - FLL_INIT_LEAD_TICKS - until) < 0) {
-                until = adv_next - FLL_INIT_LEAD_TICKS;
+                : now + (uint32_t)dnext - FLL_INIT_LEAD_TICKS;
+            if (aset != 0xFFu &&
+                (int32_t)(an->next - FLL_INIT_LEAD_TICKS - until) < 0) {
+                until = an->next - FLL_INIT_LEAD_TICKS;
             }
             if ((int32_t)(until - now) > (int32_t)FLL_INIT_LEAD_TICKS) {
                 fll_radio_adv(r);
@@ -3736,7 +4466,7 @@ static void flpr_links_run(tiku_flpr_shared_t *sh)
                     flpr_job_done(sh, flpr_init_step(sh, 0u, until));
                 } else if (sh->loan_want != 0u) {
                     /* The M33 waits for the radio: a nap lends it. */
-                    (void)flpr_nap_all(sh, until);
+                    until -= flpr_nap_all(sh, until);
                     flpr_doze_until(sh, until);
                 } else {
                     (void)flpr_listen(sh, 0u, until);
@@ -3744,20 +4474,49 @@ static void flpr_links_run(tiku_flpr_shared_t *sh)
                 continue;
             }
         }
-        if (adv_fits) {
+        if (aset != 0xFFu) {
             /* The advertiser's event, asleep until it: a nap with the
              * clocks off, a doze for what a nap leaves, then the poll. */
-            (void)flpr_nap_all(sh, adv_next);
-            flpr_doze_until(sh, adv_next);
-            while ((int32_t)(t10_now() - adv_next) < 0 && sh->cmd == 0u) {
+            (void)flpr_nap_all(sh, an->next);
+            flpr_doze_until(sh, an->next);
+            while ((int32_t)(t10_now() - an->next) < 0 && sh->cmd == 0u) {
             }
             if (sh->cmd != 0u) {
                 continue;
             }
-            fll_use(sh, job_slot);
+            fa = an;
             fll_radio_adv(r);
-            flpr_job_done(sh, flpr_adv_step(sh, 0u));
-        } else if (pick != 0xFFu) {
+            if (aset == TIKU_FLPR_SETS) {
+                fll_use(sh, job_slot);
+                flpr_job_done(sh, flpr_adv_step(sh, 0u));
+            } else {
+                /* A set's event, and the next after the gap. */
+                flpr_hfclk_kick();
+                (void)flpr_adv_ext_event(sh);
+                adv_lcg = adv_lcg * 1103515245u + 12345u;
+                adv_next = t10_now() + flpr_adv_gap_ticks(adv_gap_us, adv_lcg);
+            }
+        } else if (hk != 0xFFu) {
+            /* The periodic event, asleep until FLPR_PER_LEAD_TICKS before
+             * it needs the radio. */
+            (void)flpr_nap_all(sh, flpr_per_time(hk) - FLPR_PER_LEAD_TICKS);
+            flpr_doze_until(sh, flpr_per_time(hk) - FLPR_PER_LEAD_TICKS);
+            if (sh->cmd != 0u) {
+                continue;
+            }
+            flpr_hfclk_kick();
+            if (hk < TIKU_FLPR_SETS) {
+                fa = &fadv_ctx[hk];
+                flpr_per_event(sh);
+            } else {
+                /* A chain is followed with no link's event to keep. */
+                flpr_sync_event(sh, (uint8_t)(pick == 0xFFu));
+            }
+            fll_radio_adv(r);
+        } else if (pick == 0xFFu) {
+            /* Nothing is due: asleep until a command, or 100 ms. */
+            flpr_doze_until(sh, now + 100000u * T10_PER_US);
+        } else {
             /* Its time gone by, the event is passed over: the central's
              * packet would leave late, the peripheral's has begun. */
             fll_use(sh, pick);
@@ -3789,11 +4548,21 @@ static void flpr_links_run(tiku_flpr_shared_t *sh)
     }
     fll_use(sh, 0u);
     scan_phys = 0u;
-    sh->scan_on = 0u;
+    psy.on = TIKU_FLPR_SYNC_OFF;
+    for (i = 0u; i < TIKU_FLPR_SETS; i++) {
+        fadv_ctx[i].ext = 0u;
+    }
     if (timeline_on) {
         timeline_on = 0u;
         flpr_conn_adv_timing(r, 0u);             /* nothing may fire TXEN    */
     }
+    __asm__ volatile ("fence iorw, iorw" ::: "memory");
+    sh->scan_on = 0u;
+    sh->set_on = 0u;
+    if (sh->sync_state != TIKU_FLPR_SYNC_LOST) {
+        sh->sync_state = TIKU_FLPR_SYNC_OFF;    /* lost stays for the M33  */
+    }
+    sh->pool_held = 0u;
 }
 
 void tiku_flpr_main(void);
@@ -3981,8 +4750,11 @@ void tiku_flpr_main(void)
         }
         if (sh->cmd == TIKU_FLPR_CMD_CONN_ADV ||
             sh->cmd == TIKU_FLPR_CMD_CONN_INIT ||
-            sh->cmd == TIKU_FLPR_CMD_SCAN) {
-            flpr_links_run(sh);                  /* until no link is left    */
+            sh->cmd == TIKU_FLPR_CMD_SCAN ||
+            sh->cmd == TIKU_FLPR_CMD_SET ||
+            sh->cmd == TIKU_FLPR_CMD_SYNC ||
+            sh->cmd == TIKU_FLPR_CMD_HOLD) {
+            flpr_links_run(sh);                  /* until nothing holds it   */
         }
         if (sh->cmd == TIKU_FLPR_CMD_CONN_STOP) {
             if (sh->cmd_link < TIKU_FLPR_LINKS) {

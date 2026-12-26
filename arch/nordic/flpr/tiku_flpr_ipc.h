@@ -45,6 +45,12 @@
 #define TIKU_FLPR_SHARED_ADDR (TIKU_FLPR_RAM_BASE + TIKU_FLPR_RAM_SIZE \
                                - TIKU_FLPR_PAGE_BYTES)   /* its top 2.75 KB */
 
+/** @brief Advertising sets the firmware runs beside the job that makes a
+ *         link. */
+#define TIKU_FLPR_SETS        2u
+/** @brief Octets of the page's pool of advertising PDUs. */
+#define TIKU_FLPR_POOL_BYTES  1024u
+
 /** @brief Links the firmware holds at a time. */
 #define TIKU_FLPR_LINKS       2u
 /** @brief Bytes of a command's argument in the page. */
@@ -242,6 +248,51 @@ typedef struct {
                                         /* side had no time left to arm       */
 } tiku_flpr_link_t;
 
+/**
+ * @brief An advertising set's extended advertising, for TIKU_FLPR_CMD_SET:
+ *        ADV_EXT_IND on the three primary channels points at the
+ *        AUX_ADV_IND at adv_at in the pool, sent on data channel aux_ch.
+ *
+ * A scannable set answers an AUX_SCAN_REQ to addr with the AUX_SCAN_RSP at
+ * rsp_at.  PHYs are 0 1M, 1 2M, 2 Coded.
+ */
+typedef struct {
+    uint8_t  kind;                      /* 0 off, 1 not connectable,       */
+                                        /* 3 scannable                     */
+    uint8_t  pri_phy;                   /* primary: 0 or 2                 */
+    uint8_t  sec_phy;
+    uint8_t  aux_ch;                    /* 0..36                           */
+    uint16_t adi;                       /* DID, and the SID in the top 4   */
+    uint16_t adv_at;                    /* the AUX_ADV_IND, in the pool    */
+    uint16_t rsp_at;                    /* the AUX_SCAN_RSP, in the pool   */
+    uint8_t  addr[6];                   /* the set's AdvA                  */
+    uint32_t gap_us;                    /* microseconds from one event to  */
+                                        /* the next, before the 0..10 ms   */
+                                        /* delay; 0 = 20000                */
+    /* Periodic advertising, for a set that is not scannable: an
+     * AUX_SYNC_IND every per_interval, on the secondary PHY and the
+     * channels CSA#2 draws for per_aa.  The AUX_ADV_IND then carries a
+     * SyncInfo, whose offset and event counter the FLPR fills in. */
+    uint16_t per_interval;              /* 1.25 ms units; 0 none           */
+    uint16_t per_at;                    /* the AUX_SYNC_IND, in the pool   */
+    uint32_t per_aa;                    /* the train's access address      */
+    uint32_t per_crcinit;               /* ... and CRC init, 24 bits       */
+} tiku_flpr_set_t;
+
+/**
+ * @brief The periodic train TIKU_FLPR_CMD_SYNC looks for: the scanner
+ *        takes the SyncInfo of an AUX_ADV_IND from this address and SID,
+ *        and the FLPR then receives each AUX_SYNC_IND.
+ */
+typedef struct {
+    uint8_t  seek;                      /* 1 look for it, 0 stop           */
+    uint8_t  sid;                       /* the set's SID                   */
+    uint8_t  addr_type;                 /* 1 random                        */
+    uint8_t  addr[6];                   /* AdvA                            */
+    uint8_t  pad;
+    uint16_t timeout;                   /* without a packet, 10 ms units   */
+} tiku_flpr_sync_t;
+
 /** @brief The shared page at TIKU_FLPR_SHARED_ADDR. */
 typedef struct {
     volatile uint32_t magic;        /* TIKU_FLPR_MAGIC once main() runs   */
@@ -302,8 +353,11 @@ typedef struct {
      * SCAN_REQ and expects a SCAN_RSP at T_IFS.  The counts separate the
      * two. */
     volatile uint32_t adv_tx;          /* ADV_IND PDUs transmitted            */
-    volatile uint32_t adv_scanreq;     /* SCAN_REQs addressed to this AdvA    */
-    volatile uint32_t adv_scanrsp;     /* SCAN_RSPs transmitted in reply      */
+    volatile uint32_t adv_scanreq;     /* SCAN_REQs addressed to this AdvA,   */
+                                       /* and those the scanner sent          */
+    volatile uint32_t adv_scanrsp;     /* SCAN_RSPs transmitted in reply, by  */
+                                       /* the job and the sets, and those the */
+                                       /* scanner's requests drew             */
     volatile uint32_t adv_rxother;     /* other CRC-good PDUs in the window   */
     volatile uint32_t adv_tifs;        /* last reply's ADDRESS, TIMER10 ticks */
                                        /* since the request's end             */
@@ -342,21 +396,80 @@ typedef struct {
     volatile uint32_t cmd_link;
     volatile uint8_t  arg[TIKU_FLPR_ARG_BYTES];
     tiku_flpr_link_t  link[TIKU_FLPR_LINKS];
-    /* The AUX_ADV_IND of extended advertising as the RADIO sends it: S0,
-     * LENGTH, the S1 slot, then the payload.  The M33 writes it before
-     * TIKU_FLPR_CMD_CONN_ADV and leaves it alone while the job runs. */
-    volatile uint8_t  ext_pdu[TIKU_FLPR_DLE_BUF_SIZE];
     /* The scanner: the PHYs the M33 wants scanned (bit 0 1M, bit 2 Coded,
-     * 0 none), taken at TIKU_FLPR_CMD_SCAN, and those the FLPR scans.  Its
-     * reports come through f2a with f2a_link 0xFF: an advertising PDU's
-     * payload, and in f2a_llid the header's first octet, the primary PHY
-     * << 8, the secondary << 10 (3: none) and the RSSI's magnitude << 16. */
+     * 0 none) with TIKU_FLPR_SCAN_ACTIVE and TIKU_FLPR_SCAN_RANDOM, taken
+     * at TIKU_FLPR_CMD_SCAN, and the PHYs the FLPR scans.  Its reports come
+     * through f2a with f2a_link 0xFF: an advertising PDU's payload, and in
+     * f2a_llid the header's first octet, the primary PHY << 8, the
+     * secondary << 10 (3: none), the TIKU_FLPR_REP_ flags and the RSSI's
+     * magnitude << 16. */
     volatile uint32_t scan_req;
     volatile uint32_t scan_on;
     /* Nonzero while the M33 waits for the radio: the scanner then naps
      * where it would listen, and a nap is what lends the radio. */
     volatile uint32_t loan_want;
+    /* The ScanA of an active scan's requests, taken with scan_req. */
+    volatile uint8_t  scan_addr[6];
+    volatile uint8_t  scan_pad[2];
+    /* The advertising sets: what TIKU_FLPR_CMD_SET takes for the set in
+     * cmd_link, the sets the FLPR advertises (a bit each) and the events
+     * each has sent. */
+    volatile tiku_flpr_set_t set[TIKU_FLPR_SETS];
+    volatile uint32_t set_on;
+    volatile uint32_t set_tx[TIKU_FLPR_SETS];
+    /* The extended advertising PDUs as the RADIO sends them: S0, LENGTH,
+     * the S1 slot, then the payload; a PDU with an AuxPtr has the PDU that
+     * points to right behind it.  The M33 writes a PDU while no set or job
+     * that sends it runs. */
+    volatile uint8_t  pool[TIKU_FLPR_POOL_BYTES];
+    /* The periodic sync: what TIKU_FLPR_CMD_SYNC takes; its state, with
+     * the train's PHY, interval (1.25 ms units) and the advertiser's clock
+     * accuracy (SCA, 0..7) once it is found; and the AUX_SYNC_INDs taken
+     * and missed.  Its reports come as the scanner's, with
+     * TIKU_FLPR_REP_SYNC. */
+    volatile tiku_flpr_sync_t sync_req;
+    volatile uint32_t sync_state;
+    volatile uint8_t  sync_phy;
+    volatile uint8_t  sync_sca;
+    volatile uint16_t sync_interval;
+    volatile uint32_t sync_rx;
+    volatile uint32_t sync_miss;
+    /* Periodic advertising events each set has sent. */
+    volatile uint32_t per_tx[TIKU_FLPR_SETS];
+    /* The pool's hold: the M33 asks with pool_hold and
+     * TIKU_FLPR_CMD_HOLD, and while pool_held reads 1 the sets send
+     * nothing, so their PDUs may be rewritten and each set handed over
+     * again; their periodic trains keep their time meanwhile. */
+    volatile uint32_t pool_hold;
+    volatile uint32_t pool_held;
 } tiku_flpr_shared_t;
+
+/** @brief sync_state: no sync; looking for the train; receiving it; lost
+ *         after the timeout without a packet. */
+#define TIKU_FLPR_SYNC_OFF     0u
+#define TIKU_FLPR_SYNC_SEEK    1u
+#define TIKU_FLPR_SYNC_ON      2u
+#define TIKU_FLPR_SYNC_LOST    3u
+
+/** @brief scan_req: answer scannable adverts with a scan request. */
+#define TIKU_FLPR_SCAN_ACTIVE  0x10u
+/** @brief scan_req: scan_addr is a random address (the request's TxAdd). */
+#define TIKU_FLPR_SCAN_RANDOM  0x20u
+/** @brief A report's f2a_llid: the PDU answers this scanner's request. */
+#define TIKU_FLPR_REP_RSP      (1u << 12)
+/** @brief A report's f2a_llid: an AUX_CHAIN_IND, more of the last report. */
+#define TIKU_FLPR_REP_CHAIN    (1u << 13)
+/** @brief A report's f2a_llid: the advert a response answers was an
+ *         ADV_IND. */
+#define TIKU_FLPR_REP_CONN     (1u << 14)
+/** @brief A report's f2a_llid: a PDU before it in its chain was not handed
+ *         over. */
+#define TIKU_FLPR_REP_GAP      (1u << 15)
+/** @brief A report's f2a_llid: with TIKU_FLPR_REP_SID_OK, the SID of the
+ *         AUX_ADV_IND a response answers, << 24. */
+#define TIKU_FLPR_REP_SID_OK   (1u << 28)
+/** @brief A report's f2a_llid: a PDU of the periodic train in sync. */
+#define TIKU_FLPR_REP_SYNC     (1u << 29)
 
 _Static_assert(sizeof(tiku_flpr_shared_t) <= TIKU_FLPR_PAGE_BYTES,
                "the shared page is the carve's top 2.75 KB");
@@ -381,14 +494,15 @@ typedef struct {
                                         /* event to the next, before the     */
                                         /* 0..10 ms delay; 0 = 20000         */
     /* Extended advertising: ADV_EXT_IND on the three primary channels
-     * points at the AUX_ADV_IND in the page's ext_pdu, sent on data channel
-     * aux_ch.  PHYs are 0 1M, 1 2M, 2 Coded. */
+     * points at the AUX_ADV_IND at ext_at in the page's pool, sent on data
+     * channel aux_ch.  PHYs are 0 1M, 1 2M, 2 Coded. */
     uint8_t  ext;                       /* 0 legacy, 1 not connectable,     */
                                         /* 2 connectable                    */
     uint8_t  pri_phy;                   /* primary: 0 or 2                  */
     uint8_t  sec_phy;
     uint8_t  aux_ch;                    /* 0..36                            */
     uint16_t adi;                       /* DID, and the SID in the top 4    */
+    uint16_t ext_at;                    /* the AUX_ADV_IND, in the pool     */
 } tiku_flpr_conn_t;
 
 /* TIKU_FLPR_CMD_CONN_INIT's argument in arg: the peer to connect to,
@@ -486,6 +600,16 @@ _Static_assert(sizeof(tiku_flpr_conn_t) <= TIKU_FLPR_ARG_BYTES &&
  *         whenever no link's or advertiser's event is due, and report what
  *         is heard; with 0, stop. */
 #define TIKU_FLPR_CMD_SCAN       12u
+/** @brief Take set[cmd_link]: advertise it from now on beside the links,
+ *         the job and the scanner, or with kind 0 stop it; set_on follows.
+ *         A set that runs is taken again, its periodic train kept. */
+#define TIKU_FLPR_CMD_SET        13u
+/** @brief Take sync_req: look for that periodic train while the scanner
+ *         runs and then receive it, or stop; sync_state follows. */
+#define TIKU_FLPR_CMD_SYNC       14u
+/** @brief Take pool_hold: while it is nonzero no set sends from the pool;
+ *         pool_held follows. */
+#define TIKU_FLPR_CMD_HOLD       15u
 /** @brief Response words the firmware writes to rsp. */
 #define TIKU_FLPR_RSP_PARKED  1u
 /** @brief VEVIF task the app core triggers to end a WFI of the firmware;

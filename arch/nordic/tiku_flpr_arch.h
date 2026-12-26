@@ -380,23 +380,70 @@ uint32_t tiku_flpr_arch_conn_updates(uint32_t *chan_map, uint32_t *conn_upd);
 void tiku_flpr_arch_conn_stop(void);
 
 /**
- * @brief Start extended advertising on the FLPR without blocking: its
- *        ADV_EXT_INDs on the primary PHY point at @p pdu, the AUX_ADV_IND,
- *        on data channel @p aux_ch and the secondary PHY.
+ * @brief Start connectable extended advertising on the FLPR without
+ *        blocking: its ADV_EXT_INDs on the primary PHY point at the
+ *        AUX_ADV_IND at @p at in the pool, on data channel @p aux_ch and
+ *        the secondary PHY.
  *
- * @param pdu          The AUX_ADV_IND as the RADIO sends it: S0, LENGTH,
- *                     the S1 slot, the payload; @p len bytes in all
- * @param addr         Its AdvA, which an AUX_CONNECT_REQ must name
- * @param connectable  Nonzero to take a link from an AUX_CONNECT_REQ
- * @param pri_phy      0 1M or 2 Coded
- * @param sec_phy      0 1M, 1 2M or 2 Coded
- * @param adi          The ADI both PDUs carry: DID, the SID in the top 4
+ * @param at       The AUX_ADV_IND in the pool as the RADIO sends it: S0,
+ *                 LENGTH, the S1 slot, the payload
+ * @param addr     Its AdvA, which an AUX_CONNECT_REQ must name
+ * @param pri_phy  0 1M or 2 Coded
+ * @param sec_phy  0 1M, 1 2M or 2 Coded
+ * @param adi      The ADI both PDUs carry: DID, the SID in the top 4
  * @return 0 handed over, -1 not running / bad args.  Poll conn_active().
  */
-int tiku_flpr_arch_conn_start_ext(const uint8_t *pdu, uint32_t len,
-                                  const uint8_t *addr, uint8_t connectable,
+int tiku_flpr_arch_conn_start_ext(uint16_t at, const uint8_t *addr,
                                   uint8_t pri_phy, uint8_t sec_phy,
                                   uint8_t aux_ch, uint16_t adi);
+
+/**
+ * @brief The page's pool of advertising PDUs, TIKU_FLPR_POOL_BYTES long.
+ *
+ * A PDU is written only while no set and no job that sends it runs.
+ */
+uint8_t *tiku_flpr_arch_pool(void);
+
+/**
+ * @brief Hand the FLPR advertising set @p set, below TIKU_FLPR_SETS: it
+ *        advertises @p in beside the links, the job and the scanner; with
+ *        kind 0 it stops, and the call waits until it is off the radio.
+ * @return 0, or -1 with the FLPR not running or a bad argument
+ */
+int tiku_flpr_arch_set(uint8_t set, const tiku_flpr_set_t *in);
+
+/**
+ * @brief Ask the FLPR's sets to send nothing from the pool (@p on 1), and
+ *        wait until they do not, or let them go on (0).
+ *
+ * While held the pool may be rewritten and each set handed over again with
+ * tiku_flpr_arch_set(); a set's periodic train keeps its time and counter.
+ *
+ * @return 0, or -1 with the FLPR not running or the hold not taken
+ */
+int tiku_flpr_arch_pool_hold(uint8_t on);
+
+/** @brief Extended advertising events set @p set has sent since it
+ *         started. */
+uint32_t tiku_flpr_arch_set_events(uint8_t set);
+
+/**
+ * @brief Hand the FLPR the periodic train to sync to: it takes the train
+ *        from the scanner's reception and then receives each AUX_SYNC_IND;
+ *        with seek 0 the sync ends, and the call waits until it is off the
+ *        radio.
+ * @return 0, or -1 with the FLPR not running or a bad argument
+ */
+int tiku_flpr_arch_sync(const tiku_flpr_sync_t *req);
+
+/**
+ * @brief The periodic sync's TIKU_FLPR_SYNC_ state.
+ * @param phy       When not NULL, the train's PHY: 0 1M, 1 2M, 2 Coded
+ * @param interval  When not NULL, its interval in 1.25 ms units
+ * @param sca       When not NULL, the advertiser's clock accuracy, 0..7
+ */
+uint8_t tiku_flpr_arch_sync_state(uint8_t *phy, uint16_t *interval,
+                                  uint8_t *sca);
 
 /**
  * @brief Start advertising and holding a link on the FLPR without blocking.
@@ -466,16 +513,20 @@ uint32_t tiku_flpr_arch_conn_rx_info(void);
 void tiku_flpr_arch_conn_rx_drop(void);
 
 /**
- * @brief Start the FLPR's scanner on @p phys (bit 0 1M, bit 2 Coded), or
- *        stop it with 0 and wait until it is off the radio.
+ * @brief Start the FLPR's scanner on the PHYs in @p mode (bit 0 1M, bit 2
+ *        Coded), or stop it with 0 and wait until it is off the radio.
  *
  * It listens whenever no link's or advertiser's event is due, and naps
  * instead while the M33 waits for the radio; its reports come as
  * conn_rx_link() 0xFF.
  *
+ * @param mode   The PHYs, with TIKU_FLPR_SCAN_ACTIVE to send scan requests
+ *               and TIKU_FLPR_SCAN_RANDOM when @p scana is a random address
+ * @param scana  The requests' ScanA, 6 octets least first; not read for a
+ *               passive scan
  * @return 0, or -1 with the FLPR not running
  */
-int tiku_flpr_arch_scan(uint8_t phys);
+int tiku_flpr_arch_scan(uint8_t mode, const uint8_t *scana);
 
 /**
  * @brief 1 while the firmware holds the radio for a job, so that this core
