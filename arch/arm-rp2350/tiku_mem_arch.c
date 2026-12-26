@@ -61,7 +61,6 @@ extern uint32_t __tiku_nvm_flash_size;
 #define ROM_FUNC_FLASH_ENTER_CMD_XIP      0x5843U  /* 'C' | ('X'<<8) */
 
 /** @brief ROM function pointer types for boot-ROM flash operations. */
-typedef void *(*rom_lookup_fn_t)(uint32_t code, uint32_t mask);
 typedef void (*rom_void_fn_t)(void);
 typedef void (*rom_flash_erase_fn_t)(uint32_t flash_offset, size_t count,
                                      uint32_t block_size,
@@ -69,14 +68,9 @@ typedef void (*rom_flash_erase_fn_t)(uint32_t flash_offset, size_t count,
 typedef void (*rom_flash_program_fn_t)(uint32_t flash_offset,
                                        const uint8_t *data, size_t count);
 
-/* The boot ROM's table-lookup function, whose 16-bit address sits at ROM
- * address 0x16; the PRIMASK save and mask around the ROM's flash calls,
- * which suspend XIP; and the XIP window the result is read back through.
- * A host model defines these to its own. */
-#ifndef TIKU_RP2350_ROM_LOOKUP
-#define TIKU_RP2350_ROM_LOOKUP() \
-    ((rom_lookup_fn_t)(uintptr_t)*(volatile uint16_t *)(uintptr_t)0x16U)
-#endif
+/* The PRIMASK save and mask around the ROM's flash calls, which suspend XIP,
+ * and the XIP window the result is read back through.  A host model defines
+ * these to its own. */
 #ifndef TIKU_RP2350_FLASH_IRQ_SAVE
 #define TIKU_RP2350_FLASH_IRQ_SAVE(state) do {                  \
         __asm__ volatile ("mrs %0, primask" : "=r"(state));      \
@@ -110,7 +104,7 @@ static uint8_t                g_rom_resolved;
  * @param code    ROM_TABLE_CODE value identifying the desired function.
  * @return Pointer to the ROM function, or NULL if not found under either mask.
  */
-static void *rom_lookup_any(rom_lookup_fn_t lookup, uint32_t code) {
+static void *rom_lookup_any(tiku_rp2350_rom_lookup_fn_t lookup, uint32_t code) {
     /* ARM_SEC first, then ARM_NONSEC for a function listed only there. */
     void *p = lookup(code, 0x0004U);
     if (p == NULL) {
@@ -127,7 +121,7 @@ static void *rom_lookup_any(rom_lookup_fn_t lookup, uint32_t code) {
  * lookup function every pointer stays NULL, and flash commits fail.
  */
 static void rom_resolve_once(void) {
-    rom_lookup_fn_t lookup;
+    tiku_rp2350_rom_lookup_fn_t lookup;
 
     if (g_rom_resolved) {
         return;

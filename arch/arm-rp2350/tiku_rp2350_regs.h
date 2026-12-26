@@ -53,6 +53,29 @@
 #endif
 
 /*---------------------------------------------------------------------------*/
+/* BOOT ROM                                                                  */
+/*---------------------------------------------------------------------------*/
+
+/** The boot ROM's table lookup: the function @p code names for the security
+ *  state in @p mask, or NULL. */
+typedef void *(*tiku_rp2350_rom_lookup_fn_t)(uint32_t code, uint32_t mask);
+
+/* The lookup function, whose 16-bit address sits at ROM address 0x16.  A
+ * host model defines this to its own. */
+#ifndef TIKU_RP2350_ROM_LOOKUP
+static inline tiku_rp2350_rom_lookup_fn_t tiku_rp2350_rom_lookup(void) {
+    uint32_t address;
+
+    /* An ldrh, because 0x16 is below the addresses the compiler takes for C
+     * objects. */
+    __asm__ volatile ("ldrh %0, [%1]" : "=r" (address)
+                      : "r" ((uintptr_t)0x16U) : "memory");
+    return (tiku_rp2350_rom_lookup_fn_t)(uintptr_t)address;
+}
+#define TIKU_RP2350_ROM_LOOKUP() tiku_rp2350_rom_lookup()
+#endif
+
+/*---------------------------------------------------------------------------*/
 /* PERIPHERAL BASE ADDRESSES                                                 */
 /*---------------------------------------------------------------------------*/
 

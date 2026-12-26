@@ -61,14 +61,8 @@ void tiku_cpu_rp2350_delay_ms(unsigned int ms) {
 /** @brief Read the chip identifier words through the secure boot-ROM API. */
 static int rp2350_chip_id(uint32_t words[4])
 {
-    typedef void *(*lookup_fn)(uint32_t, uint32_t);
     typedef int (*info_fn)(uint32_t *, uint32_t, uint32_t);
-    uint32_t lookup_address;
-    lookup_fn lookup;
-    /* The ROM table starts below the compiler's valid C object range. */
-    __asm__ volatile ("ldrh %0, [%1]" : "=r" (lookup_address)
-                      : "r" ((uintptr_t)0x16u) : "memory");
-    lookup = (lookup_fn)(uintptr_t)lookup_address;
+    tiku_rp2350_rom_lookup_fn_t lookup = TIKU_RP2350_ROM_LOOKUP();
     info_fn info;
     if (!lookup) {
         return -1;
@@ -146,7 +140,6 @@ uint16_t tiku_cpu_rp2350_reset_reason(void) {
  * then needs the button.
  */
 void tiku_cpu_rp2350_reboot_to_bootsel(void) {
-    typedef void *(*lookup_fn_t)(uint32_t code, uint32_t mask);
     typedef void (*reset_usb_boot_fn_t)(uint32_t pin_mask,
                                         uint32_t iface_mask);
     typedef int  (*reboot_fn_t)(uint32_t flags, uint32_t delay_ms,
@@ -154,16 +147,13 @@ void tiku_cpu_rp2350_reboot_to_bootsel(void) {
 
     static const uint32_t MASKS[] = { 0x0004U, 0x0010U };
     volatile uint32_t i;
-    uint16_t lookup_addr;
-    lookup_fn_t lookup;
+    tiku_rp2350_rom_lookup_fn_t lookup;
     void *func;
     uint8_t k;
 
     /* Wait until the PL011 has sent its last byte, so output written
      * before the reboot reaches the host. */
-    while (_RP2350_REG(RP2350_UART_FR) & RP2350_UART_FR_BUSY) {
-        /* spin */
-    }
+    tiku_rp2350_uart_drain();
 
     /* About 1 ms more at 150 MHz before the reboot starts. */
     for (i = 0; i < 200000U; i++) {
@@ -184,12 +174,8 @@ void tiku_cpu_rp2350_reboot_to_bootsel(void) {
     __asm__ volatile ("dsb" ::: "memory");
     __asm__ volatile ("isb" ::: "memory");
 
-    /* RP2350 ARM: bootrom lookup function pointer is at fixed ROM
-     * offset 0x16 (see BOOTROM_TABLE_LOOKUP_OFFSET in pico-sdk). */
-    lookup_addr = *(volatile uint16_t *)(uintptr_t)0x16U;
-    lookup = (lookup_fn_t)(uintptr_t)lookup_addr;
-
-    if (lookup != (lookup_fn_t)0) {
+    lookup = TIKU_RP2350_ROM_LOOKUP();
+    if (lookup != (tiku_rp2350_rom_lookup_fn_t)0) {
         /* Try reset_usb_boot() ('U','B') first under each mask. */
         for (k = 0; k < (uint8_t)(sizeof(MASKS) / sizeof(MASKS[0])); k++) {
             func = lookup(0x4255U, MASKS[k]);
@@ -214,9 +200,7 @@ void tiku_cpu_rp2350_reboot_to_bootsel(void) {
     /* No boot ROM call took effect: print a marker and reset through the
      * watchdog.  TikuOS boots again; BOOTSEL then needs the button. */
     tiku_uart_puts("[BOOTSEL: rom lookup failed; resetting]\n");
-    while (_RP2350_REG(RP2350_UART_FR) & RP2350_UART_FR_BUSY) {
-        /* drain */
-    }
+    tiku_rp2350_uart_drain();
     _RP2350_REG(RP2350_WD_CTRL) = 0U;
     _RP2350_REG(RP2350_WD_LOAD) = 0U;
     _RP2350_REG(RP2350_WD_CTRL) = RP2350_WD_CTRL_TRIGGER
