@@ -103,7 +103,9 @@ Preserve returns `AGAIN` while an object is active. Drop-new returns `CANCELLED`
 and counts one drop per offered object id. Latest cancels the preceding
 object's outstanding chunks; drain their completions before the replacement
 is admitted. Its first chunk carries a discontinuity marker. Reader state
-counts an incomplete object replaced by that marker.
+counts an incomplete object replaced by that marker. An object that failed is
+dropped the same way: once its completions are drained, the next object is
+admitted under any policy, with the marker.
 
 ## Shared-memory backend
 

@@ -129,7 +129,13 @@ tiku_ipc_err_t tiku_ipc_stream_offer(tiku_ipc_stream_t *s,
          policy != TIKU_IPC_STREAM_LATEST) ||
         tiku_ipc_query(endpoint,&status) != TIKU_IPC_OK)
         return TIKU_IPC_INVALID;
-    if (s->total && !tiku_ipc_stream_done(s)) {
+    if (s->total && s->failed && !s->pending[0].slot_plus_one &&
+        !s->pending[1].slot_plus_one) {
+        /* A failed object with no chunk out is over.  The reader may hold
+         * part of it, so the next object is marked as after a loss. */
+        if (!s->replacing) { s->dropped++; s->replacing = 1; }
+        replacing = 1;
+    } else if (s->total && !tiku_ipc_stream_done(s)) {
         if (object <= s->object) return TIKU_IPC_INVALID;
         if (policy == TIKU_IPC_STREAM_PRESERVE) return TIKU_IPC_AGAIN;
         if (policy == TIKU_IPC_STREAM_DROP_NEW) {

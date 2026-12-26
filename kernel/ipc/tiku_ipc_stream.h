@@ -53,6 +53,8 @@ tiku_ipc_err_t tiku_ipc_stream_open(tiku_ipc_stream_t *stream,
  * @note LATEST cancels old loans and returns AGAIN until completions are drained.
  * No source bytes are retained. Dropped objects are counted; retry the latest
  * source after OK. DROP_NEW returns CANCELLED when it discards the offered id.
+ * A failed object counts as dropped and, once its completions are drained, no
+ * policy holds the next one back for it.
  */
 tiku_ipc_err_t tiku_ipc_stream_offer(tiku_ipc_stream_t *stream,
     tiku_ipc_endpoint_t endpoint, uint32_t object, uint32_t total,
