@@ -5,11 +5,11 @@
  *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
  *
- * tiku_clock_hal.h - system clock functions every port implements.
+ * tiku_clock_hal.h - system clock functions a port implements.
  *
  * Declares the tick, seconds, delay and clock-fault calls behind
- * kernel/timers/tiku_clock.c; each port defines them in its timer arch file.
- * Includes no platform header.
+ * kernel/timers/tiku_clock.c.  ESP32-C6 defines no fine counter or seconds
+ * setter, RA8P1 no seconds setter.  Includes no platform header.
  *
  * SPDX-License-Identifier: Apache-2.0
  */

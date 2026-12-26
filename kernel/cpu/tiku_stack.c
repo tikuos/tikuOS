@@ -64,7 +64,7 @@ static void stack_paint_between(uintptr_t bottom, uintptr_t sp, uint32_t margin)
     }
 
     lo = (uint32_t *)((bottom + 3u) & ~(uintptr_t)3u);
-    hi = (uint32_t *)((sp - margin) & ~(uintptr_t)3u);
+    hi = (uint32_t *)((sp - (uintptr_t)margin) & ~(uintptr_t)3u);
     while (lo < hi) {
         *lo++ = TIKU_STACK_PAINT;
     }

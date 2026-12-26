@@ -72,7 +72,7 @@ typedef enum {
  *                 into the DCO presets
  * @return TIKU_BOOT_SUCCESS, or TIKU_BOOT_ERROR when the memory or peripheral
  *         stage finds that a flash, PSRAM or console the port needs did not
- *         start
+ *         start, or the services stage that IPC did not
  */
 int tiku_cpu_full_init(unsigned int cpu_freq);
 

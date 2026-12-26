@@ -17,23 +17,31 @@
 #error "The ELF32 loader requires a little-endian host"
 #endif
 
+/*---------------------------------------------------------------------------*/
+/* ELF32 RECORDS                                                             */
+/*---------------------------------------------------------------------------*/
+
 typedef struct {
     uint8_t ident[16];
     uint16_t type, machine;
     uint32_t version, entry, phoff, shoff, flags;
     uint16_t ehsize, phsize, phnum, shsize, shnum, shstr;
 } file_header_t;
+
 typedef struct {
     uint32_t type, offset, vaddr, paddr, filesz, memsz, flags, align;
 } segment_t;
+
 typedef struct {
     uint32_t name, type, flags, addr, offset, size, link, info, align, entsize;
 } section_t;
+
 typedef struct {
     uint32_t name, value, size;
     uint8_t info, other;
     uint16_t section;
 } symbol_t;
+
 typedef struct { uint32_t offset, info, addend; } rela_t;
 typedef struct { uint32_t offset, info; } rel_t;
 
@@ -47,6 +55,8 @@ enum { EM_ARM = 40, EM_RISCV = 243,
        SHT_DYNAMIC = 6, SHT_NOBITS = 8, SHT_REL = 9, SHT_DYNSYM = 11, SHT_RELR = 19,
        SHF_ALLOC = 2, SHF_TLS = 1024 };
 
+/** What the checks find in a file: its two segments, symbol and name tables,
+ *  image extent and alignment, entry address and machine. */
 typedef struct {
     const tiku_elf_reader_t *r;
     file_header_t h;
@@ -56,28 +66,39 @@ typedef struct {
     int is_arm;
 } layout_t;
 
+/*---------------------------------------------------------------------------*/
+/* READING THE FILE                                                          */
+/*---------------------------------------------------------------------------*/
+
 /** Check a span without forming its end until it fits. */
 static int fits(uint32_t offset, uint32_t bytes, uint32_t limit)
 {
     return offset <= limit && bytes <= limit - offset;
 }
 
+/** Whether @p bytes at image address @p address lie in @p s; with @p file, in
+ *  the part the file supplies. */
 static int inside(uint32_t address, uint32_t bytes, const segment_t *s, int file)
 {
     return address >= s->vaddr && fits(address - s->vaddr, bytes, file ? s->filesz : s->memsz);
 }
 
+/** Read @p n bytes at file offset @p offset; 0 past the end or on a failed
+ *  read. */
 static int fetch(const tiku_elf_reader_t *r, uint32_t offset, void *out, uint32_t n)
 {
     return fits(offset, n, r->size) && !r->read(r->ctx, offset, out, n);
 }
 
+/** Read section header @p i; 0 when its data is not inside the file. */
 static int section(const layout_t *l, uint32_t i, section_t *s)
 {
     return i < l->h.shnum && fetch(l->r, l->h.shoff + i * sizeof *s, s, sizeof *s) &&
            (s->type == SHT_NOBITS || fits(s->offset, s->size, l->r->size));
 }
 
+/** Read the string at @p offset of table @p s; 0 unless it ends within 128
+ *  bytes and the table. */
 static int string_at(const layout_t *l, const section_t *s, uint32_t offset, char out[128])
 {
     if (offset >= s->size) return 0;
@@ -86,6 +107,12 @@ static int string_at(const layout_t *l, const section_t *s, uint32_t offset, cha
     return fetch(l->r, s->offset + offset, out, n) && memchr(out, 0, n);
 }
 
+/*---------------------------------------------------------------------------*/
+/* CHECKS                                                                    */
+/*---------------------------------------------------------------------------*/
+
+/** Whether the file is for this machine: RV32 with the RVC and single-float
+ *  ABI flags, or Arm EABI5 hard-float; a host build takes both. */
 static int header_machine_ok(const file_header_t *h, int *is_arm)
 {
 #if defined(__riscv)
@@ -117,6 +144,8 @@ static int header_machine_ok(const file_header_t *h, int *is_arm)
 #endif
 }
 
+/** Find the one read-execute and the one read-write PT_LOAD segment, inside
+ *  @p limit and the code below the data. */
 static int segments(layout_t *l, uint32_t limit)
 {
     l->alignment = 4;
@@ -142,6 +171,8 @@ static int segments(layout_t *l, uint32_t limit)
     return TIKU_ELF_OK;
 }
 
+/** Whether the dynamic section holds only tags the loader takes for the
+ *  machine, up to DT_NULL. */
 static int dynamic_ok(const layout_t *l, const section_t *s)
 {
     if (s->entsize != 8 || s->size % 8) return 0;
@@ -173,6 +204,8 @@ static int identity_data(const section_t *s)
     return s->type == 1 && s->size == 32;
 }
 
+/** Check every allocated section against its segment, find the symbol table and
+ *  compare the identity section with the contract's fingerprint. */
 static int metadata(layout_t *l, const tiku_elf_contract_t *c)
 {
     section_t strings;
@@ -211,12 +244,15 @@ static int metadata(layout_t *l, const tiku_elf_contract_t *c)
     return dynamic && l->symbol_index ? TIKU_ELF_OK : TIKU_ELF_FORMAT;
 }
 
+/** Read dynamic symbol @p i; 0 past the table's end. */
 static int symbol_at(const layout_t *l, uint32_t i, symbol_t *s)
 {
     return i < l->symbols.size / sizeof *s &&
            fetch(l->r, l->symbols.offset + i * sizeof *s, s, sizeof *s);
 }
 
+/** Check that every import resolves and that the one export is the contract's
+ *  entry. */
 static int exports(layout_t *l, const tiku_elf_contract_t *c, const tiku_elf_target_t *t)
 {
     int found = 0;
@@ -240,6 +276,10 @@ static int exports(layout_t *l, const tiku_elf_contract_t *c, const tiku_elf_tar
     return found ? TIKU_ELF_OK : TIKU_ELF_FORMAT;
 }
 
+/*---------------------------------------------------------------------------*/
+/* PLACEMENT                                                                 */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Mark one writable word offset as patched; returns 0 on duplicate or bad bounds. */
 static int mark_reloc_slot(const layout_t *l, uint8_t *seen, uint32_t offset)
 {
@@ -252,6 +292,8 @@ static int mark_reloc_slot(const layout_t *l, uint8_t *seen, uint32_t offset)
     return 1;
 }
 
+/** Apply the RELA records: R_RISCV_RELATIVE, and R_RISCV_32 and _JUMP_SLOT to
+ *  imports. */
 static int relocate_riscv(const layout_t *l, const tiku_elf_target_t *t, tiku_elf_image_t *img)
 {
     uint8_t *seen = img->write_map + img->bytes;
@@ -287,6 +329,8 @@ static int relocate_riscv(const layout_t *l, const tiku_elf_target_t *t, tiku_el
     return TIKU_ELF_OK;
 }
 
+/** Apply the REL records: R_ARM_RELATIVE, and R_ARM_ABS32, _GLOB_DAT and
+ *  _JUMP_SLOT to imports. */
 static int relocate_arm(const layout_t *l, const tiku_elf_target_t *t, tiku_elf_image_t *img)
 {
     uint8_t *seen = img->write_map + img->bytes;
@@ -327,6 +371,7 @@ static int relocate_arm(const layout_t *l, const tiku_elf_target_t *t, tiku_elf_
     return TIKU_ELF_OK;
 }
 
+/** Copy the file part of @p s into @p map, 512 bytes a read. */
 static int copy_segment(const tiku_elf_reader_t *r, const segment_t *s, uint8_t *map)
 {
     for (uint32_t i = 0; i < s->filesz;) {
@@ -337,6 +382,10 @@ static int copy_segment(const tiku_elf_reader_t *r, const segment_t *s, uint8_t 
     }
     return TIKU_ELF_OK;
 }
+
+/*---------------------------------------------------------------------------*/
+/* PUBLIC FUNCTIONS                                                          */
+/*---------------------------------------------------------------------------*/
 
 /** Read the file header; nonzero for a little-endian ELF32 ET_DYN that
  * header_machine_ok() accepts, with both header tables inside the file. */

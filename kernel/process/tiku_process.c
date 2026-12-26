@@ -57,27 +57,37 @@ struct event_item {
 #endif
 };
 
+/*---------------------------------------------------------------------------*/
+/* OBSERVERS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 #if TIKU_PROCESS_OBSERVERS_ENABLE
+/** The observers tiku_process_observer_add() has bound; NULL call: free. */
 static struct {
     tiku_process_observer_t call;
     void *context;
 } observers[TIKU_PROCESS_OBSERVERS_MAX];
 
+/** @brief Tell every observer of @p transition for @p ev at @p p. */
 static void observe(struct tiku_process *p, uint32_t instance,
                     tiku_event_t ev, tiku_process_transition_t transition)
 {
     unsigned i;
     const tiku_process_observation_t record = {p, instance, ev, transition};
     for (i = 0; i < TIKU_PROCESS_OBSERVERS_MAX; i++) {
-        if (observers[i].call != NULL)
+        if (observers[i].call != NULL) {
             observers[i].call(&record, observers[i].context);
+        }
     }
 }
 
 uint8_t tiku_process_observer_add(tiku_process_observer_t call, void *context)
 {
     unsigned i;
-    if (call == NULL || TIKU_THIS() != NULL) return 0;
+
+    if (call == NULL || TIKU_THIS() != NULL) {
+        return 0;
+    }
     for (i = 0; i < TIKU_PROCESS_OBSERVERS_MAX; i++) {
         if (observers[i].call == NULL) {
             observers[i].context = context;
@@ -87,6 +97,8 @@ uint8_t tiku_process_observer_add(tiku_process_observer_t call, void *context)
     }
     return 0;
 }
+
+/** Report a transition; nothing in a build without observers. */
 #define OBSERVE(p, instance, ev, transition) observe(p, instance, ev, transition)
 #else
 #define OBSERVE(p, instance, ev, transition) ((void)0)

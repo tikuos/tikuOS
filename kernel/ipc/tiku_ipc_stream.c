@@ -13,20 +13,29 @@
 #include <string.h>
 
 #if TIKU_IPC_ENABLE
+/** The first word of a chunk. */
 #define STREAM_MAGIC 0x31535049UL
 
+/*---------------------------------------------------------------------------*/
+/* CHUNK ENCODING                                                            */
+/*---------------------------------------------------------------------------*/
+
+/** @brief Read an unaligned little-endian word. */
 static uint32_t get32(const uint8_t *p)
 {
     return (uint32_t)p[0] | (uint32_t)p[1] << 8 |
            (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
 }
 
+/** @brief Write an unaligned little-endian word. */
 static void put32(uint8_t *p, uint32_t value)
 {
     unsigned i;
     for (i = 0; i < 4; i++) p[i] = (uint8_t)(value >> (i * 8));
 }
 
+/** @brief Carry CRC-32 state @p crc over @p length bytes; the caller seeds it
+ *         with all ones and inverts the result. */
 static uint32_t crc_bytes(uint32_t crc, const uint8_t *p, uint16_t length)
 {
     unsigned bit;
@@ -37,6 +46,10 @@ static uint32_t crc_bytes(uint32_t crc, const uint8_t *p, uint16_t length)
     }
     return crc;
 }
+
+/*---------------------------------------------------------------------------*/
+/* SENDER                                                                    */
+/*---------------------------------------------------------------------------*/
 
 tiku_ipc_err_t tiku_ipc_stream_open(tiku_ipc_stream_t *s,
     tiku_ipc_endpoint_t endpoint, uint32_t object, uint32_t total)
@@ -50,7 +63,9 @@ tiku_ipc_err_t tiku_ipc_stream_open(tiku_ipc_stream_t *s,
             TIKU_IPC_OK || !status.open) return TIKU_IPC_INVALID;
     if (s->session == status.session && object <= s->object) return TIKU_IPC_INVALID;
     *s = (tiku_ipc_stream_t){0};
-    s->endpoint = endpoint; s->object = object; s->total = total;
+    s->endpoint = endpoint;
+    s->object = object;
+    s->total = total;
     s->session = status.session;
     return TIKU_IPC_OK;
 }
@@ -67,7 +82,8 @@ tiku_ipc_err_t tiku_ipc_stream_write(tiku_ipc_stream_t *s,
     if (s == NULL || data == NULL || !length || length > TIKU_IPC_STREAM_CHUNK ||
         s->failed || s->replacing || s->offset > s->total || length > s->total - s->offset)
         return TIKU_IPC_INVALID;
-    for (i = 0; i < 2; i++) if (!s->pending[i].slot_plus_one) break;
+    for (i = 0; i < 2; i++)
+        if (!s->pending[i].slot_plus_one) break;
     if (i == 2) return TIKU_IPC_AGAIN;
     result = tiku_ipc_buffer_alloc((uint16_t)(length + TIKU_IPC_STREAM_HEADER), &buffer);
     if (result != TIKU_IPC_OK) return result;
@@ -77,10 +93,13 @@ tiku_ipc_err_t tiku_ipc_stream_write(tiku_ipc_stream_t *s,
         return result;
     }
     p = memory;
-    put32(p, STREAM_MAGIC); put32(p + 4, s->session);
-    put32(p + 8, s->object); put32(p + 12, s->total);
+    put32(p, STREAM_MAGIC);
+    put32(p + 4, s->session);
+    put32(p + 8, s->object);
+    put32(p + 12, s->total);
     put32(p + 16, s->offset);
-    p[20] = (uint8_t)length; p[21] = (uint8_t)(length >> 8);
+    p[20] = (uint8_t)length;
+    p[21] = (uint8_t)(length >> 8);
     p[22] = length == s->total - s->offset;
     p[23] = s->discontinuity && !s->offset;
     memcpy(p + TIKU_IPC_STREAM_HEADER, data, length);
@@ -127,37 +146,50 @@ tiku_ipc_err_t tiku_ipc_stream_offer(tiku_ipc_stream_t *s,
     if (!s || !object || !total ||
         (policy != TIKU_IPC_STREAM_PRESERVE && policy != TIKU_IPC_STREAM_DROP_NEW &&
          policy != TIKU_IPC_STREAM_LATEST) ||
-        tiku_ipc_query(endpoint,&status) != TIKU_IPC_OK)
+        tiku_ipc_query(endpoint, &status) != TIKU_IPC_OK)
         return TIKU_IPC_INVALID;
     if (s->total && s->failed && !s->pending[0].slot_plus_one &&
         !s->pending[1].slot_plus_one) {
         /* A failed object with no chunk out is over.  The reader may hold
          * part of it, so the next object is marked as after a loss. */
-        if (!s->replacing) { s->dropped++; s->replacing = 1; }
+        if (!s->replacing) {
+            s->dropped++;
+            s->replacing = 1;
+        }
         replacing = 1;
     } else if (s->total && !tiku_ipc_stream_done(s)) {
         if (object <= s->object) return TIKU_IPC_INVALID;
         if (policy == TIKU_IPC_STREAM_PRESERVE) return TIKU_IPC_AGAIN;
         if (policy == TIKU_IPC_STREAM_DROP_NEW) {
-            if (s->last_dropped != object) { s->dropped++; s->last_dropped = object; }
+            if (s->last_dropped != object) {
+                s->dropped++;
+                s->last_dropped = object;
+            }
             return TIKU_IPC_CANCELLED;
         }
-        if (!s->replacing) { s->dropped++; s->replacing = 1; }
+        if (!s->replacing) {
+            s->dropped++;
+            s->replacing = 1;
+        }
         for (unsigned i = 0; i < 2; i++)
             if (s->pending[i].slot_plus_one)
-                (void)tiku_ipc_cancel(s->endpoint,s->pending[i]);
+                (void)tiku_ipc_cancel(s->endpoint, s->pending[i]);
         if (s->pending[0].slot_plus_one || s->pending[1].slot_plus_one)
             return TIKU_IPC_AGAIN;
         replacing = 1;
     }
     dropped = s->dropped;
-    result = tiku_ipc_stream_open(s,endpoint,object,total);
+    result = tiku_ipc_stream_open(s, endpoint, object, total);
     if (result == TIKU_IPC_OK) {
         s->dropped = dropped;
         s->discontinuity = replacing;
     }
     return result;
 }
+
+/*---------------------------------------------------------------------------*/
+/* READER                                                                    */
+/*---------------------------------------------------------------------------*/
 
 tiku_ipc_err_t tiku_ipc_stream_read(tiku_ipc_stream_reader_t *r,
     tiku_ipc_endpoint_t endpoint, const tiku_ipc_received_t *message,
@@ -170,21 +202,23 @@ tiku_ipc_err_t tiku_ipc_stream_read(tiku_ipc_stream_reader_t *r,
         !message->is_buffer) return TIKU_IPC_INVALID;
     result = tiku_ipc_loan_read(endpoint, message->submission, &memory, &bytes);
     if (result != TIKU_IPC_OK) return result;
-    return tiku_ipc_stream_decode(r,memory,bytes,data,length);
+    return tiku_ipc_stream_decode(r, memory, bytes, data, length);
 }
 
 tiku_ipc_err_t tiku_ipc_stream_decode(tiku_ipc_stream_reader_t *r,
-    const void *memory,uint16_t bytes,const void **data,uint16_t *length)
+    const void *memory, uint16_t bytes, const void **data, uint16_t *length)
 {
     const uint8_t *p;
     uint32_t session, object, total, offset;
     uint16_t payload;
-    if(!r||!memory||!data||!length)return TIKU_IPC_INVALID;
+    if (!r || !memory || !data || !length) return TIKU_IPC_INVALID;
     if (bytes <= TIKU_IPC_STREAM_HEADER) return TIKU_IPC_IO;
     p = memory;
     payload = (uint16_t)((uint16_t)p[20] | (uint16_t)p[21] << 8);
-    session = get32(p + 4); object = get32(p + 8);
-    total = get32(p + 12); offset = get32(p + 16);
+    session = get32(p + 4);
+    object = get32(p + 8);
+    total = get32(p + 12);
+    offset = get32(p + 16);
     if (get32(p) != STREAM_MAGIC || !session || !object || !total ||
         payload != bytes - TIKU_IPC_STREAM_HEADER || offset > total ||
         payload > total - offset || p[22] != (payload == total - offset) ||
@@ -198,7 +232,9 @@ tiku_ipc_err_t tiku_ipc_stream_decode(tiku_ipc_stream_reader_t *r,
             return TIKU_IPC_IO;
         if (session == r->session && r->offset != r->total) r->dropped++;
     } else if (total != r->total || offset != r->offset) return TIKU_IPC_IO;
-    r->session = session; r->object = object; r->total = total;
+    r->session = session;
+    r->object = object;
+    r->total = total;
     r->offset = offset + payload;
     *data = p + TIKU_IPC_STREAM_HEADER;
     *length = payload;

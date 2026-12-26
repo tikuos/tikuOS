@@ -431,4 +431,3 @@ struct pt {
 #endif /* TIKU_LC_PERSISTENT */
 
 #endif /* TIKU_PROTO_H_ */
-

@@ -31,8 +31,15 @@
 #error Invalid IPC resource configuration
 #endif
 
+/*---------------------------------------------------------------------------*/
+/* PRIVATE TYPES                                                             */
+/*---------------------------------------------------------------------------*/
+
+/** A submission's state: LOCAL_QUEUED waits in a local peer's queue, ACTIVE is
+ *  with the receiver or the backend, QUARANTINED ended without quiescence. */
 enum { FREE, WAITING, LOCAL_QUEUED, ACTIVE, TERMINAL, QUARANTINED };
 
+/** An endpoint: its binding, receive queue, counters and service deadline. */
 typedef struct {
     struct tiku_process *owner;
     uint32_t instance, generation, session;
@@ -45,6 +52,7 @@ typedef struct {
     void *control_context;
 } endpoint_state_t;
 
+/** A submission: its loan, the ends it runs between and its deadline. */
 typedef struct {
     tiku_ipc_transfer_t transfer;
     tiku_ipc_buffer_t buffer;
@@ -57,15 +65,24 @@ typedef struct {
     uint8_t state, cancel, finished, reported, retry_armed;
 } submission_state_t;
 
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
+/** The boot table, indexed as endpoints[] is. */
 static const tiku_ipc_endpoint_config_t *config;
 static endpoint_state_t endpoints[TIKU_IPC_ENDPOINTS_MAX];
 static submission_state_t submissions[TIKU_IPC_SUBMISSIONS_MAX];
+/** One per running process instance that has opened an endpoint: whether its
+ *  TIKU_EVENT_IPC is queued, and whether it is handling one. */
 static struct {
     struct tiku_process *owner;
     uint32_t instance;
     uint8_t queued, inside;
 } notices[TIKU_IPC_ENDPOINTS_MAX];
+/** Endpoints in the table, and where the next progress pass starts. */
 static uint16_t endpoint_count, cursor, ticket_cursor;
+/** timer_dirty: the deadline timer is to be set again by a progress pass. */
 static uint8_t initialized, pumping, timer_dirty;
 static struct tiku_timer deadline_timer;
 static void (*status_observer)(void *);
@@ -74,6 +91,10 @@ static uint32_t invalid_handles;
 /* Set by each change to what tiku_ipc_status() reports; the status observer
  * runs after a progress pass only while it is set. */
 static volatile uint8_t status_moved;
+
+/*---------------------------------------------------------------------------*/
+/* HANDLES, LIMITS AND READINESS                                             */
+/*---------------------------------------------------------------------------*/
 
 void tiku_ipc_status_moved(void)
 {
@@ -96,6 +117,7 @@ int tiku_ipc_reject_handle(void)
     return -1;
 }
 
+/** @brief Have the kernel thread preempt a worker, for the progress pass. */
 static void wake_kernel(void)
 {
 #if defined(TIKU_THREADS_ENABLE) && TIKU_THREADS_ENABLE
@@ -103,18 +125,22 @@ static void wake_kernel(void)
 #endif
 }
 
+/** @brief Most bytes of a copied message on endpoint @p e. */
 static uint16_t message_limit(unsigned e)
 {
     uint16_t limit = config[e].ops ? config[e].ops->max_message : 0;
     return limit && limit < TIKU_IPC_MESSAGE_MAX ? limit : TIKU_IPC_MESSAGE_MAX;
 }
 
+/** @brief Most bytes of a loaned buffer on endpoint @p e. */
 static uint16_t buffer_limit(unsigned e)
 {
     uint16_t limit = config[e].ops ? config[e].ops->max_buffer : 0;
     return limit && limit < TIKU_IPC_BUFFER_SIZE ? limit : TIKU_IPC_BUFFER_SIZE;
 }
 
+/** @brief Unbind @p s: a new session, and its queue and submissions cleared
+ *         at the next progress pass. */
 static void end_binding(endpoint_state_t *s)
 {
     tiku_atomic_enter();
@@ -126,6 +152,7 @@ static void end_binding(endpoint_state_t *s)
     tiku_atomic_exit();
 }
 
+/** @brief Whether @p p still runs as @p instance and may take an IPC event. */
 static int eligible(struct tiku_process *p, uint32_t instance)
 {
     if (p == NULL || !p->is_running || p->instance != instance) return 0;
@@ -135,6 +162,8 @@ static int eligible(struct tiku_process *p, uint32_t instance)
     return 1;
 }
 
+/** @brief The index @p h names, if the current process holds it; else -1,
+ *         counted in invalid_handles. */
 static int endpoint_get(tiku_ipc_endpoint_t h)
 {
     unsigned i;
@@ -148,6 +177,8 @@ static int endpoint_get(tiku_ipc_endpoint_t h)
         eligible(TIKU_THIS(), endpoints[i].instance) ? (int)i : tiku_ipc_reject_handle();
 }
 
+/** @brief The index of the live submission @p h names; else -1, counted in
+ *         invalid_handles. */
 static int submission_get(tiku_ipc_submission_t h)
 {
     unsigned i;
@@ -159,12 +190,16 @@ static int submission_get(tiku_ipc_submission_t h)
         ? (int)i : tiku_ipc_reject_handle();
 }
 
+/** @brief Whether submission @p t was made through endpoint @p e's present
+ *         binding. */
 static int owns_submission(unsigned e, unsigned t)
 {
     return submissions[t].endpoint == e &&
         submissions[t].endpoint_generation == endpoints[e].generation;
 }
 
+/** @brief Whether submission @p t may start: it waits, its retry is due, it is
+ *         the endpoint's oldest waiting one, and a bound local peer has room. */
 static int waiting_eligible(unsigned t)
 {
     const submission_state_t *s = &submissions[t];
@@ -181,6 +216,7 @@ static int waiting_eligible(unsigned t)
            endpoints[s->destination].used < TIKU_IPC_QUEUE_DEPTH;
 }
 
+/** @brief Whether endpoint @p e has a message or an unread completion. */
 static int endpoint_ready(unsigned e)
 {
     unsigned i;
@@ -193,6 +229,7 @@ static int endpoint_ready(unsigned e)
     return 0;
 }
 
+/** @brief Whether any endpoint bound by @p p as @p instance is ready. */
 static int process_ready(struct tiku_process *p, uint32_t instance)
 {
     unsigned e;
@@ -202,6 +239,8 @@ static int process_ready(struct tiku_process *p, uint32_t instance)
     return 0;
 }
 
+/** @brief Process observer: keep notices[] in step with the owner's
+ *         TIKU_EVENT_IPC, and end the bindings of one that exits. */
 static void observer(const tiku_process_observation_t *record, void *context)
 {
     unsigned i;
@@ -235,6 +274,7 @@ static void observer(const tiku_process_observation_t *record, void *context)
     wake_kernel();
 }
 
+/** @brief The deadline timer: ask for a progress pass. */
 static void deadline_callback(void *unused)
 {
     (void)unused;
@@ -242,6 +282,8 @@ static void deadline_callback(void *unused)
     wake_kernel();
 }
 
+/** @brief Whether @p name is a relative path of 1 to 30 characters with no
+ *         empty, "." or ".." part. */
 static int name_valid(const char *name)
 {
     const char *part, *end;
@@ -257,6 +299,10 @@ static int name_valid(const char *name)
         part = end + 1;
     }
 }
+
+/*---------------------------------------------------------------------------*/
+/* ENDPOINTS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 tiku_ipc_err_t tiku_ipc_init(const tiku_ipc_endpoint_config_t *table,
                             uint16_t count)
@@ -293,7 +339,8 @@ tiku_ipc_err_t tiku_ipc_open(const char *name, tiku_ipc_endpoint_t *out)
     TIKU_MEM_KERNEL_ONLY(TIKU_IPC_INVALID);
     if (!initialized || name == NULL || out == NULL || TIKU_THIS() == NULL ||
         !TIKU_THIS()->is_running) return TIKU_IPC_INVALID;
-    for (e = 0; e < endpoint_count; e++) if (!strcmp(name, config[e].name)) break;
+    for (e = 0; e < endpoint_count; e++)
+        if (!strcmp(name, config[e].name)) break;
     if (e == endpoint_count) return TIKU_IPC_INVALID;
     if (endpoints[e].bound || endpoints[e].cleanup) return TIKU_IPC_BUSY;
     if (!endpoints[e].session ||
@@ -330,13 +377,20 @@ tiku_ipc_err_t tiku_ipc_close(tiku_ipc_endpoint_t h)
     return TIKU_IPC_OK;
 }
 
+/*---------------------------------------------------------------------------*/
+/* MESSAGES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Mutate an ingress queue inside the caller's atomic section. */
 static tiku_ipc_err_t enqueue(unsigned e, const tiku_ipc_received_t *message)
 {
     endpoint_state_t *s = &endpoints[e];
     if (!s->bound || !s->session) return TIKU_IPC_DOWN;
     status_moved = 1;
-    if (s->used == TIKU_IPC_QUEUE_DEPTH) { s->drops++; return TIKU_IPC_AGAIN; }
+    if (s->used == TIKU_IPC_QUEUE_DEPTH) {
+        s->drops++;
+        return TIKU_IPC_AGAIN;
+    }
     s->queue[(s->head + s->used) % TIKU_IPC_QUEUE_DEPTH] = *message;
     s->used++;
     if (s->used > s->high_water) s->high_water = s->used;
@@ -398,7 +452,10 @@ tiku_ipc_err_t tiku_ipc_receive(tiku_ipc_endpoint_t h, tiku_ipc_received_t *out)
     if (e < 0 || out == NULL) return TIKU_IPC_INVALID;
     s = &endpoints[e];
     tiku_atomic_enter();
-    if (!s->used) { tiku_atomic_exit(); return TIKU_IPC_AGAIN; }
+    if (!s->used) {
+        tiku_atomic_exit();
+        return TIKU_IPC_AGAIN;
+    }
     *out = s->queue[s->head];
     s->head = (uint16_t)((s->head + 1u) % TIKU_IPC_QUEUE_DEPTH);
     s->used--;
@@ -417,6 +474,10 @@ tiku_ipc_err_t tiku_ipc_receive(tiku_ipc_endpoint_t h, tiku_ipc_received_t *out)
     tiku_atomic_exit();
     return TIKU_IPC_OK;
 }
+
+/*---------------------------------------------------------------------------*/
+/* LOANS                                                                     */
+/*---------------------------------------------------------------------------*/
 
 tiku_ipc_err_t tiku_ipc_submit(tiku_ipc_endpoint_t h, tiku_ipc_buffer_t buffer,
     tiku_ipc_direction_t direction, tiku_clock_time_t timeout,
@@ -464,6 +525,8 @@ tiku_ipc_err_t tiku_ipc_submit(tiku_ipc_endpoint_t h, tiku_ipc_buffer_t buffer,
     return TIKU_IPC_OK;
 }
 
+/** @brief The index of loan @p ticket if the current process received it
+ *         through @p h and it is active or quarantined; else -1. */
 static int received_loan(tiku_ipc_endpoint_t h, tiku_ipc_submission_t ticket)
 {
     int e = endpoint_get(h), t = submission_get(ticket);
@@ -569,6 +632,10 @@ tiku_ipc_err_t tiku_ipc_completion(tiku_ipc_endpoint_t h,
     }
     return TIKU_IPC_AGAIN;
 }
+
+/*---------------------------------------------------------------------------*/
+/* BACKEND SERVICE, RESET AND CONTROL                                        */
+/*---------------------------------------------------------------------------*/
 
 tiku_ipc_err_t tiku_ipc_service_at(uint16_t e, tiku_clock_time_t delay)
 {
@@ -680,8 +747,12 @@ tiku_ipc_err_t tiku_ipc_control(uint16_t e, uint16_t operation, tiku_ipc_control
     if (!initialized || e >= endpoint_count || !request || pumping) return TIKU_IPC_INVALID;
     if (!endpoints[e].control) return TIKU_IPC_UNSUPPORTED;
     backend_called(e);
-    return endpoints[e].control(endpoints[e].control_context,operation,request);
+    return endpoints[e].control(endpoints[e].control_context, operation, request);
 }
+
+/*---------------------------------------------------------------------------*/
+/* PROGRESS                                                                  */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Remove queued receipts inside the caller's atomic section. */
 static void purge_ticket(tiku_ipc_submission_t ticket)
@@ -702,6 +773,8 @@ static void purge_ticket(tiku_ipc_submission_t ticket)
     }
 }
 
+/** @brief End submission @p t: return its buffer, or quarantine it when the
+ *         backend may still access it. */
 static void finalize(unsigned t, int quiescent)
 {
     submission_state_t *s = &submissions[t];
@@ -719,12 +792,16 @@ static void finalize(unsigned t, int quiescent)
     timer_dirty = 1;
 }
 
+/** @brief One step of submission @p t: finish, expire, cancel or start it. */
 static void service_submission(unsigned t)
 {
     submission_state_t *s = &submissions[t];
     unsigned e = s->endpoint;
     if (s->state == FREE || s->state == TERMINAL) return;
-    if (s->finished) { finalize(t, 1); return; }
+    if (s->finished) {
+        finalize(t, 1);
+        return;
+    }
     if (s->state == QUARANTINED) return;
     if (!endpoints[e].bound || endpoints[e].generation != s->endpoint_generation) {
         s->cancel = 1;
@@ -789,6 +866,8 @@ static void service_submission(unsigned t)
     }
 }
 
+/** @brief Set the deadline timer to the earliest service, deadline or retry;
+ *         stop it when there is none. */
 static void rearm_timer(void)
 {
     unsigned i;
@@ -914,6 +993,10 @@ uint8_t tiku_ipc_pending(void)
     return pending;
 }
 
+/*---------------------------------------------------------------------------*/
+/* STATUS                                                                    */
+/*---------------------------------------------------------------------------*/
+
 uint16_t tiku_ipc_endpoint_count(void) { return endpoint_count; }
 
 tiku_ipc_err_t tiku_ipc_session(uint16_t e, uint32_t *out)
@@ -924,11 +1007,13 @@ tiku_ipc_err_t tiku_ipc_session(uint16_t e, uint32_t *out)
     tiku_atomic_exit();
     return TIKU_IPC_OK;
 }
+
 tiku_ipc_err_t tiku_ipc_query(tiku_ipc_endpoint_t endpoint, tiku_ipc_status_t *out)
 {
     int e = endpoint_get(endpoint);
     return e < 0 ? TIKU_IPC_INVALID : tiku_ipc_status((uint16_t)e, out);
 }
+
 const char *tiku_ipc_endpoint_name(uint16_t e)
 {
     return e < endpoint_count ? config[e].name : NULL;
@@ -956,8 +1041,11 @@ tiku_ipc_err_t tiku_ipc_status(uint16_t e, tiku_ipc_status_t *out)
     out->credits = (uint16_t)(TIKU_IPC_QUEUE_DEPTH - s->used);
     out->high_water = s->high_water;
     out->session = s->session;
-    out->sent = s->sent; out->delivered = s->delivered;
-    out->drops = s->drops; out->stale = s->stale; out->cancelled = s->cancelled;
+    out->sent = s->sent;
+    out->delivered = s->delivered;
+    out->drops = s->drops;
+    out->stale = s->stale;
+    out->cancelled = s->cancelled;
     out->invalid_handles_global = invalid_handles;
     out->open = s->bound;
     if (s->control) out->methods |= TIKU_IPC_CAP_CONTROL;

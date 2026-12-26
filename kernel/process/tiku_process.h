@@ -69,9 +69,6 @@
                                            carries the const tiku_vfs_node_t*
                                            (see tiku_vfs_watch()) */
 
-/** @brief Return code for successful process operations */
-#define TIKU_PROCESS_ERR_OK     0
-
 /*---------------------------------------------------------------------------*/
 /* TYPE DEFINITIONS                                                          */
 /*---------------------------------------------------------------------------*/
@@ -339,16 +336,6 @@ typedef struct tiku_channel {
     volatile uint8_t head;      /**< Index of oldest message */
     volatile uint8_t count;     /**< Number of messages in channel */
 } tiku_channel_t;
-
-/*---------------------------------------------------------------------------*/
-/* MESSAGE STRUCTURE                                                         */
-/*---------------------------------------------------------------------------*/
-
-/** @brief Message header: a type tag and the payload length. */
-struct tiku_msg {
-    uint8_t type;      /**< Which payload struct follows the header */
-    uint8_t len;       /**< Payload size in bytes */
-};
 
 /*---------------------------------------------------------------------------*/
 /* PROCESS DECLARATION MACROS                                                */

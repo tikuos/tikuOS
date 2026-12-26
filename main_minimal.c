@@ -377,7 +377,6 @@ int main(void)
 #include "kernel/fs/tiku_nvm_backend.h"
 #include "arch/ra8p1/tiku_gpio_arch.h"
 #include "arch/ra8p1/tiku_timer_arch.h"
-#include "arch/ra8p1/tiku_uart_arch.h"
 #include "arch/ra8p1/tiku_ra8p1_regs.h"
 #include "hal/tiku_crit_hal.h"
 
@@ -865,7 +864,6 @@ int main(void)
                                            : "ok slow, fails at 120 MHz");
                         }
                         (void)sink;
-                        (void)sink;
                     }
                 }
             }
@@ -888,7 +886,7 @@ int main(void)
         static const char *const lnname[4] = { "SE0", "J", "K", "SE1" };
         uint16_t r[8];
         int rc = tiku_ra8p1_usbhs_up(1);
-        unsigned last_dv = 99u, last_sp = 99u, last_ln = 99u, t;
+        unsigned last_dv = 99u, last_sp = 99u, last_ln = 99u;
         uint32_t last_su = 0xFFFFFFFFu;
 
         tiku_uart_printf("usbhs: up rc=%d pll_locked=%d\n", rc,
@@ -958,7 +956,6 @@ int main(void)
                     last_sp = sp;
                     last_ln = ln;
                 }
-                (void)t;
             }
             {
                 uint16_t tv[9];
@@ -1456,6 +1453,7 @@ int main(void)
 #include "arch/arm-rp2350/tiku_cpu_common.h"
 #include "arch/arm-rp2350/tiku_uart_arch.h"
 #include "arch/arm-rp2350/tiku_gpio_arch.h"
+#include "arch/arm-rp2350/tiku_device_select.h"
 #include "arch/arm-rp2350/tiku_rp2350_regs.h"
 
 int main(void)
@@ -1477,7 +1475,8 @@ int main(void)
 
     /* Two blank lines set the banner apart from earlier bytes on the
      * line. */
-    tiku_uart_puts("\n\n--- TikuOS minimal smoke test (Pico 2 W) ---\n");
+    tiku_uart_puts("\n\n--- TikuOS minimal smoke test (" TIKU_BOARD_NAME
+                   ") ---\n");
 
     unsigned long clk = tiku_cpu_rp2350_smclk_get_hz();
     int fault         = tiku_cpu_rp2350_clock_has_fault();

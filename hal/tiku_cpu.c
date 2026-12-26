@@ -612,8 +612,8 @@ unsigned int tiku_cpu_idle_mode_wakes(tiku_cpu_idle_mode_t mode) {
             return IDLE_WAKES_ALL;
     }
 #else
-    /* WFI in every mode, or no sleep at all on STM32N6: any enabled
-     * interrupt wakes the core. */
+    /* WFI, a deep sleep that the same interrupts end, or no sleep at all on
+     * STM32N6: any enabled interrupt wakes the core. */
     (void)mode;
     return IDLE_WAKES_ALL;
 #endif

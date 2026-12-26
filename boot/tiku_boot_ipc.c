@@ -5,7 +5,8 @@
  *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
  *
- * tiku_boot_ipc.c - default boot endpoint table for local process exchange.
+ * tiku_boot_ipc.c - default boot endpoint table: the local pair, then the C6,
+ * coprocessor, NPU, shared-memory, console and peer endpoints of the build.
  *
  * SPDX-License-Identifier: Apache-2.0
  */

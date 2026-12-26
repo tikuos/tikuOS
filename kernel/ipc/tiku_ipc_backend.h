@@ -24,11 +24,15 @@ typedef struct {
 } tiku_ipc_transfer_t;
 
 /**
- * @brief Transport callbacks run from progress with interrupts enabled.
+ * @brief Transport callbacks.
  *
  * start returning OK transfers access; other results retain no access.
  * quiesce confirms final access has ended; zero quarantines backing.
  * progress rearms future polling. No callback dispatches applications or IPC.
+ *
+ * @note start, progress and quiesce run from progress with interrupts enabled;
+ *       send and reset run inside the caller's tiku_ipc_send() and
+ *       tiku_ipc_reset(), and status with interrupts masked.
  */
 typedef struct {
     tiku_ipc_err_t (*send)(void *context, uint16_t endpoint, uint32_t session,

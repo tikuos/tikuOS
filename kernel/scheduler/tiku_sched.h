@@ -169,8 +169,9 @@ uint16_t tiku_sched_idle_count(void);
  * @brief The tick hook: poll the timer process when a timer exists, and wake
  *        the kernel thread.
  *
- * Every arch tick ISR but MSP430's calls it; MSP430's polls the timer process
- * directly.  Another ISR with work for a process posts it an event.
+ * The arch tick ISRs call it, but for MSP430's and ESP32-C6's, which poll the
+ * timer process directly.  Another ISR with work for a process posts it an
+ * event.
  *
  * @note Tick ISR context.
  */

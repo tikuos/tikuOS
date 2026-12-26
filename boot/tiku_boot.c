@@ -68,15 +68,6 @@
 #endif
 #endif
 
-
-/*---------------------------------------------------------------------------*/
-/* PRIVATE CONSTANTS                                                         */
-/*---------------------------------------------------------------------------*/
-
-/* No code reads this constant; the boot sequence has no timeout. */
-#define TIKU_BOOT_TIMEOUT_MS    5000
-
-
 /*---------------------------------------------------------------------------*/
 /* PRIVATE VARIABLES                                                         */
 /*---------------------------------------------------------------------------*/
@@ -221,12 +212,6 @@ tiku_boot_init_cpu(unsigned int cpu_freq)
 #endif
     tiku_cpu_freq_init(cpu_freq);
 
-    /* tiku_cpu_boot_init() has cleared LOCKLPM5 already, so this write has
-     * no effect. */
-#if defined(PLATFORM_MSP430)
-    PM5CTL0 &= ~LOCKLPM5;
-#endif
-
     return TIKU_BOOT_SUCCESS;
 }
 
@@ -355,8 +340,9 @@ tiku_boot_init_peripherals(void)
 }
 
 /**
- * @brief The scheduler, which starts processes and both timer services.
- * @return TIKU_BOOT_SUCCESS
+ * @brief The scheduler, which starts processes and both timer services; then
+ *        IPC with its endpoints, the mailbox and the saved idle mode.
+ * @return TIKU_BOOT_SUCCESS, or TIKU_BOOT_ERROR when IPC does not start
  */
 static int
 tiku_boot_init_services(void)

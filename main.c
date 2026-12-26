@@ -154,8 +154,9 @@ int main(void) {
 #if (TIKU_NET_MGR_ENABLE + 0)
   tiku_net_boot_prepare();
 #endif
-  /* /proc is assembled here, once: a process registered after this point
-   * has no /proc/<pid> directory. */
+  /* /proc is assembled here: a process registered after this point gets a
+   * /proc/<pid> directory only in a build with TIKU_PROCESS_RESOURCES_ENABLE,
+   * which refreshes the tree. */
   ret = tiku_boot_vfs_init();
   if (ret != 0) {
     MAIN_PRINTF("ERROR: VFS assembly failed (%d)\n", ret);

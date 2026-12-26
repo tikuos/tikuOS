@@ -60,8 +60,8 @@
 #endif
 
 /**
- * @brief Build the tree from the core subtrees and the providers the build
- *        includes: shell rules and jobs, init, BASIC's /data child, GUI.
+ * @brief Build the tree from the core subtrees and the node of each provider
+ *        the build includes, BASIC's under /data; then mount the network's.
  * @return tiku_vfs_tree_init()'s status
  */
 static int assemble(void)

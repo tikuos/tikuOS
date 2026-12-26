@@ -32,9 +32,6 @@ extern tiku_nvm_restore_t tiku_mem_arch_nvm_restore_status(void);
 #elif defined(PLATFORM_ESP32P4)
 #include <arch/esp32p4/tiku_nvm_arch.h>
 #endif
-#if defined(PLATFORM_RA8P1)
-extern uint32_t tiku_mem_arch_nvm_program_count(void);
-#endif
 
 #if !defined(PLATFORM_NORDIC)
 /* A save commits hz and its complement through the cell, which stores the

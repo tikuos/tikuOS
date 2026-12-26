@@ -115,8 +115,9 @@ void tiku_hang_clear(void);
 /**
  * @brief Reset the chip.
  *
- * The Nordic and Ambiq ports define it.  The weak default spins forever,
- * which a running hardware watchdog then ends with a reset.
+ * The Nordic, Ambiq, ESP32-S31 and ESP32-C6 ports define it.  The weak
+ * default spins forever, which a running hardware watchdog then ends with a
+ * reset.
  */
 void tiku_hang_arch_reset(void);
 

@@ -97,8 +97,8 @@ int tiku_cpu_freq_target_set(unsigned long hz);
 void tiku_cpu_freq_boot_apply(void);
 /**
  * @brief Switch the core clock to @p hz.
- * @note Boot only: tiku_cpu_settings_boot() calls it. MSP430 and STM32N6
- *       divide the running clock; nRF54L ignores the call.
+ * @note Boot only: tiku_cpu_settings_boot() calls it. MSP430 selects the DCO
+ *       rate, STM32N6 divides the running clock and nRF54L ignores the call.
  */
 void tiku_cpu_freq_boot_set(unsigned long hz);
 
@@ -177,9 +177,9 @@ void tiku_cpu_icache_invalidate(void);
 /**
  * @brief Generic idle modes, each mapped by the port to a native state.
  *
- * MSP430: OFF busy-waits, LIGHT is LPM0, DEEP LPM3, DEEPEST LPM4 (GPIO wake).
- * RP2350, Ambiq, nRF54L, RA8P1 and ESP32-S31 use WFI for every mode, ESP32-C61
- * WFI for LIGHT and PMU light sleep below it; STM32N6 busy-waits in every mode.
+ * OFF busy-waits, and STM32N6 busy-waits in every mode.  MSP430's LIGHT, DEEP
+ * and DEEPEST are LPM0, LPM3 and LPM4 (GPIO wake).  On the other ports LIGHT
+ * is WFI, and DEEP and DEEPEST are the one state listed below.
  */
 typedef enum {
     TIKU_CPU_IDLE_OFF      = 0,
@@ -188,6 +188,14 @@ typedef enum {
     TIKU_CPU_IDLE_DEEPEST  = 3,
 } tiku_cpu_idle_mode_t;
 
+/* DEEP and DEEPEST by port:
+ *   RP2350, RA8P1, ESP32-S31, Apollo4   WFI
+ *   Apollo510, Apollo510B               core deep sleep
+ *   nRF54L                              the board's deep idle, or WFI
+ *   ESP32-C5, ESP32-C61, ESP32-P4       PMU light sleep
+ *   ESP32-C6                            no entry: the CPU busy-waits
+ */
+
 /** Function pointer signature for idle-entry hooks. */
 typedef void (*tiku_cpu_idle_enter_t)(void);
 
@@ -195,7 +203,7 @@ typedef void (*tiku_cpu_idle_enter_t)(void);
  * @brief Return the platform's entry function for the given mode.
  * @param mode  Idle mode
  * @return Hook callable as the scheduler's idle hook; NULL for OFF and for
- *         every mode on a port with no idle entry (STM32N6)
+ *         a mode the port has no entry for (every mode on STM32N6)
  */
 tiku_cpu_idle_enter_t tiku_cpu_idle_hook(tiku_cpu_idle_mode_t mode);
 

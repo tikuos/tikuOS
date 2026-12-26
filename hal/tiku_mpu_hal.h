@@ -133,7 +133,8 @@ void tiku_mpu_arch_set_default_protection(void);
 /**
  * @brief Arch hook for tiku_mpu_module_window_exec(); see kernel/memory.
  *
- * Ports with no RAM execution window implement this as a no-op.
+ * A port with no RAM execution window defines it as a no-op, or leaves it out
+ * (STM32N6, RA8P1, ESP32-C5): there nothing may call the kernel function.
  *
  * @param enable  1 = window RO + executable, 0 = window RW + execute-never.
  */
