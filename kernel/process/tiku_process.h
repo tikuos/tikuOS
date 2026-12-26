@@ -634,8 +634,11 @@ uint8_t tiku_process_run(void);
  *
  * @param skip Process not to dispatch (typically TIKU_THIS()), or NULL for
  *             plain tiku_process_run()
- * @return 1 if an event was dispatched or discarded, 0 if no eligible work
- *         exists
+ * @return 1 if an event was dispatched or discarded, 0 if no eligible event
+ *         was queued; a worker's call that ran is not counted, so a caller
+ *         that repeats until 0 is not held by workers that keep calling
+ * @note With worker threads, the calls they have queued into the kernel
+ *       (tiku_thread_call()) run first, with @p skip as the current process.
  */
 uint8_t tiku_process_run_except(const struct tiku_process *skip);
 
@@ -647,7 +650,9 @@ uint8_t tiku_process_run_except(const struct tiku_process *skip);
  * tiku_atomic_enter()/exit() pair.
  *
  * @param skip Process excluded from dispatch; NULL means any queued event
- * @return 1 if tiku_process_run_except(skip) could make progress, else 0
+ * @return 1 if tiku_process_run_except(skip) could make progress, else 0;
+ *         for a @p skip that is not NULL, a worker's queued call into the
+ *         kernel counts as progress
  */
 uint8_t tiku_process_queue_dispatchable_except(const struct tiku_process *skip);
 

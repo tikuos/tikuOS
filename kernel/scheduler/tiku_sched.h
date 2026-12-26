@@ -92,7 +92,8 @@ uint8_t tiku_sched_run_once(void);
 /**
  * @brief Service reclaim/IPC, dispatch others and restore the caller context.
  *
- * The excluded process is not reentered. Reclaim keeps its current-process
+ * The excluded process is not reentered. Workers' queued calls into the
+ * kernel run first (tiku_process_run_except()). Reclaim keeps its current-process
  * guard. IPC rejects recursive pumping while a backend is being serviced.
  */
 uint8_t tiku_sched_run_once_except(const struct tiku_process *skip);

@@ -53,9 +53,10 @@ owners retain their queues without busy retrying.
 
 One kernel-owned callback timer tracks backend polling, retries and operation
 timeouts. Future deadlines participate in tickless idle; immediate readiness
-prevents idle. `tiku_sched_run_once_except(owner)` services progress while
-excluding the waiting owner and preserving its process context. Reclaim keeps
-its guard against polling from a current process.
+prevents idle. `tiku_sched_run_once_except(owner)` services progress and the
+workers' queued calls into the kernel while excluding the waiting owner and
+preserving its process context. Reclaim keeps its guard against polling from
+a current process.
 
 ## Resource bounds
 

@@ -734,6 +734,20 @@ uint8_t tiku_process_run(void)
 
 /*---------------------------------------------------------------------------*/
 
+#if defined(TIKU_THREADS_ENABLE) && TIKU_THREADS_ENABLE
+/** @brief Run the workers' queued calls inside @p owner's dispatch, with
+ *         @p owner current: a call that itself dispatches the other
+ *         processes then leaves @p owner out as well. */
+static void serve_workers_within(const struct tiku_process *owner)
+{
+    struct tiku_process *was = tiku_current_process;
+
+    tiku_current_process = (struct tiku_process *)(uintptr_t)owner;
+    (void)tiku_thread_call_service();
+    tiku_current_process = was;
+}
+#endif
+
 uint8_t tiku_process_run_except(const struct tiku_process *skip)
 {
     struct event_item item;
@@ -746,6 +760,11 @@ uint8_t tiku_process_run_except(const struct tiku_process *skip)
         tiku_atomic_exit();
         return tiku_process_run();
     }
+#if defined(TIKU_THREADS_ENABLE) && TIKU_THREADS_ENABLE
+    tiku_atomic_exit();
+    serve_workers_within(skip);
+    tiku_atomic_enter();
+#endif
 
     for (i = 0; i < q_len; i++) {
         struct event_item *candidate =
@@ -804,6 +823,11 @@ uint8_t tiku_process_queue_dispatchable_except(const struct tiku_process *skip)
 
     tiku_atomic_enter();
     ret = queue_has_dispatchable_except_locked(skip);
+#if defined(TIKU_THREADS_ENABLE) && TIKU_THREADS_ENABLE
+    if (ret == 0u && skip != NULL && tiku_thread_call_pending()) {
+        ret = 1u;
+    }
+#endif
     tiku_atomic_exit();
 
     return ret;

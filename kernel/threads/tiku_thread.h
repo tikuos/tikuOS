@@ -326,13 +326,16 @@ int tiku_thread_unlock(tiku_thread_lock_t *l);
 /**
  * @brief Run @p fn(@p arg) on the kernel thread and return its result.
  *
- * A worker's call waits while the kernel's dispatch runs @p fn with no
- * current process; @p arg stays the waiting worker's.  The queue holds a
- * call per worker at most.  On the kernel thread @p fn runs at once.
+ * A worker's call waits while the kernel thread runs @p fn; on the kernel
+ * thread @p fn runs at once.  The queue holds a call per worker at most.
  *
  * @param fn  Kernel work: it must not wait, yield or call this again from
  *            a worker's stack
+ * @param arg Passed to @p fn; it stays the waiting worker's
  * @return @p fn's result; -1 for a NULL @p fn
+ * @note @p fn runs with no current process from the scheduler's loop, and with
+ *       the dispatched process as the current one inside a dispatch that joins
+ *       a worker or calls tiku_process_run_except().
  * @note The thread API cannot stop a waiting worker, so a queued call always
  *       runs and its worker always resumes.
  */
@@ -341,9 +344,9 @@ int tiku_thread_call(int (*fn)(void *arg), void *arg);
 /**
  * @brief Run the worker calls queued at entry, oldest first, and wake the
  *        workers that made them.  A call queued while they run stays for
- *        the next service.  The scheduler's dispatch calls it once before
- *        each process it dispatches; tiku_thread_join() calls it until
- *        none is queued.
+ *        the next service.  tiku_sched_run_once() and
+ *        tiku_process_run_except() call it once before each event they
+ *        dispatch; tiku_thread_join() calls it until none is queued.
  * @return 1 when a call ran, 0 when none was queued
  * @note Kernel thread only.
  */
