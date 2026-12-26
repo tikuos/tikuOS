@@ -141,7 +141,9 @@ void tiku_stm32n6_fault_body(const uint32_t *frame, uint32_t kind) {
     /* The record reaches the NOR before the reset, through the bounded,
      * polled flush the durable store uses; a failed flush loses the record,
      * and the dump has already gone out on the UART. */
+#ifndef TIKU_MINIMAL    /* the MINIMAL=1 image has no durable store */
     tiku_mem_arch_nvm_flush();
+#endif
 
     /* Returning would re-run the faulting instruction and fault again, so
      * the handler resets the part. */

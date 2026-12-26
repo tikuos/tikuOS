@@ -20,6 +20,7 @@
 #include "tiku_systimer_arch.h"
 #include "tiku_flash_arch.h"
 #include "tiku_watchdog_arch.h"
+#include <kernel/timers/tiku_htimer.h>
 #include <services/console/tiku_usb_serial_jtag.h>
 
 extern unsigned int tiku_c5_rom_cpu_frequency(void);
@@ -69,6 +70,16 @@ static uint32_t cycles(void)
     uint32_t result;
     __asm__ volatile("csrr %0, mcycle" : "=r"(result));
     return result;
+}
+
+tiku_htimer_clock_t tiku_htimer_arch_now(void)
+{
+    /* The NVM meter times the flash driver's operations on this 1 MHz
+     * count: the system timer runs at 16 MHz. */
+    uint64_t count = 0;
+
+    (void)tiku_c5_systimer_read(&count);
+    return (tiku_htimer_clock_t)(count / 16u);
 }
 
 /** @brief Queue a diagnostic identity line and a monotonic heartbeat count. */

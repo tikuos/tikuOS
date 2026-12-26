@@ -1921,6 +1921,9 @@ SRCS += arch/esp32c5/tiku_irq_arch.c arch/esp32c5/tiku_trap_arch.c
 SRCS += arch/esp32c5/tiku_systimer_arch.c
 SRCS += arch/esp32c5/tiku_flash_arch.c
 SRCS += arch/esp32c5/tiku_mem_arch.c
+# The flash driver reports each program and erase to the NVM meter, which
+# times it on the bench timebase.
+SRCS += kernel/memory/tiku_nvm_meter.c kernel/cpu/tiku_bench.c
 SRCS += services/console/tiku_usb_serial_jtag.c
 ASM_SRCS += arch/esp32c5/tiku_crt_early.S
 ASM_SRCS += arch/esp32c5/tiku_irq_probe.S
@@ -1952,6 +1955,11 @@ SRCS += arch/stm32n6/tiku_cpu_freq_boot_arch.c
 SRCS += arch/stm32n6/tiku_cpu_common.c
 SRCS += arch/stm32n6/tiku_uart_arch.c
 SRCS += arch/stm32n6/tiku_gpio_arch.c
+# The C startup powers the SRAM banks, turns the caches on and enables the
+# fault handlers before main().
+SRCS += arch/stm32n6/tiku_sram_arch.c
+SRCS += arch/stm32n6/tiku_cache_arch.c
+SRCS += arch/stm32n6/tiku_fault_arch.c
 else ifeq ($(TIKU_PLATFORM),ra8p1)
 SRCS += arch/ra8p1/tiku_crt_early.c
 SRCS += arch/ra8p1/tiku_cpu_freq_boot_arch.c
@@ -1999,6 +2007,9 @@ SRCS += arch/esp32c61/tiku_timer_arch.c
 SRCS += arch/esp32c61/tiku_htimer_arch.c
 SRCS += arch/esp32c61/tiku_crit_arch.c
 SRCS += arch/esp32c61/tiku_flash_arch.c
+# The flash driver reports each program and erase to the NVM meter, which
+# times it on the bench timebase.
+SRCS += kernel/memory/tiku_nvm_meter.c kernel/cpu/tiku_bench.c
 else
 SRCS += arch/arm-rp2350/tiku_crt_early.c
 SRCS += arch/arm-rp2350/tiku_cpu_freq_boot_arch.c
