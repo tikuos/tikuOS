@@ -24,20 +24,26 @@
 static tiku_nvm_sync_hook_t *hooks;
 static uint32_t syncs;
 static uint8_t  last = 0xFFu;
-static volatile uint8_t running;        /* run() is calling hooks */
+static volatile uint8_t running;        /* a hook's save is in progress */
+#if TIKU_MEM_ARCH_POWER_FAIL
 static volatile uint8_t failed;         /* the warning has run its hooks */
+static volatile uint8_t held;           /* the warning came during a save */
+static void power_fail(void);
+#endif
 static uint16_t warning_mv;
 
 /**
  * @brief Run each hook for @p reason, every one or with @p due_only those
  *        whose due time has come, and set its next due time.
+ *
+ * A supply warning that came during a save runs its hooks when that save
+ * returns.
  */
 static void run(uint8_t reason, int due_only)
 {
     uint32_t now = (uint32_t)tiku_clock_seconds();
     tiku_nvm_sync_hook_t *h;
 
-    running = 1u;
     for (h = hooks; h != NULL; h = h->next) {
         if (due_only && (int32_t)(now - h->due_s) < 0) {
             continue;
@@ -45,22 +51,36 @@ static void run(uint8_t reason, int due_only)
         if (reason == TIKU_NVM_SYNC_POWER_FAIL && !h->on_power_fail) {
             continue;
         }
+        running = 1u;
         h->due_s = now + h->every_s;
-        syncs++;
-        last = reason;
-        h->save(reason);
+        if (h->save(reason) == 0) {
+            syncs++;
+            last = reason;
+        }
+        running = 0u;
+#if TIKU_MEM_ARCH_POWER_FAIL
+        if (held) {
+            held = 0u;
+            power_fail();
+        }
+#endif
     }
-    running = 0u;
 }
 
 #if TIKU_MEM_ARCH_POWER_FAIL
 /**
- * @brief The supply warning: run the power-fail hooks, once a boot, and not
- *        over a sync it interrupted, which is storing the same values.
+ * @brief The supply warning: run the power-fail hooks, once a boot.
+ *
+ * The port raises the warning once, so one that interrupts a save is held
+ * for run() to answer when the save returns.
  */
 static void power_fail(void)
 {
-    if (failed || running) {
+    if (failed) {
+        return;
+    }
+    if (running) {
+        held = 1u;
         return;
     }
     failed = 1u;

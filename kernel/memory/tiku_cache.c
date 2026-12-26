@@ -35,11 +35,11 @@ static tiku_cached_region_t *cache_table[TIKU_CACHE_MAX_REGIONS];
 static tiku_mem_arch_size_t  cache_count;
 
 #if TIKU_NVM_SYNC_ENABLE
-/** @brief Sync hook: flush every dirty region. */
-static void cache_save(uint8_t reason)
+/** @brief Sync hook: flush every dirty region; 0 once they are stored. */
+static int cache_save(uint8_t reason)
 {
     (void)reason;
-    (void)tiku_cache_flush_all();
+    return (tiku_cache_flush_all() == TIKU_MEM_OK) ? 0 : -1;
 }
 
 /*

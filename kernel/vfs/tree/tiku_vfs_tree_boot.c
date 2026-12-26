@@ -239,17 +239,22 @@ tiku_vfs_tree_boot_cold_boots_read(char *buf, size_t max)
 }
 
 #if TIKU_NVM_SYNC_ENABLE
-/** @brief Sync hook: store this boot's record with the lifetime so far. */
-static void
+/** @brief Sync hook: store this boot's record with the lifetime so far; 0
+ *         once the ring holds it.  The supply warning calls it from its
+ *         interrupt. */
+static int
 lifetime_save(uint8_t reason)
 {
     boot_record_t rec;
+    tiku_mem_err_t err;
 
-    (void)reason;
     rec.count = boot_count_value;
     rec.lifetime = lifetime_at_boot + (uint32_t)tiku_clock_seconds();
-    (void)tiku_persist_ring_write(&boot_ring, &rec);
+    err = (reason == TIKU_NVM_SYNC_POWER_FAIL)
+              ? tiku_persist_ring_write_isr(&boot_ring, &rec)
+              : tiku_persist_ring_write(&boot_ring, &rec);
     warm_note(rec.count, rec.lifetime);
+    return (err == TIKU_MEM_OK) ? 0 : -1;
 }
 
 /** The lifetime's sync hook; its interval is set at boot from the ring.  It

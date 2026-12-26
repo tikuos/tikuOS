@@ -671,10 +671,9 @@ int tiku_persist_ring_read(const tiku_persist_ring_t *r, void *dst)
     return 1;
 }
 
-tiku_mem_err_t tiku_persist_ring_write(const tiku_persist_ring_t *r,
-                                       const void *src)
+tiku_mem_err_t tiku_persist_ring_write_isr(const tiku_persist_ring_t *r,
+                                           const void *src)
 {
-    TIKU_MEM_KERNEL_ONLY(TIKU_MEM_ERR_INVALID);
     uint8_t slot[TIKU_PERSIST_RING_STRIDE(TIKU_PERSIST_RING_VALUE_MAX)];
     uint32_t seq, check;
     uint16_t saved;
@@ -706,6 +705,13 @@ tiku_mem_err_t tiku_persist_ring_write(const tiku_persist_ring_t *r,
     status = tiku_mpu_lock_nvm_status(saved);
     tiku_atomic_exit();
     return status;
+}
+
+tiku_mem_err_t tiku_persist_ring_write(const tiku_persist_ring_t *r,
+                                       const void *src)
+{
+    TIKU_MEM_KERNEL_ONLY(TIKU_MEM_ERR_INVALID);
+    return tiku_persist_ring_write_isr(r, src);
 }
 
 uint32_t tiku_persist_ring_pace_s(const tiku_persist_ring_t *r,

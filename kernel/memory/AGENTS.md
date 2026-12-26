@@ -125,7 +125,9 @@ reset, and `power off` before System OFF or a deep sleep.
 A hook whose save programs at most one unit sets `on_power_fail`: the boot
 record's does, the cache's does not.  The first such hook arms the port's
 supply warning (`tiku_mem_arch_power_fail_arm()`), which runs those hooks
-from its interrupt once a boot, and not while another sync runs.  The
+from its interrupt once a boot; one that comes during a hook's save runs
+them when that save returns.  Such a save stores its ring with
+`tiku_persist_ring_write_isr()`, and a save that fails is not counted.  The
 nRF54L ports arm the power-fail comparator at the highest step below the
 supply (VDD from 1.7 V in 0.1 V steps; VDDL from 0.90 V in 50 mV steps on
 the nRF54LV10A).  The nRF54L15 DK arms 1.7 V and programs about eight lines

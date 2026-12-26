@@ -271,7 +271,8 @@ typedef struct {
  * TIKU_THREADS_ENABLE a function that opens with TIKU_MEM_KERNEL_ONLY refuses
  * a call from worker context (error or NULL return, violation counted).  The
  * MPU wrappers (tiku_mpu_unlock_nvm(), tiku_mpu_lock_nvm() and the rest of
- * tiku_mpu.c), tiku_region_init() and tiku_cache_get() carry no such check.
+ * tiku_mpu.c), tiku_region_init(), tiku_cache_get() and
+ * tiku_persist_ring_write_isr() carry no such check.
  */
 
 /**
@@ -1303,6 +1304,19 @@ int tiku_persist_ring_read(const tiku_persist_ring_t *r, void *dst);
  */
 tiku_mem_err_t tiku_persist_ring_write(const tiku_persist_ring_t *r,
                                        const void *src);
+
+/**
+ * @brief tiku_persist_ring_write() for the supply warning's interrupt.
+ *
+ * Makes no TIKU_MEM_KERNEL_ONLY check, so it stores whether the interrupt
+ * came in the kernel or in a worker.
+ *
+ * @return As tiku_persist_ring_write()
+ * @note For an interrupt that nothing preempts, and not over a write of the
+ *       NVM HAL or of @p r: the caller holds it back until that write ends.
+ */
+tiku_mem_err_t tiku_persist_ring_write_isr(const tiku_persist_ring_t *r,
+                                           const void *src);
 
 /**
  * @brief Shortest interval, in seconds, between writes of @p r that lets the

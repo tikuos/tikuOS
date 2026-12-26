@@ -71,7 +71,9 @@
  */
 typedef struct tiku_nvm_sync_hook {
     const char *name;                   /**< its line in /sys/mem/sync       */
-    void (*save)(uint8_t reason);       /**< stores the values; a TIKU_NVM_SYNC_* */
+    int (*save)(uint8_t reason);        /**< stores the values for a
+                                             TIKU_NVM_SYNC_* reason; 0 once
+                                             they are stored             */
     uint32_t every_s;                   /**< seconds between interval syncs  */
     uint32_t due_s;                     /**< uptime of the next interval sync */
     struct tiku_nvm_sync_hook *next;    /**< the next registered hook        */
@@ -85,7 +87,9 @@ typedef struct tiku_nvm_sync_hook {
  *
  * Raises every_s to TIKU_NVM_SYNC_FLOOR_S.  A hook registered twice is
  * listed once.  The first flagged hook arms the port's supply warning, which
- * runs the flagged hooks once a boot, unless another sync is running.
+ * runs the flagged hooks once a boot.
+ *
+ * @note A warning that comes during a save runs them when that save returns.
  */
 void tiku_nvm_sync_register(tiku_nvm_sync_hook_t *h);
 
@@ -111,10 +115,11 @@ void tiku_nvm_sync_poll(void);
 /** @brief The registered hooks, oldest first; NULL when there are none. */
 const tiku_nvm_sync_hook_t *tiku_nvm_sync_hooks(void);
 
-/** @brief Syncs run since boot, each hook a sync. */
+/** @brief Syncs stored since boot, each hook a sync; a save that failed is
+ *         not counted. */
 uint32_t tiku_nvm_sync_count(void);
 
-/** @brief The reason of the last sync, or 0xFF before the first. */
+/** @brief The reason of the last sync stored, or 0xFF before the first. */
 uint8_t tiku_nvm_sync_last(void);
 
 /** @brief The supply level the armed warning fires at, in mV; 0 where none
