@@ -142,15 +142,28 @@ r154_tx_write(const char *buf, size_t len)
 
 /**
  * @brief Read handler for /sys/radio/154/rx: takes the oldest held frame.
- * @return its length, 0 when none is held; a frame longer than @p max is
- *         cut to it and the rest lost
+ *
+ * @p buf gets the frame and a closing NUL; of a frame of @p max bytes or
+ * more it gets the first @p max - 1, and the rest is lost.
+ *
+ * @return the frame's length, 0 when none is held
  */
 static int
 r154_rx_read(char *buf, size_t max)
 {
-    uint8_t cap = (max > TIKU_154_MAX_PSDU) ? (uint8_t)TIKU_154_MAX_PSDU
-                                            : (uint8_t)max;
-    return tiku_154_take((uint8_t *)buf, cap, &last_rssi);
+    uint8_t psdu[TIKU_154_MAX_PSDU];
+    int len = tiku_154_take(psdu, (uint8_t)sizeof psdu, &last_rssi);
+    size_t kept = (size_t)len;
+
+    if (max == 0u) {
+        return len;
+    }
+    if (kept > max - 1u) {
+        kept = max - 1u;
+    }
+    memcpy(buf, psdu, kept);
+    buf[kept] = '\0';
+    return len;
 }
 
 /** @brief Read handler for /sys/radio/154/rssi: the level in dBm of the

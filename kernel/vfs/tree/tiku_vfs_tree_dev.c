@@ -316,11 +316,11 @@ i2c_scan_read(char *buf, size_t max)
 /**
  * @brief Read handler for /dev/console: drain pending console input.
  *
- * Non-blocking: copies the raw bytes already waiting on the UART, or on the
- * USB-serial-JTAG on a TIKU_CONSOLE_JTAG build, and returns their count.  The
- * shell reads the same input, so a read during a session takes its bytes.
+ * Takes the raw bytes waiting on the UART (the USB-serial-JTAG on a
+ * TIKU_CONSOLE_JTAG build), up to @p max - 1, and leaves the rest for the next
+ * read.  The shell reads the same input: a read in a session takes its bytes.
  *
- * @param buf  Output buffer for the drained bytes
+ * @param buf  Output buffer for the drained bytes and a closing NUL
  * @param max  Capacity of @p buf in bytes
  * @return Number of bytes drained (0 when idle)
  */
@@ -328,11 +328,15 @@ static int
 console_read(char *buf, size_t max)
 {
     size_t n = 0;
+
+    if (max == 0u) {
+        return 0;
+    }
 #if defined(TIKU_CONSOLE_JTAG)
-    while (n < max && tiku_debug_arch_rx_ready()) {
+    while (n < max - 1u && tiku_debug_arch_rx_ready()) {
         int c = tiku_debug_arch_getc();
 #else
-    while (n < max && tiku_uart_rx_ready()) {
+    while (n < max - 1u && tiku_uart_rx_ready()) {
         int c = tiku_uart_getc();
 #endif
         if (c < 0) {
@@ -340,6 +344,7 @@ console_read(char *buf, size_t max)
         }
         buf[n++] = (char)c;
     }
+    buf[n] = '\0';
     return (int)n;
 }
 

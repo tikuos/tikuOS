@@ -235,25 +235,39 @@ vfs_cache_misses_read(char *buf, size_t max)
  * means records were lost between them.
  */
 
-/** @brief Read handler for /sys/vfs/events: drains the change ring. */
+/** @brief The longest record line, and with it the longest closing line. */
+#define EVENT_LINE_MAX  (sizeof "changed\t00000000\t65535\n" - 1u)
+#define EVENT_END_MAX   (sizeof "# 255 drained, 65535 dropped\n" - 1u)
+
+/**
+ * @brief Read handler for /sys/vfs/events: drains the change ring.
+ *
+ * Takes a record while its line and the closing line fit in @p buf; the
+ * records left wait for the next read.
+ *
+ * @param buf  Output buffer
+ * @param max  Capacity of @p buf; under 53 bytes it takes no record
+ * @return The length of the lines rendered (snprintf-style)
+ */
 static int
 vfs_events_read(char *buf, size_t max)
 {
-    tiku_vfs_change_t rec[TIKU_VFS_EVENTS_MAX];
-    uint8_t n, i;
-    int off = 0;
+    tiku_vfs_change_t rec;
+    size_t at = 0u;
+    uint8_t n = 0u;
 
-    n = tiku_vfs_events_take(rec, (uint8_t)(sizeof rec / sizeof rec[0]));
-    for (i = 0; i < n; i++) {
-        off += snprintf(buf + off, (off < (int)max) ? max - (size_t)off : 0u,
-                        "%s\t%08lx\t%u\n", tiku_vfs_op_name(rec[i].op),
-                        (unsigned long)tiku_vfs_node_id(rec[i].node),
-                        (unsigned)rec[i].seq);
+    while (n < TIKU_VFS_EVENTS_MAX &&
+           max - at > EVENT_LINE_MAX + EVENT_END_MAX &&
+           tiku_vfs_events_take(&rec, 1u) == 1u) {
+        at += (size_t)snprintf(buf + at, max - at, "%s\t%08lx\t%u\n",
+                               tiku_vfs_op_name(rec.op),
+                               (unsigned long)tiku_vfs_node_id(rec.node),
+                               (unsigned)rec.seq);
+        n++;
     }
-    off += snprintf(buf + off, (off < (int)max) ? max - (size_t)off : 0u,
-                    "# %u drained, %u dropped\n", (unsigned)n,
-                    (unsigned)tiku_vfs_events_dropped());
-    return off;
+    return (int)at + snprintf(buf + at, max - at, "# %u drained, %u dropped\n",
+                              (unsigned)n,
+                              (unsigned)tiku_vfs_events_dropped());
 }
 
 /** @brief Read handler for /sys/vfs/events_pending — how many are waiting. */
