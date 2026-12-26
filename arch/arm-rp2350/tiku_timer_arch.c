@@ -89,8 +89,11 @@ void tiku_clock_arch_set_seconds(unsigned long sec) {
 }
 
 void tiku_clock_arch_wait(tiku_clock_arch_time_t t) {
-    tiku_clock_arch_time_t target = g_ticks + t;
-    while ((tiku_clock_arch_time_t)(target - g_ticks) > 0UL) {
+    tiku_clock_arch_time_t start = g_ticks;
+
+    /* The elapsed count may step over @p t: a worker waiting here is off the
+     * CPU for whole ticks at a time. */
+    while ((tiku_clock_arch_time_t)(g_ticks - start) < t) {
         /* spin */
     }
 }

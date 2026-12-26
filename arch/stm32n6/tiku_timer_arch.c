@@ -155,7 +155,10 @@ void tiku_clock_arch_set_seconds(unsigned long sec) {
 }
 
 void tiku_clock_arch_wait(tiku_clock_arch_time_t t) {
-    while ((long)(g_ticks - t) < 0) {
+    tiku_clock_arch_time_t start = g_ticks;
+
+    /* The elapsed count stays right when g_ticks wraps. */
+    while ((tiku_clock_arch_time_t)(g_ticks - start) < t) {
         __asm__ volatile ("wfe");
     }
 }
