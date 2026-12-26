@@ -70,9 +70,9 @@ tiku_rtc_read(uint32_t *seconds)
     tiku_rtc_state_t state = TIKU_RTC_UNSET;
     uint32_t value = 0;
 
-    /* A set runs on the kernel thread, which preempts a worker: the
-     * baseline, its uptime pairing and the flag are read with nothing
-     * able to run in between. */
+    /* A set runs on the kernel thread, which preempts a worker on its core
+     * and runs beside one on another: the baseline, its uptime pairing and
+     * the flag are read with no set in between. */
     tiku_atomic_enter();
     if (tiku_persist_cell_valid(&rtc_cell) && rtc_epoch_base != 0U) {
         value = rtc_epoch_base +
@@ -98,13 +98,19 @@ tiku_rtc_get_seconds(void)
 int
 tiku_rtc_set_seconds_status(uint32_t epoch_seconds)
 {
-    uint32_t now = (uint32_t)tiku_clock_seconds();
+    uint32_t now;
+    tiku_mem_err_t status;
 
-    tiku_mem_err_t status = tiku_persist_cell_commit_status(
+    /* The new baseline is seen only with its uptime pairing: a worker on
+     * another core or an interrupt may read the clock during a set. */
+    tiku_atomic_enter();
+    now = (uint32_t)tiku_clock_seconds();
+    status = tiku_persist_cell_commit_status(
         &rtc_cell, &epoch_seconds, (uint16_t)sizeof(epoch_seconds));
     rtc_uptime_base = now;
     rtc_boot_initialized = 1U;
     rtc_set_this_boot = (status == TIKU_MEM_OK) ? 1U : 0U;
+    tiku_atomic_exit();
     return status == TIKU_MEM_OK ? 0 : -1;
 }
 
