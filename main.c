@@ -93,7 +93,7 @@ int main(void) {
    * scheduler, which starts processes and both timer services. */
   ret = tiku_cpu_full_init(MAIN_CPU_FREQ);
   if (ret != TIKU_BOOT_SUCCESS) {
-    MAIN_PRINTF("ERROR: Boot failed at stage %d\n", ret);
+    MAIN_PRINTF("ERROR: Boot failed at stage %d\n", (int)tiku_boot_get_stage());
     while (1) { /* halt */ }
   }
 
