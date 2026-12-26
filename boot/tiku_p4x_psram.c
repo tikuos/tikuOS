@@ -67,33 +67,49 @@
 extern uint8_t __assets_start[], __assets_end[], __p4x_psram_bss_start[], __surface_psram_bss_end[];
 extern const uint8_t __payload_digest[];
 
+/*---------------------------------------------------------------------------*/
+/* DEVICE AND SYSTEM NODES                                                   */
+/*---------------------------------------------------------------------------*/
+
 static const tiku_vfs_node_t random_nodes[] = {
     TIKU_VFS_RANDOM_NODE("random"), TIKU_VFS_RANDOM_NODE("urandom")
 };
 static const tiku_vfs_node_t dev_node = {
     .name = "dev", .type = TIKU_VFS_DIR, .children = random_nodes, .child_count = 2
 };
+
+/** @brief Read handler for /sys/uptime: seconds since boot. */
 static int uptime_read(char *buf, size_t cap)
 {
     return snprintf(buf, cap, "%lu\n", (unsigned long)tiku_clock_seconds());
 }
+
+/** @brief Read handler for /sys/device/mcu: the device name. */
 static int mcu_read(char *buf, size_t cap)
 {
     return snprintf(buf, cap, "%s\n", TIKU_DEVICE_NAME);
 }
+
+/** @brief Read handler for /sys/cpu/freq: the CPU clock in Hz. */
 static int freq_read(char *buf, size_t cap)
 {
     return snprintf(buf, cap, "%lu\n", tiku_cpu_mclk_hz());
 }
+
 #if TIKU_CPU_CORES > 1 && (TIKU_THREADS_ENABLE + 0)
+/** @brief Read handler for /sys/cpu/cores: the cores the build runs. */
 static int cores_read(char *buf, size_t cap)
 {
     return snprintf(buf, cap, "%u\n", (unsigned)TIKU_CPU_CORES);
 }
+
+/** @brief Read handler for /sys/cpu/online: the core count last chosen. */
 static int online_read(char *buf, size_t cap)
 {
     return snprintf(buf, cap, "%u\n", (unsigned)tiku_thread_cores_chosen());
 }
+
+/** @brief Write handler for /sys/cpu/online: 1 to TIKU_CPU_CORES, in decimal. */
 static int online_write(const char *buf, size_t len)
 {
     unsigned long n = 0;
@@ -108,6 +124,9 @@ static int online_write(const char *buf, size_t len)
     if (i != len || n < 1u) return TIKU_VFS_EINVAL;
     return tiku_thread_cores_set_online((uint8_t)n) == 0 ? TIKU_VFS_OK : TIKU_VFS_EIO;
 }
+
+/** @brief Read handler for /sys/cpu/core1/cycles: cycles core 1 has spent
+ *         running workers. */
 static int core1_cycles_read(char *buf, size_t cap)
 {
     char cycles[TIKU_VFS_U64_MAX];
@@ -115,9 +134,11 @@ static int core1_cycles_read(char *buf, size_t cap)
     return snprintf(buf, cap, "%s\n",
                     tiku_vfs_u64(cycles, tiku_thread_core_cycles(1u)));
 }
+
 static const tiku_vfs_node_t core1_nodes[] = {
     {.name = "cycles", .type = TIKU_VFS_FILE, .read = core1_cycles_read}
 };
+
 static const tiku_vfs_node_t cpu_nodes[] = {
     {.name = "freq", .type = TIKU_VFS_FILE, .read = freq_read},
     {.name = "cores", .type = TIKU_VFS_FILE, .read = cores_read},
@@ -131,18 +152,24 @@ static const tiku_vfs_node_t cpu_nodes[] = {
     {.name = "freq", .type = TIKU_VFS_FILE, .read = freq_read}
 };
 #endif
+
 #if TIKU_P4X_BLUETOOTH_HID
+/** @brief Read handler for /sys/keyboard-paired: 1 when a saved bond has a
+ *         keyboard input report. */
 static int keyboard_paired_read(char *buf, size_t cap)
 {
     return snprintf(buf, cap, "%d\n", tiku_hog_keyboard_paired());
 }
 #endif
+
 #if (TIKU_P4X_RTC_ENABLE + 0)
+/** @brief Read handler for /sys/time: Unix seconds from the RTC. */
 static int time_read(char *buf, size_t cap)
 {
     return snprintf(buf, cap, "%lu\n", (unsigned long)tiku_rtc_get_seconds());
 }
 
+/** @brief Write handler for /sys/time: Unix seconds, in decimal. */
 static int time_write(const char *buf, size_t len)
 {
     uint32_t v = 0;
@@ -169,7 +196,10 @@ static int time_write(const char *buf, size_t len)
     return tiku_rtc_set_seconds_status(v) == 0 ? 0 : TIKU_VFS_EIO;
 }
 #endif
+
 #if (TIKU_DRV_WIFI_HOSTED_ENABLE + 0)
+/** @brief Read handler for /sys/hosted: the C6 link, its counters and the
+ *         raw INIT event. */
 static int hosted_read(char *buf, size_t cap)
 {
     tiku_p4_hosted_info_t info;
@@ -214,13 +244,17 @@ static int hosted_read(char *buf, size_t cap)
     return n;
 }
 #endif
+
+/** @brief Read handler for /sys/version: the TikuOS version. */
 static int version_read(char *buf, size_t cap)
 {
     return snprintf(buf, cap, "%s\n", TIKU_VERSION);
 }
+
 static const tiku_vfs_node_t mcu = {
     .name = "mcu", .type = TIKU_VFS_FILE, .read = mcu_read
 };
+
 static const tiku_vfs_node_t sys_nodes[] = {
 #if TIKU_P4X_BLUETOOTH_HID
     {.name = "keyboard-paired", .type = TIKU_VFS_FILE, .read = keyboard_paired_read},
@@ -251,9 +285,14 @@ static const tiku_vfs_node_t root_children[] = {
     {.name = "sys", .type = TIKU_VFS_DIR, .children = sys_nodes,
      .child_count = sizeof sys_nodes / sizeof sys_nodes[0]}
 };
+
 static const tiku_vfs_node_t root = {
     .name = "", .type = TIKU_VFS_DIR, .children = root_children, .child_count = 1
 };
+
+/*---------------------------------------------------------------------------*/
+/* APPLICATION IMAGE                                                         */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Verify the linked PSRAM section before executing code from it. */
 static int load_application(void)
@@ -285,6 +324,10 @@ static void halt(const char *stage)
 }
 
 #if TIKU_P4X_BLUETOOTH_HID
+/*---------------------------------------------------------------------------*/
+/* BLUETOOTH KEYBOARD                                                        */
+/*---------------------------------------------------------------------------*/
+
 static int bond_store_ready;
 static struct tiku_timer input_timer;
 TIKU_PROCESS(p4x_hid, "Bluetooth HID");
@@ -309,15 +352,20 @@ TIKU_PROCESS_THREAD(p4x_hid, ev, data)
     }
     TIKU_PROCESS_END();
 }
-
 #endif
+
+/*---------------------------------------------------------------------------*/
+/* PUBLIC FUNCTIONS                                                          */
+/*---------------------------------------------------------------------------*/
 
 void tiku_p4x_psram_boot(void)
 {
     tiku_usb_serial_jtag_init();
     tiku_esp32p4_boot_watchdogs_disable();
     if (TIKU_P4_REG_READ(TIKU_P4_ROM_CHIP_ID) != 18 ||
-        TIKU_P4_REG_READ(TIKU_P4_ROM_ECO) != 7 || tiku_p4_clock_xtal_init()) halt("P4X boot: silicon or XTAL\r\n");
+        TIKU_P4_REG_READ(TIKU_P4_ROM_ECO) != 7 || tiku_p4_clock_xtal_init()) {
+        halt("P4X boot: silicon or XTAL\r\n");
+    }
     tiku_esp32p4_boot_park_cores();
     tiku_p4_irq_init();
     if (tiku_p4_systimer_init()) halt("P4X boot: system timer\r\n");

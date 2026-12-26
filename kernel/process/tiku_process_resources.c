@@ -13,6 +13,11 @@
 #include <kernel/vfs/tiku_vfs_text.h>
 #include <stdio.h>
 
+/*---------------------------------------------------------------------------*/
+/* PRIVATE HELPERS                                                           */
+/*---------------------------------------------------------------------------*/
+
+/** @brief Printable name of @p tier, "unknown" for a value outside the enum. */
 static const char *tier_name(tiku_mem_tier_t tier)
 {
     static const char *const names[TIKU_MEM_TIER_COUNT] = {
@@ -22,6 +27,10 @@ static const char *tier_name(tiku_mem_tier_t tier)
     if ((unsigned)tier < TIKU_MEM_TIER_COUNT && names[tier]) return names[tier];
     return "unknown";
 }
+
+/*---------------------------------------------------------------------------*/
+/* PUBLIC FUNCTIONS                                                          */
+/*---------------------------------------------------------------------------*/
 
 #if TIKU_PROCESS_IMAGE_ENABLE
 const tiku_process_image_bytes_t *tiku_process_image_bytes(const tiku_process_t *process)

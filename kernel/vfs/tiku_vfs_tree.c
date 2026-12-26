@@ -23,9 +23,17 @@
 #include "tree/tiku_vfs_tree_data.h"
 #include <string.h>
 
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static TIKU_DURABLE tiku_vfs_node_t root_children[4];
 static TIKU_DURABLE tiku_vfs_node_t vfs_root;
 static uint8_t subtrees_initialized;
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE HELPERS                                                           */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Validate optional nodes before initializing or publishing the tree. */
 static int config_valid(const tiku_vfs_tree_config_t *config)
@@ -92,6 +100,10 @@ static int config_valid(const tiku_vfs_tree_config_t *config)
     }
     return TIKU_VFS_OK;
 }
+
+/*---------------------------------------------------------------------------*/
+/* PUBLIC FUNCTIONS                                                          */
+/*---------------------------------------------------------------------------*/
 
 int tiku_vfs_tree_init(const tiku_vfs_tree_config_t *config)
 {

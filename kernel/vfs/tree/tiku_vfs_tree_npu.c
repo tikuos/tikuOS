@@ -22,8 +22,8 @@
 
 #include <interfaces/npu/tiku_npu.h>
 
-/** @brief Read handler for /sys/npu/state: absent, gated, idle, ready or
- *         faulted. */
+/** @brief Read handler for /sys/npu/state: absent, gated, idle, ready,
+ *         faulted, or with TIKU_IPC_ENABLE also running. */
 static int npu_state_read(char *buf, size_t max)
 {
     static const char *const names[] = {

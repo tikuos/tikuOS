@@ -316,9 +316,7 @@ static const tiku_vfs_node_t *vfs_parent_of(const char *path,
             continue;
         }
         plen = (size_t)(p - path);
-        if (plen == 0) {
-            par = vfs_root;
-        } else if (plen < sizeof pbuf) {
+        if (plen < sizeof pbuf) {
             memcpy(pbuf, path, plen);
             pbuf[plen] = '\0';
             par = tiku_vfs_resolve(pbuf);

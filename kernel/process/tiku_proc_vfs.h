@@ -23,8 +23,8 @@
  * @brief Build the /proc VFS directory node from the registry and catalog.
  *
  * Each call rebuilds the node and its children in place, in static storage.
- * tiku_vfs_tree_init() copies the node, so the mounted /proc has a directory
- * for each process registered at tree assembly and for no later one.
+ * The mounted /proc is tiku_vfs_tree_init()'s copy: a process registered
+ * after it has a directory only where tiku_proc_vfs_bind_root() refreshes it.
  *
  * @return Pointer to the "proc" VFS directory node
  * @note Opens its own NVM unlock window (the tables are MPU-protected FRAM on

@@ -18,6 +18,11 @@
 #if TIKU_IPC_VFS_NODES_MAX < 1 || TIKU_IPC_VFS_NODES_MAX > 65535
 #error Invalid IPC VFS node bound
 #endif
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 enum { FIELD_COUNT = 8, NODE_MAX = TIKU_IPC_VFS_NODES_MAX };
 static const char *const fields[FIELD_COUNT] = {
     "state", "caps", "queue", "credits", "counters", "buffers", "transport", "reset"
@@ -28,6 +33,10 @@ static char names[TIKU_IPC_ENDPOINTS_MAX][31];
 static tiku_ipc_status_t previous[TIKU_IPC_ENDPOINTS_MAX];
 static uint16_t node_count;
 static uint8_t built;
+
+/*---------------------------------------------------------------------------*/
+/* FILE HANDLERS                                                             */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Find the static file whose handler the VFS is dispatching. */
 static int serving(void)
@@ -82,7 +91,6 @@ static int read(char *buf, size_t max)
     return TIKU_VFS_ENOENT;
 }
 
-
 /** @brief Accept exactly "1" with optional trailing line whitespace. */
 static int reset_write(const char *buf, size_t length)
 {
@@ -97,6 +105,10 @@ static int reset_write(const char *buf, size_t length)
     if (result == TIKU_IPC_AGAIN || result == TIKU_IPC_BUSY) return TIKU_VFS_EBUSY;
     return result == TIKU_IPC_OK ? TIKU_VFS_OK : TIKU_VFS_EIO;
 }
+
+/*---------------------------------------------------------------------------*/
+/* TREE ASSEMBLY                                                             */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Reserve siblings together, then recursively populate their children. */
 static int build(tiku_vfs_node_t *parent, const char *prefix, size_t depth)
@@ -157,6 +169,10 @@ static void changed(void *unused)
                 tiku_vfs_notify(&nodes[n]);
     }
 }
+
+/*---------------------------------------------------------------------------*/
+/* PUBLIC FUNCTIONS                                                          */
+/*---------------------------------------------------------------------------*/
 
 int tiku_vfs_tree_ipc_init(void)
 {

@@ -96,7 +96,7 @@
  *     |-- "catalog" (DIR)   ->  catalog_children[]
  *     |-- "wifi"    (DIR)   ->  proc_wifi_children[]   (wireless driver)
  *     |-- "threads" (FILE)                             (worker threads)
- *     |-- "0"       (DIR)   ->  pid_files[0][0..8]
+ *     |-- "0"       (DIR)   ->  pid_files[0][0..8], [9] with resources
  *     '-- ...               one per registered process
  */
 

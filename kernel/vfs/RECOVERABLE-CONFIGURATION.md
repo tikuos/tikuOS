@@ -21,7 +21,7 @@ advertised as independent crash-consistent banks.
 
 On direct-NVM targets, `cat /sys/config/status` initially reports
 `v1:unenrolled:-`. Enrollment is explicit, never a side effect of discovery.
-TikuDesktop now offers **Settings > Devices Preferences > Configuration
+TikuDesktop offers **Settings > Devices Preferences > Configuration
 recovery > Enable recovery…**, followed by an inline confirmation. It obtains
 a fresh OS-random token, stores it locally before transmission, and verifies
 the device's reported incarnation. Enrollment is only offered for writable
@@ -42,7 +42,7 @@ Provisioning requires both SYS and FS capabilities. It only accepts virgin
 (uniform zero/erased) banks or a retry of the already committed incarnation.
 It does not erase, migrate, or silently reformat damaged/incompatible data.
 An interrupted initial enrollment may require deliberate service recovery;
-there is no automatic repair or factory-reset endpoint in this first version.
+there is no automatic repair and no factory-reset endpoint.
 The banks live in `.persistent`, which a flasher does not clear, so a board
 that has run earlier firmware holds whatever bytes that firmware left where
 the banks now sit. Those banks are not virgin, `/sys/config/status` reports `fault`, and
@@ -121,7 +121,7 @@ Recovery validates the format, CRC and resource schemas, rechecks current
 policy, and reconciles only the latest desired value of each resource. Saving
 a CPU target never resets or retunes a running CPU. If a cut occurs before the
 old platform clock-preference cell is updated, the first recovery boot may
-need one further manual restart; the endpoint reports `restart` honestly.
+need one further manual restart; the endpoint reports `restart`.
 
 The two-bank backend requires ordered durable writes and failure isolation
 between banks. Target-bank invalidation, body and final gate are separate
@@ -131,10 +131,10 @@ have occurred after the final gate persisted. CRCs detect accidental damage,
 not malicious tampering; arbitrary post-commit media corruption is outside
 the power-cut guarantee. Schema changes require an explicit future migration,
 not reinterpretation of old native structs/pointers.
-The first direct-NVM adapter uses linker-placed banks in `.persistent`;
+The direct-NVM adapter uses linker-placed banks in `.persistent`;
 power-cut tests assume a fixed firmware/storage layout. Preserving those bank
 locations, or migrating them explicitly, is required across firmware layout
-changes. This prototype does not claim transparent firmware-update migration.
+changes. The engine has no migration across firmware updates.
 
 The engine is bounded and synchronous, for the serialized cooperative kernel
 context only. It rejects reentry; it is not a multi-thread/ISR API. Persistent

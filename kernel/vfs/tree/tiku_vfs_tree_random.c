@@ -14,7 +14,6 @@
 #ifdef TIKU_VFS_TRNG_HEADER
 #include TIKU_VFS_TRNG_HEADER
 
-/** @brief Read one word for the text interface. */
 int tiku_vfs_random_text(char *buf, size_t max)
 {
     uint32_t word;

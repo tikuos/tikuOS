@@ -79,9 +79,9 @@ int tiku_vfs_tree_boot_last_reset_read(char *buf, size_t max);
 /**
  * @brief Read handler for /sys/cold_boots: the lifetime uptime in seconds.
  *
- * The seconds of uptime summed over every boot, not a boot count.  A read
- * writes no NVM: it notes the value in TIKU_RETAINED memory for the next boot
- * to take.  A sync point stores it in the boot record (tiku_nvm_sync.h).
+ * The uptime summed over every boot, not a boot count.  A read notes it in
+ * TIKU_RETAINED memory, FRAM on MSP430, for the next boot to take; a sync
+ * point stores it in the boot record (tiku_nvm_sync.h).
  *
  * @param buf  Output buffer for the rendered text
  * @param max  Capacity of @p buf in bytes

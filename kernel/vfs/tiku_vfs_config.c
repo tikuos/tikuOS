@@ -36,18 +36,24 @@
 #define CFG_RESOURCE(i) (32u + 48u * (i))
 #define CFG_RECORD(i) (128u + 64u * (i))
 
+/*---------------------------------------------------------------------------*/
+/* PRIVATE HELPERS                                                           */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Little-endian 32-bit load. */
 static uint32_t get32(const uint8_t *p)
 {
     return (uint32_t)p[0] | (uint32_t)p[1] << 8 |
            (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
 }
+
 /** @brief Little-endian 32-bit store. */
 static void put32(uint8_t *p, uint32_t v)
 {
     unsigned i;
     for (i = 0; i < 4; i++) p[i] = (uint8_t)(v >> (8u * i));
 }
+
 uint32_t tiku_cfg_crc32(const uint8_t *p, size_t n)
 {
     uint32_t c = 0xffffffffUL;
@@ -59,18 +65,21 @@ uint32_t tiku_cfg_crc32(const uint8_t *p, size_t n)
     }
     return ~c;
 }
+
 /** @brief 1 when all @p n bytes at @p p equal @p v. */
 static int uniform(const uint8_t *p, size_t n, uint8_t v)
 {
     while (n--) if (*p++ != v) return 0;
     return 1;
 }
+
 /** @brief 1 for a sealed bank: magic, nonzero generation, matching CRC. */
 static int valid(const uint8_t *p)
 {
     return get32(p) == CFG_MAGIC && get32(p + 8) != 0 &&
            get32(p + CFG_CRC) == tiku_cfg_crc32(p + 4, CFG_CRC - 4);
 }
+
 /** @brief Index of resource @p id in the table, or -1. */
 static int resource_index(const tiku_cfg_t *c, uint32_t id)
 {
@@ -78,6 +87,7 @@ static int resource_index(const tiku_cfg_t *c, uint32_t id)
     for (i = 0; i < c->count; i++) if (c->resources[i].id == id) return (int)i;
     return -1;
 }
+
 /** @brief 1 when @p cap holds every bit resource @p i requires. */
 static int permitted(const tiku_cfg_t *c, unsigned i, uint8_t cap)
 {
@@ -121,6 +131,10 @@ fail:
     c->status = TIKU_CFG_IO;
     return TIKU_CFG_IO;
 }
+
+/*---------------------------------------------------------------------------*/
+/* OPEN AND PROVISION                                                        */
+/*---------------------------------------------------------------------------*/
 
 int tiku_cfg_open(tiku_cfg_t *c, const tiku_cfg_io_t *io,
                   const tiku_cfg_resource_t *resources, unsigned count)
@@ -207,6 +221,10 @@ int tiku_cfg_provision(tiku_cfg_t *c, const uint8_t incarnation[TIKU_CFG_TOKEN],
     c->busy = 1; rc = commit(c, next); c->busy = 0;
     return rc;
 }
+
+/*---------------------------------------------------------------------------*/
+/* REQUESTS AND RECOVERY                                                     */
+/*---------------------------------------------------------------------------*/
 
 /**
  * @brief Validate request @p q and normalize its value into @p value.
@@ -375,10 +393,15 @@ int tiku_cfg_recover(tiku_cfg_t *c)
     return rc;
 }
 
+/*---------------------------------------------------------------------------*/
+/* INTROSPECTION                                                             */
+/*---------------------------------------------------------------------------*/
+
 const uint8_t *tiku_cfg_incarnation(const tiku_cfg_t *c)
 {
     return c && c->status == 0 ? c->image + 12 : NULL;
 }
+
 int tiku_cfg_history(tiku_cfg_t *c, unsigned index, tiku_cfg_request_t *q,
                      char value[TIKU_CFG_VALUE], tiku_cfg_receipt_t *out)
 {
@@ -397,6 +420,7 @@ int tiku_cfg_history(tiku_cfg_t *c, unsigned index, tiku_cfg_request_t *q,
     out->revision = get32(h + 4); out->state = h[28];
     return 0;
 }
+
 const char *tiku_cfg_state_name(unsigned state)
 {
     switch (state) {

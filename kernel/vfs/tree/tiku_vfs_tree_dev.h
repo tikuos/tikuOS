@@ -19,21 +19,24 @@
 
 #include <kernel/vfs/tiku_vfs.h>
 
-/** @brief 1 when the build exposes the ADC subtree. */
+/** @brief 1 when this build lists /dev/adc: every port but the C6 and S31, and
+ *         on the P4 the FireBeetle 2 board alone. */
 #if defined(PLATFORM_ESP32S31) || defined(PLATFORM_ESP32C6) || (defined(PLATFORM_ESP32P4) && !defined(TIKU_BOARD_FIREBEETLE2_ESP32P4))
 #define TIKU_VFS_DEV_ADC 0
 #else
 #define TIKU_VFS_DEV_ADC 1
 #endif
 
-/** @brief 1 when this build lists /dev/spi: every board but the Olimex P4. */
+/** @brief 1 when this build lists /dev/spi: every port but the C6, and on the
+ *         P4 the FireBeetle 2 board alone. */
 #if defined(PLATFORM_ESP32C6) || (defined(PLATFORM_ESP32P4) && !defined(TIKU_BOARD_FIREBEETLE2_ESP32P4))
 #define TIKU_VFS_DEV_SPI 0
 #else
 #define TIKU_VFS_DEV_SPI 1
 #endif
 
-/** @brief 1 when this build lists /dev/i2c: every port but the C5 and P4. */
+/** @brief 1 when this build lists /dev/i2c: every port but the C5, C6 and
+ *         P4. */
 #if defined(PLATFORM_ESP32C6) || defined(PLATFORM_ESP32C5) || defined(PLATFORM_ESP32P4)
 #define TIKU_VFS_DEV_I2C 0
 #else

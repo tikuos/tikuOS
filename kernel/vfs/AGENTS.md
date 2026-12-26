@@ -24,9 +24,9 @@ tree/tiku_vfs_tree_data.c     /data (the file store) and /sys/fs/data
 
 The other modules under `tree/` serve /sys/mem/layout, /sys/net,
 /sys/net/wifi, /sys/radio/154, /sys/usb, /sys/store, /sys/psram, /sys/gpu,
-/sys/flash, /sys/emmc, /sys/npu, /sys/coproc and /dev/sensors where the
-build has them.  `/dev/mic` and `/sys/audio/mic` are the microphone
-service's (`services/audio/AGENTS.md`).
+/sys/flash, /sys/emmc, /sys/npu, /sys/coproc, /sys/lp, /sys/ipc and
+/dev/sensors where the build has them.  `/dev/mic` and `/sys/audio/mic` are
+the microphone service's (`services/audio/AGENTS.md`).
 
 `/proc` is `kernel/process/tiku_proc_vfs.c`.  `/mnt/<name>`, another
 processor's tree, is `services/peer/tiku_peer_mount.c`
@@ -54,9 +54,10 @@ a dynamic directory is refused (EACCES).  An invalid configuration, a
 failed mount or a failed NVM relock leaves no root published and halts
 boot before the drivers start.  The mount table has `TIKU_VFS_MOUNT_MAX`
 entries: 22 by default, one additional slot for IPC, two for a board's
-peers (`/sys/peer` and `/mnt`), two for SD FAT providers, two for the
-native media store's and two for the microphone's. Seventeen slots cover the driver registry; five cover the other
-boot providers.
+peers (`/sys/peer` and `/mnt`), one for the shared FRAM mailbox
+(`/mailbox`), 16 for managed networking, two for SD FAT providers, two for
+the native media store's and two for the microphone's.  Of the 22, seventeen
+cover the driver registry and five the other boot providers.
 Subtree hardware initialization runs once; a later call rebuilds the
 namespace.  `tiku_boot_vfs_restore()` rebuilds it and remounts the drivers
 without reinitializing hardware, shell state or the GUI channel.
@@ -160,9 +161,11 @@ cell.
 A value that changes on a schedule or per event is a ring
 (`TIKU_PERSIST_RING`, `kernel/memory/AGENTS.md`), not a cell written in
 place; a counter that must never repeat is a `TIKU_PERSIST_COUNTER`.  The
-boot record behind `/sys/boot_count` and `/sys/cold_boots` is written once
-per boot and a read of either writes no NVM; a read of `/sys/cold_boots`
-notes the lifetime in `TIKU_RETAINED` memory for the next boot to store.
+boot record behind `/sys/boot_count` and `/sys/cold_boots` is written at
+each boot and, in a build with NVM sync points (`TIKU_NVM_SYNC_ENABLE`), at
+each sync that stores the lifetime.  A read of `/sys/cold_boots` notes the
+lifetime in `TIKU_RETAINED` memory, which is FRAM on MSP430, for the next
+boot to store.
 
 ## Proof
 

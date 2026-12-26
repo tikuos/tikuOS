@@ -375,9 +375,9 @@ void tiku_vfs_init(const tiku_vfs_node_t *root);
 /**
  * @brief Most subtrees tiku_vfs_mount() can attach.
  *
- * The default fits the driver registry: /sys/drivers, one /dev/<class>
- * directory for each of the eight driver classes, and eight drivers,
- * plus optional providers selected by boot, IPC, the peers and SD FAT.
+ * The default fits the driver registry (/sys/drivers, eight /dev/<class>
+ * directories, eight drivers) and five boot providers.  IPC, the peers, the
+ * mailbox, networking, SD FAT, the media store and the microphone add theirs.
  */
 #ifndef TIKU_SD_FAT_ENABLE
 #define TIKU_SD_FAT_ENABLE 0
@@ -720,8 +720,9 @@ tiku_vfs_cap_t tiku_vfs_caller_cap_get(void);
  * the change ring records TIKU_VFS_OP_CHANGED for the directory.
  *
  * @param path  Absolute path to a dynamic FILE node
- * @return 0 on success, TIKU_VFS_EPERM without TIKU_VFS_CAP_FS, -1 when the
- *         path is not a removable file, or the unlink op's negative status
+ * @return 0 on success, TIKU_VFS_EPERM without TIKU_VFS_CAP_FS,
+ *         TIKU_VFS_EACCES in a read-only dynamic directory, -1 when the path
+ *         is not a removable file, or the unlink op's negative status
  */
 int tiku_vfs_unlink(const char *path);
 
