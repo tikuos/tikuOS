@@ -53,8 +53,8 @@ struct tiku_process;
 typedef enum {
     TIKU_THREAD_UNUSED  = 0,   /**< Slot never started                    */
     TIKU_THREAD_READY   = 1,   /**< Runnable, waiting for the CPU         */
-    TIKU_THREAD_RUNNING = 2,   /**< Currently on the CPU                  */
-    TIKU_THREAD_DONE    = 3,   /**< Exited; joinable                      */
+    TIKU_THREAD_RUNNING = 2,   /**< On the CPU, or exiting                */
+    TIKU_THREAD_DONE    = 3,   /**< Exited: may be joined and forgotten   */
     TIKU_THREAD_BLOCKED = 4    /**< In tiku_thread_wait(): off the CPU    */
 } tiku_thread_state_t;
 
@@ -123,7 +123,7 @@ typedef struct tiku_thread {
  * @param entry  Worker body; returning is equivalent to tiku_thread_exit()
  * @param arg    Passed to @p entry
  * @return 0 on success, -1 (bad args / stack too small / slots full /
- *         already running)
+ *         started and not done, a blocked worker included)
  * @note Kernel thread only.
  */
 int tiku_thread_start(tiku_thread_t *t, void (*entry)(void *), void *arg);

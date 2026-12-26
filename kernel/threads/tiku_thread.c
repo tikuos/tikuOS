@@ -92,6 +92,10 @@ static uint32_t s_tenure_start[TIKU_CPU_CORES];
 #if TIKU_CPU_CORES > 1
 /** @brief Cycles each core has charged to the workers it ran. */
 static unsigned long long s_work_cycles[TIKU_CPU_CORES];
+
+/** @brief The worker that exited on each additional core, from its exit until
+ *  the core's first switch on another stack makes it DONE. */
+static tiku_thread_t *s_leaving[TIKU_CPU_CORES];
 #endif
 
 /** @brief Stack-canary violations seen at switch time. */
@@ -116,7 +120,7 @@ static volatile uint8_t s_online = 1u;
 static uint8_t s_online_target = TIKU_CPU_CORES;
 
 static int cores_apply(uint8_t n);
-static tiku_thread_t *core_pick(uint8_t core);
+static tiku_thread_t *core_pick(uint8_t core, int stay);
 #endif
 
 /**
@@ -208,15 +212,61 @@ static tiku_thread_state_t state_of(const tiku_thread_t *t)
     return s;
 }
 
+/**
+ * @brief Make the exited worker @p t DONE and tell who waits for it: its
+ *        waiter is polled, and core 0, where a join waits, is signalled.
+ * @note Inside an atomic section, so a waiter either reads DONE or is polled.
+ */
+static void worker_done(tiku_thread_t *t)
+{
+    t->state = TIKU_THREAD_DONE;
+    if (t->waiter != (struct tiku_process *)0) {
+        tiku_process_poll(t->waiter);
+        t->waiter = (struct tiku_process *)0;
+    }
+#if TIKU_CPU_CORES > 1
+    if (tiku_cpu_core_id() != 0u) {
+        tiku_cpu_core_signal(0u);
+    }
+#endif
+}
+
+#if TIKU_CPU_CORES > 1
+/**
+ * @brief Make DONE the worker that exited on the calling core @p core, once
+ *        the core runs on another stack.
+ * @return 1 when a worker was made DONE
+ * @note Inside an atomic section.
+ */
+static int leaving_done(uint8_t core)
+{
+    tiku_thread_t *t = s_leaving[core];
+
+    if (t == (tiku_thread_t *)0 || t == s_current[core]) {
+        return 0;
+    }
+    s_leaving[core] = (tiku_thread_t *)0;
+    worker_done(t);
+    return 1;
+}
+#endif
+
 /*---------------------------------------------------------------------------*/
 /* THE SWITCH                                                                */
 /*---------------------------------------------------------------------------*/
 
 int tiku_thread_in_kernel(void)
 {
-    uint8_t core = tiku_cpu_core_id();
+#if TIKU_CPU_CORES > 1
+    uint32_t irq = tiku_cpu_core_irq_save();    /* as tiku_thread_self() */
+    int in = tiku_cpu_core_id() == 0u &&
+             (!s_started || s_current[0] == (tiku_thread_t *)0);
 
-    return core == 0u && (!s_started || s_current[core] == (tiku_thread_t *)0);
+    tiku_cpu_core_irq_restore(irq);
+    return in;
+#else
+    return !s_started || s_current[0] == (tiku_thread_t *)0;
+#endif
 }
 
 /**
@@ -246,13 +296,17 @@ uint32_t *tiku_thread_switch(uint32_t *old_sp)
     unsigned long long tenure = (uint32_t)(now - s_tenure_start[core]);
     tiku_thread_t *next = (tiku_thread_t *)0;
     uint8_t i;
-
 #if TIKU_CPU_CORES > 1
+    int left;                       /* a worker left at the last switch */
+
     if (held <= tenure) {
         tenure -= held;
     }
 #endif
     SHARED_ENTER();
+#if TIKU_CPU_CORES > 1
+    left = leaving_done(core);
+#endif
     /* Account + park the outgoing context. */
     if (s_current[core] == (tiku_thread_t *)0) {
         s_home_cycles[core] += tenure;
@@ -263,6 +317,14 @@ uint32_t *tiku_thread_switch(uint32_t *old_sp)
         s_work_cycles[core] += tenure;
 #endif
         s_current[core]->sp = old_sp;
+#if TIKU_CPU_CORES > 1
+        if (s_current[core] == s_leaving[core]) {
+            /* It exited here and this switch may be running on its stack, so
+             * it stays RUNNING: the switch signalled now runs on another
+             * stack and makes it DONE. */
+            tiku_cpu_core_signal(core);
+        } else
+#endif
         if (s_current[core]->state == TIKU_THREAD_RUNNING) {
             s_current[core]->state = TIKU_THREAD_READY;
         }
@@ -279,7 +341,7 @@ uint32_t *tiku_thread_switch(uint32_t *old_sp)
      * raises its ceiling above the cycles it has used. */
 #if TIKU_CPU_CORES > 1
     if (core != 0u) {
-        next = core_pick(core);
+        next = core_pick(core, left);
     } else
 #endif
     if (!s_kernel_ready) {
@@ -322,7 +384,7 @@ int tiku_thread_start(tiku_thread_t *t, void (*entry)(void *), void *arg)
 
     if (t == (tiku_thread_t *)0 || entry == (void (*)(void *))0 ||
         t->stack_size < TIKU_THREAD_STACK_MIN ||
-        t->state == TIKU_THREAD_READY || t->state == TIKU_THREAD_RUNNING) {
+        (t->state != TIKU_THREAD_UNUSED && t->state != TIKU_THREAD_DONE)) {
         return -1;
     }
 
@@ -380,7 +442,7 @@ int tiku_thread_start(tiku_thread_t *t, void (*entry)(void *), void *arg)
 
 void tiku_thread_yield(void)
 {
-    /* An additional core moves its turn on at every switch. */
+    /* An additional core's own switch moves its turn on (core_pick()). */
     if (tiku_cpu_core_id() == 0u) {
         tiku_atomic_enter();
         s_rr = (uint8_t)((s_rr + 1u) % TIKU_THREADS_MAX);
@@ -409,7 +471,7 @@ static int reclaim_worker_libc(void *arg)
 
 void tiku_thread_exit(void)
 {
-    tiku_thread_t *self = s_current[tiku_cpu_core_id()];
+    tiku_thread_t *self = tiku_thread_self();
 
     if (self != (tiku_thread_t *)0) {
 #if TIKU_THREAD_RECLAIM_ON_EXIT
@@ -419,16 +481,15 @@ void tiku_thread_exit(void)
         /* DONE and the waiter's poll share one section: a switch between
          * them would take this worker off the CPU for good, unpolled. */
         tiku_atomic_enter();
-        self->state = TIKU_THREAD_DONE;
-        if (self->waiter != (struct tiku_process *)0) {
-            tiku_process_poll(self->waiter);
-            self->waiter = (struct tiku_process *)0;
-        }
 #if TIKU_CPU_CORES > 1
         if (tiku_cpu_core_id() != 0u) {
-            tiku_cpu_core_signal(0u);   /* a join on core 0 may be waiting */
-        }
+            /* The kernel on core 0 may reuse this stack once it reads DONE,
+             * so the switch after the one that leaves the stack says so. */
+            (void)leaving_done(tiku_cpu_core_id());
+            s_leaving[tiku_cpu_core_id()] = self;
+        } else
 #endif
+        worker_done(self);
         tiku_atomic_exit();
     }
     /* Give the CPU back for good; the kernel (or the next worker)
@@ -540,7 +601,17 @@ int tiku_thread_worker_ready(void)
 
 tiku_thread_t *tiku_thread_self(void)
 {
-    return s_current[tiku_cpu_core_id()];
+#if TIKU_CPU_CORES > 1
+    /* A worker preempted between the two reads could go on on another core,
+     * whose entry is not the one it then reads. */
+    uint32_t irq = tiku_cpu_core_irq_save();
+    tiku_thread_t *self = s_current[tiku_cpu_core_id()];
+
+    tiku_cpu_core_irq_restore(irq);
+    return self;
+#else
+    return s_current[0];
+#endif
 }
 
 extern size_t tiku_thread_arch_sample(const uint32_t *, size_t, uintptr_t *,
@@ -1014,14 +1085,16 @@ void tiku_thread_tick(void)
 
 /**
  * @brief The worker additional core @p core runs next: the first that fits
- *        it after the worker it ran, or from slot 0 after its idle loop.  The
- *        core runs no kernel between workers, so every switch moves its turn on.
+ *        it after the worker it ran, or from slot 0 after its idle loop.
+ *
+ * The core runs no kernel between workers, so a switch moves its turn on; with
+ * @p stay the worker it ran comes first and keeps the turn it just began.
  */
-static tiku_thread_t *core_pick(uint8_t core)
+static tiku_thread_t *core_pick(uint8_t core, int stay)
 {
     const tiku_thread_t *ran = s_current[core];
-    uint8_t from = (ran != (const tiku_thread_t *)0) ? (uint8_t)(ran->slot + 1u)
-                                                     : 0u;
+    uint8_t from = (ran != (const tiku_thread_t *)0)
+        ? (uint8_t)(ran->slot + (stay ? 0u : 1u)) : 0u;
     uint8_t i;
 
     for (i = 0; i < TIKU_THREADS_MAX; i++) {
@@ -1051,13 +1124,15 @@ uint8_t tiku_thread_cores_chosen(void)
     return s_online_target;
 }
 
-/** @brief Does @p core run a worker? */
+/** @brief Does @p core run a worker, or has one that exited there yet to be
+ *         made DONE by the core's next switch? */
 static int core_runs_worker(uint8_t core)
 {
     int runs;
 
     tiku_atomic_enter();
-    runs = s_current[core] != (tiku_thread_t *)0;
+    runs = s_current[core] != (tiku_thread_t *)0 ||
+           s_leaving[core] != (tiku_thread_t *)0;
     tiku_atomic_exit();
     return runs;
 }
@@ -1071,7 +1146,8 @@ int tiku_thread_core_busy(uint8_t core)
         return 0;
     }
     tiku_atomic_enter();
-    busy = s_current[core] != (tiku_thread_t *)0;
+    busy = s_current[core] != (tiku_thread_t *)0 ||
+           s_leaving[core] != (tiku_thread_t *)0;
     for (i = 0; !busy && i < TIKU_THREADS_MAX; i++) {
         busy = worker_runnable(s_threads[i]) && worker_fits(s_threads[i], core);
     }

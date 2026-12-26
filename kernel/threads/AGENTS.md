@@ -57,6 +57,10 @@ SRAM stays read-only there.
 - Additional cores start at the first `tiku_thread_start()`, to the count
   `tiku_thread_cores_set_online()` set before it (all cores by default, or
   the count `tiku_thread_online_boot()` restored).
+- A worker that exits on an additional core stays `RUNNING` until the core's
+  first switch on another stack makes it `DONE`, polls its waiter and signals
+  core 0: a port's switch may run on the stack of the worker it takes off
+  (the S31's does), and `DONE` lets core 0 reuse that stack.
 - Core 0's tick signals an additional core that runs a worker: that switch
   charges its cycles, enforces budgets and rotates its workers. A wake of a
   worker signals an idle core that can take it; a kernel wake from an
@@ -124,7 +128,8 @@ one-core images byte-identical.
 - Host (`TikuBench/tests/host/kernel`): `test_thread_model` and
   `test_thread_model_2core` (the scheduler's properties), `test_thread_cores`
   (two cores as two host threads under ThreadSanitizer: posts, calls, wait
-  queues, the worker lock, budgets, online changes, pauses and idle hooks),
+  queues, the worker lock, budgets, online changes, stacks reused after an
+  exit, pauses and idle hooks),
   `test_sched_model_threads`.
 - Boards, from RAM: the P4 and S31 kernel tests with `TIKU_CPU_CORES=2`
   (`tools/esp32p4_ram.py --kernel-test [--fault-check]`,
