@@ -50,7 +50,7 @@ All integers are little-endian. CRC32C uses reflected polynomial
 `0x82f63b78`, initial value `0xffffffff` and final inversion. Metadata
 sectors store their CRC at byte 508 over bytes 0 through 507. Bytes 8
 through 23 bind each sector to the caller-supplied 128-bit volume UUID.
-The format version and required feature word are 2. Other versions and
+The format version is 2 and the feature word is 0. Other versions and
 feature words are refused. Version 1 images require export with a version 1
 reader and import into a newly formatted volume; there is no in-place upgrade.
 
@@ -462,8 +462,10 @@ release precedes result publication and snapshot acquisition. Cancellation
 retains request storage until close succeeds. Unsupported heads remain queued
 for their existing owner; the read worker does not execute writes or maintenance.
 On S31, `tiku_media_card_read_size/init/step/idle/cancel` bind this worker to
-CID-bound SD sessions in caller storage. Mount and write operations retain the
-synchronous API. Media format and default-disabled instruction paths are unchanged.
+CID-bound SD sessions in caller storage. Mount uses the synchronous API; the
+polled write operations have their own binding (see
+[Polled checkpoints and file mutations](#polled-checkpoints-and-file-mutations)).
+The media format does not depend on the option.
 
 ## File rename
 
@@ -521,10 +523,11 @@ memory. Recovery selects the old or new transaction using the existing on-disk
 format.
 
 `services/storage/tiku_media_checkpoint.h` owns queued CHECKPOINT requests.
-`services/storage/tiku_media_mutation.h` owns RENAME, DELETE_VERSION,
-REPLACE, DISCARD and RENAME_OVER. RENAME_OVER borrows the destination in
-`buffer` and takes the expected destination ID in `offset`. Each
-service step invokes at most one transport callback. Other clients may enqueue
+`services/storage/tiku_media_mutation.h` owns the writer requests BEGIN,
+RESUME, APPEND, SYNC, FINALIZE and RELEASE, and the file requests RENAME,
+DELETE_VERSION, REPLACE, DISCARD and RENAME_OVER. RENAME_OVER borrows the
+destination in `buffer` and takes the expected destination ID in `offset`.
+Each service step invokes at most one transport callback. Other clients may enqueue
 while an owner runs; synchronous queue stepping is excluded. DELETE_VERSION
 requires WRITE permission and checks both the expected ID and source path.
 The existing DELETE operation retains its ID-only semantics.

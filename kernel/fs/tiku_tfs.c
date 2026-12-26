@@ -809,7 +809,7 @@ int tiku_tfs_format(tiku_tfs_t *fs)
     }
     /* An open streamed write commits into this directory, so format returns
      * TFS_ERR_BUSY while one is open. */
-    if (fs->wr_open || tfs_held(fs)) {
+    if (fs->wr_open) {
         return TFS_ERR_BUSY;
     }
     /* The magic is cleared first.  The descriptor spans several words, and a

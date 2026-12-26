@@ -229,9 +229,6 @@ static tiku_fat_err_t fat_next(tiku_fat_t *fs, uint32_t clus, uint32_t *next)
 /* DIRECTORIES                                                               */
 /*---------------------------------------------------------------------------*/
 
-#define ATTR_RO     0x01u
-#define ATTR_HIDDEN 0x02u
-#define ATTR_SYSTEM 0x04u
 #define ATTR_VOLID  0x08u
 #define ATTR_DIR    0x10u
 #define ATTR_LFN    0x0Fu
@@ -496,7 +493,6 @@ tiku_fat_err_t tiku_fat_open(tiku_fat_t *fs, const char *path,
     f->size       = e.size;
     f->pos        = 0u;
     f->clus       = e.first_clus;
-    f->clus_idx   = 0u;
     return TIKU_FAT_OK;
 }
 
@@ -527,8 +523,7 @@ tiku_fat_err_t tiku_fat_seek(tiku_fat_t *fs, tiku_fat_file_t *f, uint32_t pos)
         if (next == 0u)        { return TIKU_FAT_ERR_CORRUPT; }
         f->clus = next;
     }
-    f->clus_idx = want;
-    f->pos      = pos;
+    f->pos = pos;
     return TIKU_FAT_OK;
 }
 
@@ -562,7 +557,6 @@ int32_t tiku_fat_read(tiku_fat_t *fs, tiku_fat_file_t *f, void *buf,
             if (rc != TIKU_FAT_OK) { return -(int32_t)rc; }
             if (next == 0u) { return -(int32_t)TIKU_FAT_ERR_CORRUPT; }
             f->clus = next;
-            f->clus_idx++;
         }
 
         off_in_clus = f->pos % bytes_per_clus;

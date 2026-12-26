@@ -91,8 +91,8 @@
  *        (TIKU_TFS_FILE_MAX), except on MSP430, which keeps one per file.
  *
  * Where the medium has an erase unit (tiku_nvm_media.h) a slot, its 4-byte
- * length word included, is one sector (TIKU_TFS_SECT), so a cut during one
- * file's write cannot reach a neighbour's.  MSP430 and host use 512 bytes.
+ * length word included, is one sector (TIKU_TFS_SECT), so writing one file's
+ * contents erases no slot of another's.  MSP430 and host use 512 bytes.
  */
 #  if TIKU_NVM_MEDIA_ERASE != 0u
 #    define TIKU_TFS_SLOT_DATA  (TIKU_NVM_MEDIA_ERASE - 4u)  /**< + 4 B length = one sector */
@@ -107,8 +107,24 @@
  * @brief Alignment of the on-NVM layout: the medium's erase granule.
  *
  * Each data slot owns whole erase sectors and the directory/data boundary is
- * sector-aligned, so a power cut during one file's write cannot corrupt a
- * neighbour.  A medium rewritten in place is aligned to 4 bytes.
+ * sector-aligned, so a power cut while contents are written damages the slot
+ * being written and no other.  A medium rewritten in place aligns to 4 bytes.
+ */
+/*
+ * What else a power cut reaches.  The directory's sectors are shared: each
+ * holds up to 128 entries and the first the superblock too, and every create,
+ * replace, rename and delete writes there.  After a cut in that write:
+ *
+ *  - ESP32-C6 and ESP32-S31: boot restores the sector from the copy saved
+ *    before the erase, so the directory is the old one or the new one;
+ *  - RP2350, STM32N6, ESP32-C5, ESP32-C61 and ESP32-P4: when the write had to
+ *    erase the sector, it can be lost, and with it the names of the files in
+ *    it or, for the first, the store.
+ *
+ * Where the medium is rewritten in place and a cut can leave a program line
+ * undefined (TIKU_NVM_TEAR_LINE: RRAM and MRAM), the last line of one slot is
+ * also the first of the next, and a cut while one is written can damage the
+ * other's bytes in that line.
  */
 #ifndef TIKU_TFS_SECT
 #  if TIKU_NVM_MEDIA_ERASE != 0u

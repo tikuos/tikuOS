@@ -1635,56 +1635,73 @@ static uint64_t room(const tiku_mfs_t *f)
 /** @brief Reserve one catalog sector through the bounded allocator. */
 static int mutation_allocate(tiku_mfs_t *f,tiku_mfs_mutation_t *m,uint32_t *scanned,uint64_t *lba)
 { return mutation_reserve(f,m,scanned,1,lba); }
+/** @brief Phases of one catalog edit (mutation_edit_step()); the AVL tree is
+ *         copied from the changed node up to a new root. */
+enum {
+    EDIT_SEARCH=1,      /**< read the node at the link; insert at an empty one */
+    EDIT_COMPARE,       /**< go down a side, or change the node found */
+    EDIT_NEXT,          /**< read a candidate successor of the removed node */
+    EDIT_NEXT_NODE,     /**< go down its left side, or take it out */
+    EDIT_PARENT,        /**< read the parent of the subtree written; none: done */
+    EDIT_BALANCE,       /**< link the subtree in, then write or rotate */
+    EDIT_CHILD,         /**< choose a single or a double rotation */
+    EDIT_SINGLE,        /**< single: write the child above the node */
+    EDIT_MIDDLE,        /**< double: write the child without its inner child */
+    EDIT_DOUBLE_CHILD,  /**< double: write the node */
+    EDIT_DOUBLE_NODE,   /**< double: write the inner child above both */
+    EDIT_WRITE,         /**< allocate a sector and write write_node to it */
+    EDIT_WRITTEN        /**< go to after_write */
+};
 /** @brief Start an unpublished catalog edit. */
 static void mutation_edit(tiku_mfs_mutation_t *m,tiku_mfs_link_t root,const catalog_node_t *value,int remove)
 {
     m->edit=(catalog_edit_t){.root=root,.value=*value,.remove=(unsigned)remove,
-        .replace_depth=TIKU_MFS_CATALOG_DEPTH,.phase=1};
+        .replace_depth=TIKU_MFS_CATALOG_DEPTH,.phase=EDIT_SEARCH};
 }
 /** @brief Schedule a node write and its continuation after I/O retirement. */
 static int mutation_edit_write(catalog_edit_t *e,const catalog_node_t *n,unsigned after)
-{ e->write_node=n;e->after_write=after;e->phase=20;e->scanned=0;return 1; }
+{ e->write_node=n;e->after_write=after;e->phase=EDIT_WRITE;e->scanned=0;return 1; }
 /** @brief Advance one catalog traversal, rotation, allocation slice or sector operation. */
 static int mutation_edit_step(tiku_mfs_t *f,tiku_mfs_mutation_t *m)
 {
     catalog_edit_t *e=&m->edit;catalog_node_t *n=&e->node;int rc;
     switch(e->phase){
-    case 1:
+    case EDIT_SEARCH:
         if(!e->root.ref.lba){
             if(e->remove)return TIKU_MFS_NOENT;
             *n=e->value;n->child[0]=n->child[1]=(tiku_mfs_link_t){0};
-            return mutation_edit_write(e,n,10);
+            return mutation_edit_write(e,n,EDIT_PARENT);
         }
         if(e->depth==TIKU_MFS_CATALOG_DEPTH)return TIKU_MFS_CORRUPT;
-        e->phase=2;return mutation_io(m,TIKU_MFS_MUTATION_READ,e->root.ref.lba);
-    case 2:{
+        e->phase=EDIT_COMPARE;return mutation_io(m,TIKU_MFS_MUTATION_READ,e->root.ref.lba);
+    case EDIT_COMPARE:{
         if((rc=catalog_decode(f,e->root,e->value.kind,n,m->sector)))return rc;
         int cmp=catalog_compare(&e->value,n);
         if(cmp){
             e->path[e->depth]=e->root;e->directions[e->depth++]=(uint8_t)(cmp>0);
-            e->root=n->child[cmp>0];e->phase=1;return 1;
+            e->root=n->child[cmp>0];e->phase=EDIT_SEARCH;return 1;
         }
         if(!e->remove){
             tiku_mfs_link_t left=n->child[0],right=n->child[1];*n=e->value;n->child[0]=left;n->child[1]=right;
-            return mutation_edit_write(e,n,10);
+            return mutation_edit_write(e,n,EDIT_PARENT);
         }
         if(!n->child[0].ref.lba||!n->child[1].ref.lba){
-            e->root=n->child[n->child[0].ref.lba?0:1];e->phase=10;return 1;
+            e->root=n->child[n->child[0].ref.lba?0:1];e->phase=EDIT_PARENT;return 1;
         }
         e->replace_depth=e->depth;e->path[e->depth]=e->root;e->directions[e->depth++]=1;
-        e->root=n->child[1];e->phase=3;return 1;
+        e->root=n->child[1];e->phase=EDIT_NEXT;return 1;
     }
-    case 3:
+    case EDIT_NEXT:
         if(e->depth==TIKU_MFS_CATALOG_DEPTH)return TIKU_MFS_CORRUPT;
-        e->phase=4;return mutation_io(m,TIKU_MFS_MUTATION_READ,e->root.ref.lba);
-    case 4:
+        e->phase=EDIT_NEXT_NODE;return mutation_io(m,TIKU_MFS_MUTATION_READ,e->root.ref.lba);
+    case EDIT_NEXT_NODE:
         if((rc=catalog_decode(f,e->root,e->value.kind,&e->successor,m->sector)))return rc;
-        if(!e->successor.child[0].ref.lba){e->root=e->successor.child[1];e->phase=10;return 1;}
-        e->path[e->depth]=e->root;e->directions[e->depth++]=0;e->root=e->successor.child[0];e->phase=3;return 1;
-    case 10:
+        if(!e->successor.child[0].ref.lba){e->root=e->successor.child[1];e->phase=EDIT_PARENT;return 1;}
+        e->path[e->depth]=e->root;e->directions[e->depth++]=0;e->root=e->successor.child[0];e->phase=EDIT_NEXT;return 1;
+    case EDIT_PARENT:
         if(!e->depth)return 0;
-        --e->depth;e->phase=11;return mutation_io(m,TIKU_MFS_MUTATION_READ,e->path[e->depth].ref.lba);
-    case 11:{
+        --e->depth;e->phase=EDIT_BALANCE;return mutation_io(m,TIKU_MFS_MUTATION_READ,e->path[e->depth].ref.lba);
+    case EDIT_BALANCE:{
         if((rc=catalog_decode(f,e->path[e->depth],e->value.kind,n,m->sector)))return rc;
         if(e->depth==e->replace_depth){
             n->key=e->successor.key;n->visible=e->successor.visible;n->pending=e->successor.pending;
@@ -1692,26 +1709,26 @@ static int mutation_edit_step(tiku_mfs_t *f,tiku_mfs_mutation_t *m)
         }
         n->child[e->directions[e->depth]]=e->root;
         int balance=(int)n->child[0].height-(int)n->child[1].height;
-        if(balance>=-1&&balance<=1)return mutation_edit_write(e,n,10);
+        if(balance>=-1&&balance<=1)return mutation_edit_write(e,n,EDIT_PARENT);
         if(balance < -2||balance>2)return TIKU_MFS_CORRUPT;
-        e->heavy=balance>0?0:1;e->phase=12;
+        e->heavy=balance>0?0:1;e->phase=EDIT_CHILD;
         return mutation_io(m,TIKU_MFS_MUTATION_READ,n->child[e->heavy].ref.lba);
     }
-    case 12:
+    case EDIT_CHILD:
         if((rc=catalog_decode(f,n->child[e->heavy],e->value.kind,&e->child,m->sector)))return rc;
         if(e->child.child[e->heavy].height>=e->child.child[1-e->heavy].height){
-            n->child[e->heavy]=e->child.child[1-e->heavy];return mutation_edit_write(e,n,13);
+            n->child[e->heavy]=e->child.child[1-e->heavy];return mutation_edit_write(e,n,EDIT_SINGLE);
         }
-        e->phase=14;return mutation_io(m,TIKU_MFS_MUTATION_READ,e->child.child[1-e->heavy].ref.lba);
-    case 13:
-        e->child.child[1-e->heavy]=e->root;return mutation_edit_write(e,&e->child,10);
-    case 14:
+        e->phase=EDIT_MIDDLE;return mutation_io(m,TIKU_MFS_MUTATION_READ,e->child.child[1-e->heavy].ref.lba);
+    case EDIT_SINGLE:
+        e->child.child[1-e->heavy]=e->root;return mutation_edit_write(e,&e->child,EDIT_PARENT);
+    case EDIT_MIDDLE:
         if((rc=catalog_decode(f,e->child.child[1-e->heavy],e->value.kind,&e->middle,m->sector)))return rc;
         e->child.child[1-e->heavy]=e->middle.child[e->heavy];n->child[e->heavy]=e->middle.child[1-e->heavy];
-        return mutation_edit_write(e,&e->child,15);
-    case 15:e->middle.child[e->heavy]=e->root;return mutation_edit_write(e,n,16);
-    case 16:e->middle.child[1-e->heavy]=e->root;return mutation_edit_write(e,&e->middle,10);
-    case 20:{
+        return mutation_edit_write(e,&e->child,EDIT_DOUBLE_CHILD);
+    case EDIT_DOUBLE_CHILD:e->middle.child[e->heavy]=e->root;return mutation_edit_write(e,n,EDIT_DOUBLE_NODE);
+    case EDIT_DOUBLE_NODE:e->middle.child[1-e->heavy]=e->root;return mutation_edit_write(e,&e->middle,EDIT_PARENT);
+    case EDIT_WRITE:{
         tiku_mfs_link_t r=node_link(e->write_node);uint64_t lba;
         if(r.height>TIKU_MFS_CATALOG_DEPTH||r.count+r.pending>f->block.sectors)return TIKU_MFS_LIMIT;
         rc=mutation_allocate(f,m,&e->scanned,&lba);if(rc)return rc;
@@ -1719,10 +1736,10 @@ static int mutation_edit_step(tiku_mfs_t *f,tiku_mfs_mutation_t *m)
         page(f,p,"MFI2");put32(p+24,w->kind);link_put(p+32,w->child[0]);link_put(p+64,w->child[1]);
         put64(p+96,w->key);put64(p+104,w->visible);put64(p+112,w->pending);
         put64(p+120,w->object.lba);put32(p+128,w->object.crc);memcpy(p+144,w->name,64);seal(p);
-        r.ref=(tiku_mfs_ref_t){lba,get32(p+508)};e->root=r;e->phase=21;
+        r.ref=(tiku_mfs_ref_t){lba,get32(p+508)};e->root=r;e->phase=EDIT_WRITTEN;
         return mutation_io(m,TIKU_MFS_MUTATION_WRITE,lba);
     }
-    case 21:e->phase=e->after_write;return 1;
+    case EDIT_WRITTEN:e->phase=e->after_write;return 1;
     default:return TIKU_MFS_ARG;
     }
 }

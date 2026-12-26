@@ -175,7 +175,6 @@ int tiku_bigblob_step(tiku_bigblob_wr_t *w, uint32_t *done)
         w->active = 0U;
         if (rc != TIKU_BIGBLOB_OK) return rc;
     }
-    w->active = 0U;
     if (done != NULL) {
         *done = w->len;
     }

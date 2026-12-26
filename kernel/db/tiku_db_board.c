@@ -44,8 +44,6 @@ const tiku_db_media_t *tiku_db_board_media(void)
 
 static tiku_db_t          board_db;
 static tiku_nvm_backend_t board_be;
-static uint32_t           board_off;
-static uint32_t           board_len;
 static uint8_t            board_mounted;
 static const char        *board_why = "";
 
@@ -54,6 +52,10 @@ static const char        *board_why = "";
 /*---------------------------------------------------------------------------*/
 /* THE CARVED EXTENT                                                         */
 /*---------------------------------------------------------------------------*/
+
+/* Where the mounted extent lies; a mount is redone when the layout moves it. */
+static uint32_t board_off;
+static uint32_t board_len;
 
 /** @brief Program the extent through tiku_tier_nvm_write(), which opens the
  *         NVM window itself. */
@@ -248,8 +250,6 @@ tiku_db_t *tiku_db_board(void)
         board_why = tiku_db_err_name(rc);
         return NULL;
     }
-    board_off = 0;
-    board_len = (uint32_t)sizeof board_array;
     board_mounted = 1;
     board_why = "";
     return &board_db;

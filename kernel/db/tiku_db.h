@@ -249,7 +249,9 @@ int tiku_db_format(tiku_db_t *db, tiku_nvm_backend_t *be,
  * Mount reads and never writes.  The medium descriptor must match the one
  * the extent was formatted with.
  *
- * @return TIKU_DB_OK, TIKU_DB_ERR_NOSTORE, TIKU_DB_ERR_MEDIA or TIKU_DB_ERR_CORRUPT
+ * @return TIKU_DB_OK, TIKU_DB_ERR_NOSTORE, TIKU_DB_ERR_MEDIA or
+ *         TIKU_DB_ERR_CORRUPT; TIKU_DB_ERR_INVAL for a NULL argument, a medium
+ *         the engine does not take or an extent too small for a table
  */
 int tiku_db_mount(tiku_db_t *db, tiku_nvm_backend_t *be,
                   const tiku_db_media_t *media);
@@ -398,9 +400,10 @@ int tiku_db_next(tiku_db_cursor_t *cur, tiku_db_row_t *row);
 int tiku_db_agg(tiku_db_cursor_t *cur, uint8_t col, tiku_db_agg_t *out);
 
 /**
- * @brief Delete every record @p cur returns, oldest first.
+ * @brief Delete every record @p cur returns, in the cursor's order: newest
+ *        first after tiku_db_last(), otherwise oldest first.
  *
- * Each delete commits on its own; a cut leaves a prefix of them done.
+ * Each delete commits on its own; a cut leaves the first of them deleted.
  *
  * @param deleted  Receives the count
  */

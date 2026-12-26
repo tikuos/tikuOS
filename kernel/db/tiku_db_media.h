@@ -23,7 +23,6 @@
 #define TIKU_DB_TEAR_BYTE  TIKU_NVM_TEAR_BYTE
 #define TIKU_DB_TEAR_LINE  TIKU_NVM_TEAR_LINE
 
-typedef tiku_nvm_tear_t  tiku_db_tear_t;
 typedef tiku_nvm_media_t tiku_db_media_t;
 
 #endif /* TIKU_DB_MEDIA_H_ */

@@ -102,7 +102,6 @@ typedef struct {
     uint32_t size;
     uint32_t pos;
     uint32_t clus;      /**< cluster holding byte @c pos - 1 (first at 0)   */
-    uint32_t clus_idx;  /**< which cluster of the file that is              */
 } tiku_fat_file_t;
 
 /*---------------------------------------------------------------------------*/
