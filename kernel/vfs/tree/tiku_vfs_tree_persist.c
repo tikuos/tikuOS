@@ -21,6 +21,7 @@
 #include "tiku_vfs_tree_persist.h"
 #include "tiku.h"
 #include <kernel/memory/tiku_mem.h>
+#include <kernel/vfs/tiku_vfs_text.h>
 #include <stdio.h>
 
 /*---------------------------------------------------------------------------*/
@@ -82,30 +83,25 @@ persist_moved_read(char *buf, size_t max)
  * the durable image, and the value's size; "none" where the image keeps no
  * record.  A tool compares it with a new image's before flashing.
  *
- * @return The length of the whole lines kept in @p buf, not the full
- *         length: the lines that do not fit are left out
+ * @return The full length of the text (snprintf-style)
  */
 static int
 persist_manifest_read(char *buf, size_t max)
 {
     const tiku_persist_manifest_t *m = tiku_persist_manifest();
-    size_t n = 0;
+    size_t at = 0u;
     uint16_t i;
 
     if (m == NULL) {
         return snprintf(buf, max, "none\n");
     }
-    for (i = 0; i < m->count && n < max; i++) {
-        int w = snprintf(buf + n, max - n, "%08lx %u %u %u\n",
-                         (unsigned long)m->at[i].key,
-                         (unsigned)m->at[i].gate, (unsigned)m->at[i].data,
-                         (unsigned)m->at[i].size);
-        if (w < 0 || (size_t)w >= max - n) {
-            break;                      /* whole lines only */
-        }
-        n += (size_t)w;
+    for (i = 0; i < m->count; i++) {
+        TIKU_VFS_PUT(buf, max, at, "%08lx %u %u %u\n",
+                     (unsigned long)m->at[i].key,
+                     (unsigned)m->at[i].gate, (unsigned)m->at[i].data,
+                     (unsigned)m->at[i].size);
     }
-    return (int)n;
+    return (int)at;
 }
 
 /*---------------------------------------------------------------------------*/

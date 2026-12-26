@@ -22,6 +22,7 @@
 #include "tiku_vfs_tree_data.h"
 #include "tiku.h"
 #include <kernel/memory/tiku_layout.h>
+#include <kernel/vfs/tiku_vfs_text.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -30,23 +31,6 @@
 /*---------------------------------------------------------------------------*/
 /* HELPERS                                                                   */
 /*---------------------------------------------------------------------------*/
-
-/**
- * @brief Append formatted text at @p *at, never past @p max.
- *
- * A cut line advances @p *at only to @p max - 1, so the readers below return
- * the length kept in the buffer, not the full length.
- */
-#define LAYOUT_PUT(buf, max, at, ...)                                        \
-    do {                                                                     \
-        if (*(at) < (max)) {                                                 \
-            int n_ = snprintf((buf) + *(at), (max) - *(at), __VA_ARGS__);    \
-            if (n_ > 0) {                                                    \
-                *(at) += ((size_t)n_ < (max) - *(at))                        \
-                         ? (size_t)n_ : (max) - *(at) - 1u;                  \
-            }                                                                \
-        }                                                                    \
-    } while (0)
 
 /** @brief Map a layout-service result to a TIKU_VFS_* status. */
 static int
@@ -113,8 +97,7 @@ layout_op(const char *buf, size_t len, uint32_t *op)
 
 /**
  * @brief caps: one knob a line: effect, floor, ceiling, step, default.
- * @return The length kept in @p buf, at most @p max - 1 (LAYOUT_PUT), not
- *         the full length
+ * @return The full length of the text (snprintf-style)
  */
 static int
 layout_caps_read(char *buf, size_t max)
@@ -130,22 +113,22 @@ layout_caps_read(char *buf, size_t max)
     buf[0] = '\0';
     for (i = 0u; i < TIKU_LAYOUT_KNOBS_MAX; i++) {
         if (tiku_layout_knob_env(e, i, &k)) {
-            LAYOUT_PUT(buf, max, &at, "%s\t%s\t%lu\t%lu\t%lu\t%lu\n", k.name,
-                       (k.effect == TIKU_LAYOUT_EFFECT_STORE) ? "store"
-                                                              : "boot",
-                       (unsigned long)k.floor, (unsigned long)k.ceiling,
-                       (unsigned long)k.step, (unsigned long)k.dflt);
+            TIKU_VFS_PUT(buf, max, at, "%s\t%s\t%lu\t%lu\t%lu\t%lu\n",
+                         k.name,
+                         (k.effect == TIKU_LAYOUT_EFFECT_STORE) ? "store"
+                                                                : "boot",
+                         (unsigned long)k.floor, (unsigned long)k.ceiling,
+                         (unsigned long)k.step, (unsigned long)k.dflt);
         }
     }
-    LAYOUT_PUT(buf, max, &at, "methods\terase\n");
+    TIKU_VFS_PUT(buf, max, at, "methods\terase\n");
     return (int)at;
 }
 
 /**
  * @brief current: generation, revision, identity and the applied value of
  *        each knob.
- * @return The length kept in @p buf, at most @p max - 1 (LAYOUT_PUT), not
- *         the full length
+ * @return The full length of the text (snprintf-style)
  */
 static int
 layout_current_read(char *buf, size_t max)
@@ -162,17 +145,17 @@ layout_current_read(char *buf, size_t max)
         return 0;
     }
     buf[0] = '\0';
-    LAYOUT_PUT(buf, max, &at, "generation\t%lu\nrevision\t%lu\n",
-               valid ? (unsigned long)r->generation : 0UL,
-               valid ? (unsigned long)r->revision : 0UL);
+    TIKU_VFS_PUT(buf, max, at, "generation\t%lu\nrevision\t%lu\n",
+                 valid ? (unsigned long)r->generation : 0UL,
+                 valid ? (unsigned long)r->revision : 0UL);
     tiku_layout_identity_text(r->identity, identity);
-    LAYOUT_PUT(buf, max, &at, "identity\t%s\n", valid ? identity : "none");
+    TIKU_VFS_PUT(buf, max, at, "identity\t%s\n", valid ? identity : "none");
     for (i = 0u; i < TIKU_LAYOUT_KNOBS_MAX; i++) {
         if (tiku_layout_knob_env(e, i, &k)) {
             uint32_t v = valid
                 ? tiku_layout_kv_get(r->applied, r->n_applied, k.id, k.dflt)
                 : k.dflt;
-            LAYOUT_PUT(buf, max, &at, "%s\t%lu\n", k.name, (unsigned long)v);
+            TIKU_VFS_PUT(buf, max, at, "%s\t%lu\n", k.name, (unsigned long)v);
         }
     }
     return (int)at;
@@ -180,8 +163,7 @@ layout_current_read(char *buf, size_t max)
 
 /**
  * @brief pending: the staged request, or "none".
- * @return The length kept in @p buf, at most @p max - 1 (LAYOUT_PUT), not
- *         the full length
+ * @return The full length of the text (snprintf-style)
  */
 static int
 layout_pending_read(char *buf, size_t max)
@@ -197,18 +179,18 @@ layout_pending_read(char *buf, size_t max)
     }
     buf[0] = '\0';
     if (!tiku_layout_have_record() || r->n_pending == 0u) {
-        LAYOUT_PUT(buf, max, &at, "none\n");
+        TIKU_VFS_PUT(buf, max, at, "none\n");
         return (int)at;
     }
-    LAYOUT_PUT(buf, max, &at, "op\t%lu\nmethod\t%s\n", (unsigned long)r->op,
-               (r->method == TIKU_LAYOUT_METHOD_ERASE) ? "erase" : "none");
+    TIKU_VFS_PUT(buf, max, at, "op\t%lu\nmethod\t%s\n", (unsigned long)r->op,
+                 (r->method == TIKU_LAYOUT_METHOD_ERASE) ? "erase" : "none");
     for (i = 0u; i < TIKU_LAYOUT_KNOBS_MAX; i++) {
         if (tiku_layout_knob_env(e, i, &k)) {
             uint32_t v = tiku_layout_kv_get(r->pending, r->n_pending, k.id,
                                             0xFFFFFFFFu);
             if (v != 0xFFFFFFFFu) {
-                LAYOUT_PUT(buf, max, &at, "%s\t%lu\n", k.name,
-                           (unsigned long)v);
+                TIKU_VFS_PUT(buf, max, at, "%s\t%lu\n", k.name,
+                             (unsigned long)v);
             }
         }
     }
@@ -217,8 +199,7 @@ layout_pending_read(char *buf, size_t max)
 
 /**
  * @brief status: the store's state, the phase and the last outcome.
- * @return The length kept in @p buf, at most @p max - 1 (LAYOUT_PUT), not
- *         the full length
+ * @return The full length of the text (snprintf-style)
  */
 static int
 layout_status_read(char *buf, size_t max)
@@ -233,27 +214,27 @@ layout_status_read(char *buf, size_t max)
         return 0;
     }
     buf[0] = '\0';
-    LAYOUT_PUT(buf, max, &at, "store\t%s\nheld\t%s\nrecord\t%s\n",
-               tiku_layout_store_name(st->store),
-               tiku_layout_held_name(st->held),
-               (st->record < 3u) ? rec_names[st->record] : "-");
-    LAYOUT_PUT(buf, max, &at, "tier\t%lu\ncorrected\t%u\n",
-               (unsigned long)st->tier, (unsigned)st->corrected);
-    LAYOUT_PUT(buf, max, &at, "phase\t%s\n",
-               (valid && r->phase == TIKU_LAYOUT_PHASE_REWRITING)
-                   ? "rewriting" : "none");
+    TIKU_VFS_PUT(buf, max, at, "store\t%s\nheld\t%s\nrecord\t%s\n",
+                 tiku_layout_store_name(st->store),
+                 tiku_layout_held_name(st->held),
+                 (st->record < 3u) ? rec_names[st->record] : "-");
+    TIKU_VFS_PUT(buf, max, at, "tier\t%lu\ncorrected\t%u\n",
+                 (unsigned long)st->tier, (unsigned)st->corrected);
+    TIKU_VFS_PUT(buf, max, at, "phase\t%s\n",
+                 (valid && r->phase == TIKU_LAYOUT_PHASE_REWRITING)
+                     ? "rewriting" : "none");
     if (valid && r->phase == TIKU_LAYOUT_PHASE_REWRITING) {
-        LAYOUT_PUT(buf, max, &at, "op\t%lu\n", (unsigned long)r->op);
+        TIKU_VFS_PUT(buf, max, at, "op\t%lu\n", (unsigned long)r->op);
     }
     if (st->outcome_op != 0u) {
-        LAYOUT_PUT(buf, max, &at, "boot\t%lu %s\n",
-                   (unsigned long)st->outcome_op,
-                   tiku_layout_err_name(st->outcome));
+        TIKU_VFS_PUT(buf, max, at, "boot\t%lu %s\n",
+                     (unsigned long)st->outcome_op,
+                     tiku_layout_err_name(st->outcome));
     }
     if (valid && r->receipt_op != 0u) {
-        LAYOUT_PUT(buf, max, &at, "last\t%lu %s\n",
-                   (unsigned long)r->receipt_op,
-                   tiku_layout_err_name(r->receipt));
+        TIKU_VFS_PUT(buf, max, at, "last\t%lu %s\n",
+                     (unsigned long)r->receipt_op,
+                     tiku_layout_err_name(r->receipt));
     }
     return (int)at;
 }

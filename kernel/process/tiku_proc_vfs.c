@@ -679,6 +679,8 @@ static TIKU_RETAINED tiku_vfs_node_t
  * Each line is "<slot> <state> <cycles> <switches>", state being one of
  * unused|ready|run|done|blocked, and with more than one core " <core>", the
  * core running it or "-"; "none" when no slot is occupied.
+ *
+ * @return The full length of the text (snprintf-style)
  */
 static int proc_threads_read(char *buf, size_t max)
 {
@@ -687,48 +689,38 @@ static int proc_threads_read(char *buf, size_t max)
         "unused", "ready", "run", "done", "blocked"
     };
     uint8_t i, cnt = tiku_thread_count();
-    int n = 0;
+    size_t at = 0u;
 
     for (i = 0; i < cnt; i++) {
         tiku_thread_t *t = tiku_thread_get(i);
-        size_t room = ((size_t)n < max) ? (max - (size_t)n) : 0u;
         char cycles[TIKU_VFS_U64_MAX];
-        int w;
         unsigned s;
-        if (t == (tiku_thread_t *)0 || room <= 1u) {
+
+        if (t == (tiku_thread_t *)0) {
             continue;
         }
         s = (unsigned)tiku_thread_state(t);
-#if TIKU_CPU_CORES > 1
-        {
-            int core = tiku_thread_core_of(t);
-            char on[4] = "-";
-
-            if (core >= 0 && core < 100) {
-                (void)snprintf(on, sizeof on, "%d", core);
-            }
-            w = snprintf(buf + n, room, "%u %s %s %u %s\n", (unsigned)i,
-                         (s < sizeof st / sizeof st[0]) ? st[s] : "unknown",
-                         tiku_vfs_u64(cycles, tiku_thread_cycles(t)),
-                         (unsigned)tiku_thread_switches(t), on);
-        }
-#else
-        w = snprintf(buf + n, room, "%u %s %s %u\n", (unsigned)i,
+        TIKU_VFS_PUT(buf, max, at, "%u %s %s %u", (unsigned)i,
                      (s < sizeof st / sizeof st[0]) ? st[s] : "unknown",
                      tiku_vfs_u64(cycles, tiku_thread_cycles(t)),
                      (unsigned)tiku_thread_switches(t));
+#if TIKU_CPU_CORES > 1
+        {
+            int core = tiku_thread_core_of(t);
+
+            if (core >= 0) {
+                TIKU_VFS_PUT(buf, max, at, " %d", core);
+            } else {
+                TIKU_VFS_PUT(buf, max, at, " -");
+            }
+        }
 #endif
-        if (w > 0) {
-            n += ((size_t)w < room) ? w : (int)(room - 1u);
-        }
+        TIKU_VFS_PUT(buf, max, at, "\n");
     }
-    if (n == 0) {
-        int w = snprintf(buf, max, "none\n");
-        if (w > 0 && max > 0u) {
-            n = ((size_t)w < max) ? w : (int)(max - 1u);
-        }
+    if (at == 0u) {
+        return snprintf(buf, max, "none\n");
     }
-    return n;
+    return (int)at;
 }
 #endif /* PROC_THREADS_ENABLED */
 

@@ -24,6 +24,7 @@
 #include "tiku.h"
 #include <kernel/cpu/tiku_common.h>
 #include <kernel/timers/tiku_clock.h>   /* TIKU_CLOCK_SECOND */
+#include <kernel/vfs/tiku_vfs_text.h>
 #include <interfaces/led/tiku_led.h>
 #include <interfaces/button/tiku_button.h>
 #include <interfaces/adc/tiku_adc.h>
@@ -271,41 +272,29 @@ adc_battery_read(char *buf, size_t max)
 /**
  * @brief Read handler for /dev/i2c/scan; each read probes the bus.
  *
- * Probes 7-bit addresses 0x08..0x77 with a zero-length write, up to 112 bus
- * transactions, stopping once @p buf has under 7 bytes left; renders the
- * responders as "0x18 0x48\n", or "none\n".
+ * Probes the 112 7-bit addresses 0x08..0x77 with a zero-length write each and
+ * renders the responders as "0x18 0x48\n", or "none\n".
  *
  * @param buf  Output buffer for the rendered text
  * @param max  Capacity of @p buf in bytes
- * @return The length of the text kept in @p buf, not its full length: a scan
- *         cut short by a small @p buf reports only the addresses it reached
+ * @return The full length of the text (snprintf-style)
  */
 #if TIKU_VFS_DEV_I2C
 static int
 i2c_scan_read(char *buf, size_t max)
 {
-    int pos = 0;
+    size_t at = 0u;
     uint8_t addr;
-    uint8_t found = 0;
     uint8_t dummy = 0;
 
-    for (addr = 0x08; addr <= 0x77 && pos < (int)max - 6; addr++) {
+    for (addr = 0x08; addr <= 0x77; addr++) {
         if (tiku_i2c_write(addr, &dummy, 0) == TIKU_I2C_OK) {
-            pos += snprintf(buf + pos, max - pos, "0x%02x ", addr);
-            found++;
+            TIKU_VFS_PUT(buf, max, at, "%s0x%02x", (at != 0u) ? " " : "",
+                         addr);
         }
     }
-
-    if (found == 0) {
-        pos += snprintf(buf + pos, max - pos, "none");
-    }
-
-    if (pos < (int)max - 1) {
-        buf[pos++] = '\n';
-        buf[pos] = '\0';
-    }
-
-    return pos;
+    TIKU_VFS_PUT(buf, max, at, "%s\n", (at != 0u) ? "" : "none");
+    return (int)at;
 }
 #endif
 

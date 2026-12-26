@@ -13,6 +13,30 @@
 #ifndef TIKU_VFS_TEXT_H_
 #define TIKU_VFS_TEXT_H_
 
+#include <stddef.h>
+#include <stdio.h>
+
+/**
+ * @brief Append formatted text to a listing of any length.
+ *
+ * Text past @p max is counted and not stored, so @p at ends as the full
+ * length a read handler returns.
+ *
+ * @param buf  The listing's buffer
+ * @param max  Capacity of @p buf in bytes
+ * @param at   A size_t variable: the listing's length so far, moved on by
+ *             the length of the text
+ */
+#define TIKU_VFS_PUT(buf, max, at, ...)                                      \
+    do {                                                                     \
+        int put_ = snprintf(((at) < (max)) ? (buf) + (at) : NULL,            \
+                            ((at) < (max)) ? (max) - (at) : 0u,              \
+                            __VA_ARGS__);                                    \
+        if (put_ > 0) {                                                      \
+            (at) += (size_t)put_;                                            \
+        }                                                                    \
+    } while (0)
+
 /** @brief Room for a 64-bit count in decimal: 20 digits and a NUL. */
 #define TIKU_VFS_U64_MAX  21u
 

@@ -77,7 +77,6 @@
 #include <hal/tiku_cpu_cores.h>
 #if TIKU_CPU_CORES > 1 && (TIKU_THREADS_ENABLE + 0)
 #include <kernel/threads/tiku_thread.h>   /* /sys/cpu/online, core1/ */
-#include <kernel/vfs/tiku_vfs_text.h>     /* core1/cycles */
 #define SYS_CPU_CORES 1
 #else
 #define SYS_CPU_CORES 0
@@ -90,6 +89,7 @@
 #include <kernel/memory/tiku_mem.h>
 #include <kernel/process/tiku_process.h>
 #include <kernel/scheduler/tiku_sched.h>
+#include <kernel/vfs/tiku_vfs_text.h>
 #include <stdio.h>
 #include <string.h>
 #if (TIKU_VFS_CONFIG_ENABLE + 0)
@@ -350,6 +350,10 @@ nvmfree_read(char *buf, size_t max)
  * One line per available tier: capacity, used, peak, carves and refused
  * carves from tiku_tier_stats(), then free, largest gap, split, live and
  * held bytes over its spans.  A part without HIFRAM gets no HIFRAM line.
+ *
+ * @param buf  Output buffer for the rendered text
+ * @param max  Capacity of @p buf in bytes
+ * @return The full length of the text (snprintf-style)
  */
 static int
 mem_tiers_read(char *buf, size_t max)
@@ -361,9 +365,8 @@ mem_tiers_read(char *buf, size_t max)
         { TIKU_MEM_PSRAM,  "psram"  },   /* listed only while attached */
     };
     tiku_mem_stats_t st;
-    size_t off = 0;
+    size_t at = 0u;
     uint8_t i;
-    int n;
 
     /* Boot wires the tier with tiku_tier_init() on every port with a carved
      * NVM region; on MSP430 the first call wires it.  The call is
@@ -384,8 +387,7 @@ mem_tiers_read(char *buf, size_t max)
             total.held_bytes += space.held_bytes;
             if (space.largest_gap > total.largest_gap) total.largest_gap = space.largest_gap;
         }
-        if (off >= max) return -1;
-        n = snprintf(buf + off, max - off,
+        TIKU_VFS_PUT(buf, max, at,
                      "%s total=%lu used=%lu peak=%lu allocs=%lu fail=%lu "
                      "free=%lu largest=%lu split=%lu live=%lu held=%lu\n",
                      tiers[i].name,
@@ -399,12 +401,8 @@ mem_tiers_read(char *buf, size_t max)
                      (unsigned long)total.split_free,
                      (unsigned long)total.live_bytes,
                      (unsigned long)total.held_bytes);
-        if (n < 0 || (size_t)n >= max - off) {
-            return -1;
-        }
-        off += (size_t)n;
     }
-    return (int)off;
+    return (int)at;
 }
 
 /**
@@ -832,19 +830,17 @@ static int cpu_target_read(char *buf, size_t max)
 static int cpu_available_read(char *buf, size_t max)
 {
     unsigned int i;
-    size_t at = 0;
+    size_t at = 0u;
+
     for (i = 0; i < 32; i++) {
         unsigned long hz = tiku_cpu_freq_available(i);
-        int n;
-        if (hz == 0) break;
-        if (at >= max) return -1;
-        n = snprintf(buf + at, max - at, "%s%lu", i ? " " : "", hz);
-        if (n < 0 || (size_t)n >= max - at) return -1;
-        at += (size_t)n;
+
+        if (hz == 0) {
+            break;
+        }
+        TIKU_VFS_PUT(buf, max, at, "%s%lu", i ? " " : "", hz);
     }
-    if (at + 1 >= max) return -1;
-    buf[at++] = '\n';
-    buf[at] = '\0';
+    TIKU_VFS_PUT(buf, max, at, "\n");
     return (int)at;
 }
 
@@ -1003,18 +999,12 @@ extern char __data_start __attribute__((weak));
 extern char __data_end __attribute__((weak));
 extern char __tiku_layout_persist_size __attribute__((weak));
 
-/** @brief Append one line; @p at tracks the fill so nothing overruns. */
+/** @brief Append one line; @p at counts the text past @p max too. */
 static void
 map_line(char *buf, size_t max, size_t *at, const char *fmt,
          unsigned long a, unsigned long b, unsigned long c)
 {
-    int n;
-
-    if (*at >= max) {
-        return;
-    }
-    n = snprintf(buf + *at, max - *at, fmt, a, b, c);
-    *at += (n > 0) ? (size_t)n : 0u;
+    TIKU_VFS_PUT(buf, max, *at, fmt, a, b, c);
 }
 
 /**
@@ -1663,30 +1653,20 @@ static const tiku_vfs_node_t sys_radio_children[] = {
 /* BLUETOOTH                                                                 */
 /*---------------------------------------------------------------------------*/
 
-/** @brief Append "aa:bb:cc:dd:ee:ff" (MSB first) at @p buf + @p n. */
-static size_t
-bt_put_addr(char *buf, size_t max, size_t n, const uint8_t a[6])
-{
-    if (n < max) {
-        int w = snprintf(buf + n, max - n,
-                         "%02x:%02x:%02x:%02x:%02x:%02x",
-                         a[0], a[1], a[2], a[3], a[4], a[5]);
-        n += (w > 0) ? (size_t)w : 0u;
-    }
-    return (n < max) ? n : max - 1u;
-}
+/** @brief Format of a device address, MSB first, for TIKU_VFS_PUT(). */
+#define BT_ADDR_FMT      "%02x:%02x:%02x:%02x:%02x:%02x"
+#define BT_ADDR_ARGS(a)  (a)[0], (a)[1], (a)[2], (a)[3], (a)[4], (a)[5]
 
 /** @brief Read handler for /sys/bt/addr: the controller's BD_ADDR, or off. */
 static int
 bt_addr_read(char *buf, size_t max)
 {
     uint8_t a[6];
-    size_t  n;
+
     if (!tiku_bt_is_ready() || tiku_bt_addr(a) != 0) {
         return snprintf(buf, max, "off\n");
     }
-    n = bt_put_addr(buf, max, 0u, a);
-    return (int)n + snprintf(buf + n, max - n, "\n");
+    return snprintf(buf, max, BT_ADDR_FMT "\n", BT_ADDR_ARGS(a));
 }
 
 /** @brief Read handler for /sys/bt/state: off, or on and what is running
@@ -1735,8 +1715,7 @@ bt_power_write(const char *buf, size_t len)
 /**
  * @brief Read handler for /sys/bt/scan: devices=N, the scan cache's count,
  *        then each device's address, address type, RSSI in dBm and name.
- * @return The length of the text kept in @p buf, at most @p max - 1, not
- *         its full length
+ * @return The full length of the text (snprintf-style)
  */
 static int
 bt_scan_read(char *buf, size_t max)
@@ -1744,18 +1723,16 @@ bt_scan_read(char *buf, size_t max)
     tiku_bt_scan_entry_t e;
     uint8_t n = tiku_bt_is_ready() ? tiku_bt_scan_count() : 0u;
     uint8_t i;
-    size_t  at = (size_t)snprintf(buf, max, "devices=%u\n", (unsigned)n);
-    for (i = 0u; i < n && at < max && tiku_bt_scan_entry(i, &e); ++i) {
-        at = bt_put_addr(buf, max, at, e.addr);
-        if (at < max) {
-            int w = snprintf(buf + at, max - at, " %s %d%s%.*s\n",
-                             e.addr_type ? "random" : "public",
-                             (int)e.rssi_dbm, e.name_len ? " " : "",
-                             (int)e.name_len, e.name);
-            at += (w > 0) ? (size_t)w : 0u;
-        }
+    size_t  at = 0u;
+
+    TIKU_VFS_PUT(buf, max, at, "devices=%u\n", (unsigned)n);
+    for (i = 0u; i < n && tiku_bt_scan_entry(i, &e); ++i) {
+        TIKU_VFS_PUT(buf, max, at, BT_ADDR_FMT " %s %d%s%.*s\n",
+                     BT_ADDR_ARGS(e.addr), e.addr_type ? "random" : "public",
+                     (int)e.rssi_dbm, e.name_len ? " " : "",
+                     (int)e.name_len, e.name);
     }
-    return (int)((at < max) ? at : max - 1u);
+    return (int)at;
 }
 
 /**
@@ -1808,8 +1785,7 @@ bt_version_read(char *buf, size_t max)
 /**
  * @brief Read handler for /sys/bt/connections: links=N, then each link's
  *        peer, address type, this end's role and handle.
- * @return The length of the text kept in @p buf, at most @p max - 1, not
- *         its full length
+ * @return The full length of the text (snprintf-style)
  */
 static int
 bt_connections_read(char *buf, size_t max)
@@ -1818,25 +1794,30 @@ bt_connections_read(char *buf, size_t max)
     uint8_t n = tiku_bt_is_ready() ? tiku_bt_connections(c, TIKU_BT_CONN_MAX)
                                    : 0u;
     uint8_t i;
-    size_t  at = (size_t)snprintf(buf, max, "links=%u\n", (unsigned)n);
-    for (i = 0u; i < n && at < max; ++i) {
-        at = bt_put_addr(buf, max, at, c[i].peer_addr);
-        if (at < max) {
-            int w = snprintf(buf + at, max - at, " %s %s handle=0x%04x\n",
-                             c[i].peer_addr_type ? "random" : "public",
-                             c[i].role == 1u ? "peripheral" : "central",
-                             (unsigned)c[i].handle);
-            at += (w > 0) ? (size_t)w : 0u;
-        }
+    size_t  at = 0u;
+
+    TIKU_VFS_PUT(buf, max, at, "links=%u\n", (unsigned)n);
+    for (i = 0u; i < n; ++i) {
+        TIKU_VFS_PUT(buf, max, at, BT_ADDR_FMT " %s %s handle=0x%04x\n",
+                     BT_ADDR_ARGS(c[i].peer_addr),
+                     c[i].peer_addr_type ? "random" : "public",
+                     c[i].role == 1u ? "peripheral" : "central",
+                     (unsigned)c[i].handle);
     }
-    return (int)((at < max) ? at : max - 1u);
+    return (int)at;
+}
+
+/** @brief Load bond slot @p slot into @p r.  @return 1 for a stored bond. */
+static int
+bt_bond_stored(uint8_t slot, tiku_bt_bond_record_t *r)
+{
+    return tiku_bt_bond_load(slot, r) == 0 && r->magic == TIKU_BT_BOND_MAGIC;
 }
 
 /**
  * @brief Read handler for /sys/bt/bonds: bonds=N, then each stored bond's
  *        slot, peer and address type (no key material).
- * @return The length of the text kept in @p buf, at most @p max - 1, not
- *         its full length
+ * @return The full length of the text (snprintf-style)
  */
 static int
 bt_bonds_read(char *buf, size_t max)
@@ -1844,31 +1825,20 @@ bt_bonds_read(char *buf, size_t max)
     tiku_bt_bond_record_t r;
     uint8_t slot;
     uint8_t n = 0u;
-    size_t  at;
+    size_t  at = 0u;
+
     for (slot = 0u; slot < TIKU_BT_BOND_MAX; ++slot) {
-        if (tiku_bt_bond_load(slot, &r) == 0
-            && r.magic == TIKU_BT_BOND_MAGIC) {
-            ++n;
+        n += (uint8_t)bt_bond_stored(slot, &r);
+    }
+    TIKU_VFS_PUT(buf, max, at, "bonds=%u\n", (unsigned)n);
+    for (slot = 0u; slot < TIKU_BT_BOND_MAX; ++slot) {
+        if (bt_bond_stored(slot, &r)) {
+            TIKU_VFS_PUT(buf, max, at, "%u " BT_ADDR_FMT " %s\n",
+                         (unsigned)slot, BT_ADDR_ARGS(r.peer_addr),
+                         r.peer_addr_type ? "random" : "public");
         }
     }
-    at = (size_t)snprintf(buf, max, "bonds=%u\n", (unsigned)n);
-    for (slot = 0u; slot < TIKU_BT_BOND_MAX && at < max; ++slot) {
-        if (tiku_bt_bond_load(slot, &r) != 0
-            || r.magic != TIKU_BT_BOND_MAGIC) {
-            continue;
-        }
-        {
-            int w = snprintf(buf + at, max - at, "%u ", (unsigned)slot);
-            at += (w > 0) ? (size_t)w : 0u;
-        }
-        at = bt_put_addr(buf, max, at, r.peer_addr);
-        if (at < max) {
-            int w = snprintf(buf + at, max - at, " %s\n",
-                             r.peer_addr_type ? "random" : "public");
-            at += (w > 0) ? (size_t)w : 0u;
-        }
-    }
-    return (int)((at < max) ? at : max - 1u);
+    return (int)at;
 }
 
 static const tiku_vfs_node_t sys_bt_children[] = {
