@@ -901,6 +901,7 @@ void tiku_process_poll(struct tiku_process *p)
  * @param p    Target process
  * @param ev   Event to deliver
  * @param data Associated event data
+ * @note A process stopped while its thread ran keeps the state STOPPED.
  */
 static void call_process(struct tiku_process *p, tiku_event_t ev,
                          tiku_event_data_t data)
@@ -957,8 +958,11 @@ static void call_process(struct tiku_process *p, tiku_event_t ev,
              * event can wake it.  The labels are for /proc and ps:
              * either way the process runs again on its next event.
              * Any return other than PT_YIELDED takes the blocked
-             * branch. */
-            if (ret == PT_YIELDED) {
+             * branch.  A process stopped while its thread ran keeps
+             * STOPPED, which tiku_process_resume() asks for. */
+            if (!p->is_running) {
+                p->state = TIKU_PROCESS_STATE_STOPPED;
+            } else if (ret == PT_YIELDED) {
                 p->state = TIKU_PROCESS_STATE_READY;
             } else {
                 p->state = tiku_timer_owner_armed(p)

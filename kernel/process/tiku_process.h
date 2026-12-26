@@ -725,6 +725,8 @@ struct tiku_process *tiku_process_get(int8_t pid);
  * @return 0 on success, -1 if @p pid names no process
  * @note tiku_process_resume() continues it where it yielded;
  *       tiku_process_start() runs it from the top.
+ * @note A process stopped while its thread runs, by itself or by a nested
+ *       dispatch, runs on to its next yield or wait.
  */
 int8_t tiku_process_stop(int8_t pid);
 
