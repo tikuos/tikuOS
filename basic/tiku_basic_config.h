@@ -131,9 +131,9 @@
       * arena bytes on top of the fixed working set. */
 #    define TIKU_BASIC_PROGRAM_LINES 1400
 #  elif defined(TIKU_DEVICE_NRF54LV10A) || defined(TIKU_DEVICE_NRF54L10)
-     /* These parts have 160 KB of app SRAM, 68 KB less than the L15: 120 lines
+     /* These parts have 156 KB of app SRAM, 68 KB less than the L15: 120 lines
       * keep the arena inside the 68 KB tier floor (Makefile) with room
-      * beside it for process memory, and 76 inside the 62 KB floor of a
+      * beside it for process memory, and 76 inside the 58 KB floor of a
       * build with the FLPR's Bluetooth host. */
 #    if (TIKU_DRV_BLE_FLPR_ENABLE + 0)
 #      define TIKU_BASIC_PROGRAM_LINES 76

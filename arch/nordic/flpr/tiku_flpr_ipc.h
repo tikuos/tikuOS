@@ -8,18 +8,18 @@
  * tiku_flpr_ipc.h - shared-memory layout between the M33 app core and FLPR.
  *
  * Included by both the arm-none-eabi and riscv-none-elf builds, so it stays
- * plain C99 plus <stdint.h>.  The shared page is the last kilobyte of the
+ * plain C99 plus <stdint.h>.  The shared page is the top 2.75 KB of the
  * FLPR SRAM carve; the layout is below.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
 /*
  * Carve layout (the app linker scripts and tiku_flpr.ld match it), at
- * 0x20039000 on the nRF54L15 and nRF54LM20A/B, 0x20028000 on the nRF54LV10A
+ * 0x20038000 on the nRF54L15 and nRF54LM20A/B, 0x20027000 on the nRF54LV10A
  * and nRF54L10:
  *   base           FLPR .text/.rodata/.data/.bss   (image, loader-placed)
  *   ...            FLPR stack (grows down from the shared page)
- *   base + 0x6800  tiku_flpr_shared_t              (this header)
+ *   base + 0x7500  tiku_flpr_shared_t              (this header)
  *
  * SRAM is uncached for both masters.  A sender writes the payload, then a
  * barrier, then the sequence word or flag; every field is volatile.
@@ -36,14 +36,14 @@
  * Makefile hands tiku_flpr.ld repeat these values and must match.  The base
  * is 4 KB-aligned: MPC00 overrides it at 4 KB granularity. */
 #if defined(TIKU_DEVICE_NRF54LV10A) || defined(TIKU_DEVICE_NRF54L10)
-#define TIKU_FLPR_RAM_BASE   0x20028000u
+#define TIKU_FLPR_RAM_BASE   0x20027000u
 #else
-#define TIKU_FLPR_RAM_BASE   0x20039000u
+#define TIKU_FLPR_RAM_BASE   0x20038000u
 #endif
-#define TIKU_FLPR_RAM_SIZE   0x7000u                     /* 28 KB carve    */
-#define TIKU_FLPR_PAGE_BYTES  0x800u                    /* the shared page */
+#define TIKU_FLPR_RAM_SIZE   0x8000u                     /* 32 KB carve    */
+#define TIKU_FLPR_PAGE_BYTES  0xB00u                    /* the shared page */
 #define TIKU_FLPR_SHARED_ADDR (TIKU_FLPR_RAM_BASE + TIKU_FLPR_RAM_SIZE \
-                               - TIKU_FLPR_PAGE_BYTES)   /* its top 2 KB   */
+                               - TIKU_FLPR_PAGE_BYTES)   /* its top 2.75 KB */
 
 /** @brief Links the firmware holds at a time. */
 #define TIKU_FLPR_LINKS       2u
@@ -61,7 +61,7 @@
  *
  * The sender fills buf and len, then bumps seq; the receiver acts on a seq
  * change.  The next message overwrites the slot, so the consumer paces the
- * sender (a2f_ack on the connection path).  The page stays within 2 KB.
+ * sender (a2f_ack on the connection path).  The page stays within 2.75 KB.
  */
 #define TIKU_FLPR_MSG_CAP  240u
 
@@ -359,7 +359,7 @@ typedef struct {
 } tiku_flpr_shared_t;
 
 _Static_assert(sizeof(tiku_flpr_shared_t) <= TIKU_FLPR_PAGE_BYTES,
-               "the shared page is the carve's top 2 KB");
+               "the shared page is the carve's top 2.75 KB");
 
 /**
  * @brief TIKU_FLPR_CMD_CONN_ADV input, in arg: the connectable ADV PDU,
