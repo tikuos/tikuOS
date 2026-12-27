@@ -277,6 +277,8 @@ typedef struct tiku_process {
                                          (advisory) */
     tiku_clock_time_t start_time;   /**< Tick count when process started */
     uint16_t wake_count;            /**< Thread calls since the last start */
+    uint16_t wait_mv;               /**< Supply voltage it waits for, in mV;
+                                         0 = not waiting (tiku_energy.h) */
     const void *mem_arena;          /**< Attached tiku_arena_t or NULL;
                                          tiku_process_sram/fram_used() add
                                          its use to the declared figure */

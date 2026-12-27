@@ -19,6 +19,7 @@
 #include <kernel/process/tiku_process.h>
 #include <kernel/energy/tiku_energy.h>
 #include <kernel/scheduler/tiku_sched.h>
+#include <kernel/timers/tiku_timer.h>
 
 /* Fake source: set fake_mv to choose the voltage */
 static uint16_t fake_mv;
@@ -210,7 +211,7 @@ static void test_critical(void)
 
     /* 7. Capacity limit (TIKU_ENERGY_MAX_CRITICAL), duplicates, and slot reuse */
     tiku_energy_critical_reset();
-    struct tiku_process dummy[TIKU_ENERGY_MAX_CRITICAL + 1];
+    struct tiku_process dummy[TIKU_ENERGY_MAX_CRITICAL + 1] = {0};
 
     /* Duplicate registration returns 1 and should not consume an extra slot */
     assert(tiku_energy_critical_register(&dummy[0]) == 1);
@@ -250,6 +251,15 @@ static void run_until_idle(void)
     }
 }
 
+/* Let the time between two voltage readings pass */
+extern tiku_clock_time_t host_ticks;
+static void run_one_interval(void)
+{
+    host_ticks += TIKU_ENERGY_CHECK_TICKS;
+    tiku_timer_request_poll();
+    run_until_idle();
+}
+
 /* Start the radio and pause at a low voltage */
 static void start_paused_radio(void)
 {
@@ -258,6 +268,7 @@ static void start_paused_radio(void)
     tiku_energy_critical_reset();
     tiku_energy_set_source(fake_source);
     tiku_process_init();
+    tiku_timer_init();
     assert(tiku_process_register("radio", &radio) >= 0);
     fake_mv = 2100;
     run_until_idle();
@@ -272,6 +283,8 @@ static void test_scheduler(void)
     start_paused_radio();
     fake_mv = 2900;
     run_until_idle();
+    assert(sends == 0);
+    run_one_interval();
     assert(sends == 1);
 
     /* A process that exits while paused is not polled again */
@@ -279,14 +292,14 @@ static void test_scheduler(void)
     tiku_process_exit(&radio);
     tiku_process_start(&radio, NULL);
     fake_mv = 2900;
-    run_until_idle();
+    run_one_interval();
     assert(sends == 0);
 
     /* A process stopped while paused is skipped */
     start_paused_radio();
     tiku_process_stop(radio.pid);
     fake_mv = 2900;
-    run_until_idle();
+    run_one_interval();
     assert(sends == 0);
     printf("scheduler: OK\n");
 }
