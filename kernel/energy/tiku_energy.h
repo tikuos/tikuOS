@@ -19,7 +19,13 @@
 #include <stdint.h>
 
 struct tiku_process;
-/* Returned when no source is set, so nothing pauses  */
+
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS                                                                 */
+/*---------------------------------------------------------------------------*/
+
+/** @brief What tiku_energy_mv() returns with no source set: the highest
+ *         reading, so no process pauses. */
 #define TIKU_ENERGY_MV_UNKNOWN  0xFFFFu
 
 /** @brief Clock ticks between voltage readings while a process is paused: a
@@ -28,8 +34,31 @@ struct tiku_process;
 #define TIKU_ENERGY_CHECK_TICKS TIKU_CLOCK_SECOND
 #endif
 
-/* Maximum number of tasks that can be labeled Critical and will never be paused. */
+/** @brief Processes that can be critical at one time. */
 #define TIKU_ENERGY_MAX_CRITICAL 8
+
+/*---------------------------------------------------------------------------*/
+/* VOLTAGE SOURCE                                                            */
+/*---------------------------------------------------------------------------*/
+
+/** @brief Returns the supply voltage in mV. */
+typedef uint16_t (*tiku_energy_source_t)(void);
+
+/**
+ * @brief Set the function that reads the supply voltage.
+ * @param source  The reader, or NULL for none
+ */
+void tiku_energy_set_source(tiku_energy_source_t source);
+
+/**
+ * @brief Read the supply voltage.
+ * @return The source's reading in mV; TIKU_ENERGY_MV_UNKNOWN with none set
+ */
+uint16_t tiku_energy_mv(void);
+
+/*---------------------------------------------------------------------------*/
+/* WAITING                                                                   */
+/*---------------------------------------------------------------------------*/
 
 /**
  * @brief Inside a process: when the voltage is below @p pause_mv, wait until
@@ -48,15 +77,6 @@ struct tiku_process;
                 tiku_energy_wait_over(TIKU_PROCESS_CURRENT(), (resume_mv))); \
         }                                                                    \
     } while (0)
-
-/* Function returning the supply voltage in mV. */
-typedef uint16_t (*tiku_energy_source_t)(void);
-
-/* Set the voltage source (ADC, fake, ...) */
-void tiku_energy_set_source(tiku_energy_source_t source);
-
-/* Current voltage in mV */
-uint16_t tiku_energy_mv(void);
 
 /**
  * @brief Register @p proc as paused until the voltage reaches @p min_mv.
@@ -80,20 +100,37 @@ uint8_t tiku_energy_wait_over(struct tiku_process *proc, uint16_t min_mv);
  *         resume. */
 void tiku_energy_watcher_poll(void);
 
-/* End the listed processes' waits and stop the readings (for host tests) */
+/** @brief End the wait of each process on the process list and stop the
+ *         readings; for host tests. */
 void tiku_energy_watcher_reset(void);
 
-/* Register a process as critical: it will never be paused for low energy. Returns 1 if successful, 0 if not. */
+/*---------------------------------------------------------------------------*/
+/* CRITICAL PROCESSES                                                        */
+/*---------------------------------------------------------------------------*/
+
+/**
+ * @brief Make @p proc critical: it does not pause for a low voltage.
+ *
+ * A process paused in TIKU_PROCESS_WAIT_ENERGY() is polled, and resumes.
+ *
+ * @return 1 when @p proc is critical, 0 for NULL or a full table
+ */
 uint8_t tiku_energy_critical_register(struct tiku_process *proc);
 
-/* Unregister a process as critical */
-/* ** Callers should unregister before exiting ** */
+/**
+ * @brief Make @p proc no longer critical.
+ *
+ * @note An exit leaves the process critical: call this before it exits.
+ */
 void tiku_energy_critical_unregister(struct tiku_process *proc);
 
-/* Check if a process is critical. returns 1 if critical, returns 0 if not */
+/**
+ * @brief Whether @p proc is critical.
+ * @return 1 when it is, 0 when it is not or @p proc is NULL
+ */
 uint8_t tiku_energy_is_critical(const struct tiku_process *proc);
 
-/* Clear all critically registered processes (useful for host tests) */
+/** @brief Make no process critical; for host tests. */
 void tiku_energy_critical_reset(void);
 
-#endif
+#endif /* TIKU_ENERGY_H_ */

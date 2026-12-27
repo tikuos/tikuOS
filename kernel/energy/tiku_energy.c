@@ -5,7 +5,7 @@
  *
  * Authors: Joshua Mathew, Anthony Fabian, Ethan Downey
  *
- * tiku_energy.c - supply voltage source, energy waiters and critical processes.
+ * tiku_energy.c - supply voltage source, energy waits, critical processes.
  *
  * A paused process holds the voltage it waits for in its control block.  One
  * timer reads the source while a process is paused.
@@ -19,8 +19,14 @@
 #include <kernel/timers/tiku_timer.h>
 #include <stddef.h>
 
-/* Current source is null until set */
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
+/* Reads the supply voltage; NULL until tiku_energy_set_source(). */
 static tiku_energy_source_t energy_source;
+
+/* The critical processes; a NULL entry is free. */
 static struct tiku_process *critical_procs[TIKU_ENERGY_MAX_CRITICAL];
 
 /* Reads the voltage: set by a wait, and restarted at each expiry while a
@@ -31,6 +37,10 @@ static struct tiku_timer energy_timer;
  * due again at once and the timer process does not return. */
 typedef char tiku_energy_interval_is_positive[
     (TIKU_ENERGY_CHECK_TICKS) >= 1 ? 1 : -1];
+
+/*---------------------------------------------------------------------------*/
+/* INTERNAL HELPERS                                                          */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Whether a running process waits for the voltage. */
 static uint8_t energy_waiting(void)
@@ -56,6 +66,10 @@ static void energy_timer_due(void *unused)
     }
 }
 
+/*---------------------------------------------------------------------------*/
+/* VOLTAGE SOURCE                                                            */
+/*---------------------------------------------------------------------------*/
+
 void tiku_energy_set_source(tiku_energy_source_t source)
 {
     energy_source = source;
@@ -68,6 +82,10 @@ uint16_t tiku_energy_mv(void)
     }
     return energy_source();
 }
+
+/*---------------------------------------------------------------------------*/
+/* WAITING                                                                   */
+/*---------------------------------------------------------------------------*/
 
 void tiku_energy_wait_register(struct tiku_process *proc, uint16_t min_mv)
 {
@@ -136,21 +154,28 @@ void tiku_energy_watcher_reset(void)
     tiku_timer_stop(&energy_timer);
 }
 
+/*---------------------------------------------------------------------------*/
+/* CRITICAL PROCESSES                                                        */
+/*---------------------------------------------------------------------------*/
+
 uint8_t tiku_energy_critical_register(struct tiku_process *proc)
 {
+    uint8_t claimed = 0;
+    int i;
+
     if (proc == NULL) {
         return 0;
     }
 
-    /* check if process already in critical list */
-    for (int i = 0; i < TIKU_ENERGY_MAX_CRITICAL; i++){
+    /* Already critical */
+    for (i = 0; i < TIKU_ENERGY_MAX_CRITICAL; i++) {
         if (critical_procs[i] == proc) {
             return 1;
         }
     }
 
-    uint8_t claimed = 0;
-    for (int i = 0; i < TIKU_ENERGY_MAX_CRITICAL; i++){     /* claim first free slot */
+    /* The first free entry */
+    for (i = 0; i < TIKU_ENERGY_MAX_CRITICAL; i++) {
         if (critical_procs[i] == NULL) {
             critical_procs[i] = proc;
             claimed = 1;
@@ -169,25 +194,29 @@ uint8_t tiku_energy_critical_register(struct tiku_process *proc)
 
 void tiku_energy_critical_unregister(struct tiku_process *proc)
 {
+    int i;
+
     if (proc == NULL) {
         return;
     }
 
-    for (int i = 0; i < TIKU_ENERGY_MAX_CRITICAL; i++) {
-            if (critical_procs[i] == proc) {
-                critical_procs[i] = NULL;
-                return;
-            }
+    for (i = 0; i < TIKU_ENERGY_MAX_CRITICAL; i++) {
+        if (critical_procs[i] == proc) {
+            critical_procs[i] = NULL;
+            return;
         }
+    }
 }
 
 uint8_t tiku_energy_is_critical(const struct tiku_process *proc)
 {
+    int i;
+
     if (proc == NULL) {
         return 0;
     }
 
-    for (int i = 0; i < TIKU_ENERGY_MAX_CRITICAL; i++) {
+    for (i = 0; i < TIKU_ENERGY_MAX_CRITICAL; i++) {
         if (critical_procs[i] == proc) {
             return 1;
         }
@@ -197,7 +226,9 @@ uint8_t tiku_energy_is_critical(const struct tiku_process *proc)
 
 void tiku_energy_critical_reset(void)
 {
-    for (int i = 0; i < TIKU_ENERGY_MAX_CRITICAL; i++) {
+    int i;
+
+    for (i = 0; i < TIKU_ENERGY_MAX_CRITICAL; i++) {
         critical_procs[i] = NULL;
     }
 }
