@@ -25,7 +25,7 @@ hooks="$hygiene/githooks"
 # absolute path; a relative one would resolve against the wrong root.
 for repo in "$root" "$root"/TikuBench "$root"/tikukits "$root"/applications \
             "$root"/drivers "$root"/kintsugi "$root"/examples \
-            "$root"/tikuConsole "$root"/experiment; do
+            "$root"/tikuConsole "$root"/experiment "$root"/homepage; do
     [ -e "$repo/.git" ] || continue
     git -C "$repo" config core.hooksPath "$hooks"
     printf '  %-28s hooksPath -> %s\n' \
