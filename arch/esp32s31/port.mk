@@ -72,7 +72,7 @@ S31_SRCS := arch/esp32s31/tiku_thread_sample.c arch/esp32s31/tiku_runtime_arch.c
     arch/esp32s31/tiku_watchdog_arch.c \
     arch/esp32s31/tiku_i2c_arch.c interfaces/bus/tiku_i2c_bus.c \
     interfaces/gpio/tiku_gpio_owner.c \
-    kernel/process/tiku_process.c kernel/scheduler/tiku_sched.c \
+    kernel/process/tiku_process.c kernel/scheduler/tiku_sched.c kernel/energy/tiku_energy.c \
     kernel/timers/tiku_clock.c kernel/timers/tiku_timer.c \
     kernel/timers/tiku_htimer.c kernel/timers/tiku_crit.c \
     kernel/threads/tiku_thread.c kernel/vfs/tiku_vfs.c \

@@ -89,7 +89,7 @@ C6_SRCS := arch/esp32c6/tiku_native_arch.c arch/esp32c6/tiku_runtime_arch.c \
  arch/esp32c6/tiku_sdio_diag_arch.c \
  arch/esp32c6/tiku_sdio_meter_arch.c \
  kernel/process/tiku_process.c kernel/timers/tiku_timer.c kernel/timers/tiku_clock.c \
- kernel/scheduler/tiku_sched.c kernel/ipc/tiku_ipc.c kernel/ipc/tiku_ipc_stream.c \
+ kernel/scheduler/tiku_sched.c kernel/energy/tiku_energy.c kernel/ipc/tiku_ipc.c kernel/ipc/tiku_ipc_stream.c \
  kernel/memory/tiku_mem.c kernel/memory/tiku_pool.c kernel/memory/tiku_tier.c \
  kernel/memory/tiku_region.c kernel/memory/tiku_ipc_buffer.c \
  kernel/memory/tiku_nvm_region.c kernel/memory/tiku_nvm_media.c \
