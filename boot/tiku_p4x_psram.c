@@ -14,6 +14,7 @@
 #include <arch/esp32p4/tiku_clock_arch.h>
 #include <arch/esp32p4/tiku_esp32p4_regs.h>
 #include <arch/esp32p4/tiku_irq_arch.h>
+#include <arch/esp32p4/tiku_p4x_flash_layout.h>
 #include <arch/esp32p4/tiku_psram_arch.h>
 #include <arch/esp32p4/tiku_systimer_arch.h>
 #include <arch/esp32p4/tiku_trng_arch.h>
@@ -299,8 +300,8 @@ static int load_application(void)
 {
     size_t bytes = (uintptr_t)__assets_end - (uintptr_t)__assets_start;
     uint8_t digest[32];
-    if (!bytes || bytes > 0x330000u ||
-        tiku_p4x_boot_read(0x50000u, __assets_start, bytes)) return -1;
+    if (!bytes || bytes > TIKU_P4X_FLASH_DESKTOP_END - TIKU_P4X_FLASH_DESKTOP_START ||
+        tiku_p4x_boot_read(TIKU_P4X_FLASH_DESKTOP_START, __assets_start, bytes)) return -1;
     tiku_cpu_dcache_clean(__assets_start, bytes);
     if (tiku_kits_crypto_sha256_hash(__assets_start, bytes, digest) ||
         memcmp(digest, __payload_digest, sizeof digest)) return -1;
