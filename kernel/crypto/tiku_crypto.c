@@ -35,6 +35,12 @@
 
 static volatile uint8_t s_mode;                /* tiku_crypto_mode_t */
 static uint32_t s_software_ops;
+#if TIKU_CRYPTO_AES_UNIT
+static uint32_t s_unit_ops;                    /* those with AES */
+#define AES_OPS  (&s_unit_ops)
+#else
+#define AES_OPS  (&s_software_ops)
+#endif
 
 /** @brief Add one to a count any thread may be adding to. */
 static void count(uint32_t *n)
@@ -399,11 +405,18 @@ void tiku_crypto_stats(tiku_crypto_stats_t *out)
 {
     memset(out, 0, sizeof *out);
     out->software = s_software_ops;
+#if TIKU_CRYPTO_AES_UNIT
+    out->engine = s_unit_ops;
+#endif
 }
 
 const char *tiku_crypto_engine_name(void)
 {
+#if TIKU_CRYPTO_AES_UNIT
+    return TIKU_CRYPTO_ARCH_NAME;
+#else
     return "none";
+#endif
 }
 
 #endif
@@ -648,7 +661,7 @@ int tiku_crypto_cipher(tiku_crypto_cipher_alg_t alg, int decrypt,
 #endif
     tiku_crypto_sw_cipher((tiku_crypto_arch_cipher_t)mode[alg], decrypt,
                           key->bytes, key->len, iv, in, out, len);
-    count(&s_software_ops);
+    count(AES_OPS);
     return TIKU_CRYPTO_OK;
 }
 
@@ -671,7 +684,7 @@ int tiku_crypto_cmac(const tiku_crypto_key_t *key, const void *msg, size_t len,
     }
 #endif
     tiku_crypto_sw_cmac(key->bytes, key->len, msg, len, tag);
-    count(&s_software_ops);
+    count(AES_OPS);
     return TIKU_CRYPTO_OK;
 }
 
@@ -768,7 +781,7 @@ static int aead_run(tiku_crypto_aead_alg_t alg, int decrypt,
                            f.enc, f.enc_len, m->aad, m->aad_len, m->in,
                            m->out, m->len, full);
     }
-    count(&s_software_ops);
+    count(AES_OPS);
     return TIKU_CRYPTO_OK;
 }
 

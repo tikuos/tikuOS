@@ -416,7 +416,8 @@ void tiku_crypto_release(void);
 /** @brief Which provider runs an operation. */
 typedef enum {
     TIKU_CRYPTO_MODE_AUTO = 0,       /**< the engine where it pays          */
-    TIKU_CRYPTO_MODE_SW              /**< never the engine                  */
+    TIKU_CRYPTO_MODE_SW              /**< never the engine; an AES unit
+                                          (TIKU_CRYPTO_AES_UNIT) still runs */
 } tiku_crypto_mode_t;
 
 /** @brief Counts since boot. */

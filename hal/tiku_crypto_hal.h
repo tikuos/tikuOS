@@ -7,9 +7,9 @@
  *
  * tiku_crypto_hal.h - platform routing for the hardware crypto engines.
  *
- * TIKU_CRYPTO_ENGINE is 1 where kernel/crypto drives the engine: Apollo510.
- * TIKU_CRYPTO_HW is 1 where the crypto kit calls the port's offload itself:
- * every Nordic port and the FireBeetle 2 ESP32-P4.
+ * TIKU_CRYPTO_ENGINE: kernel/crypto drives the engine (Apollo510).
+ * TIKU_CRYPTO_AES_UNIT: the chip's unit runs the AES blocks (MSP430).
+ * TIKU_CRYPTO_HW: the crypto kit calls the port itself (Nordic, ESP32-P4).
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -23,6 +23,12 @@
 #define TIKU_CRYPTO_ENGINE 1
 #else
 #define TIKU_CRYPTO_ENGINE 0
+#endif
+
+#ifndef TIKU_CRYPTO_AES_UNIT
+#define TIKU_CRYPTO_AES_UNIT 0
+#elif TIKU_CRYPTO_AES_UNIT
+#define TIKU_CRYPTO_ARCH_NAME "aes256"
 #endif
 
 #if defined(PLATFORM_NORDIC)

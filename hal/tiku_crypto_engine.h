@@ -7,7 +7,8 @@
  *
  * tiku_crypto_engine.h - contract between kernel/crypto and a port's engine.
  *
- * A port implements these in arch/<port>/tiku_crypto_arch.c.  kernel/crypto
+ * A port implements what its engine has in arch/<port>/tiku_crypto_arch.c:
+ * the operations, or an AES unit alone.  kernel/crypto
  * makes the calls from process or worker context, one operation at a time.
  *
  * SPDX-License-Identifier: Apache-2.0
@@ -136,6 +137,27 @@ int tiku_crypto_arch_cmac(const uint8_t *key, size_t key_len, const void *msg,
 int tiku_crypto_arch_chacha20(const uint8_t key[32], const uint8_t nonce[12],
                               uint32_t counter, const void *in, void *out,
                               size_t len);
+
+/*---------------------------------------------------------------------------*/
+/* AN AES UNIT THAT TAKES ONE BLOCK AT A TIME                                */
+/*---------------------------------------------------------------------------*/
+
+/**
+ * @brief Give the unit a key.
+ *
+ * A port with TIKU_CRYPTO_AES_UNIT has this call and the next two in place
+ * of the ones above.  The unit needs no hold.
+ *
+ * @param key_len  16, 24 or 32
+ * @param decrypt  1 when the blocks that follow are to be decrypted
+ */
+void tiku_crypto_arch_aes_key(const uint8_t *key, size_t key_len, int decrypt);
+
+/** @brief Run one block under the unit's key; @p out may be @p in. */
+void tiku_crypto_arch_aes_block(const uint8_t in[16], uint8_t out[16]);
+
+/** @brief Clear the unit, its key with it. */
+void tiku_crypto_arch_aes_clear(void);
 
 /*---------------------------------------------------------------------------*/
 /* MODULAR ARITHMETIC                                                        */

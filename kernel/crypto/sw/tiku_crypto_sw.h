@@ -17,6 +17,7 @@
 #define TIKU_CRYPTO_SW_H_
 
 #include <hal/tiku_crypto_engine.h>
+#include <hal/tiku_crypto_hal.h>
 
 /** @brief tiku_crypto_arch_hash_blocks() in software. */
 void tiku_crypto_sw_hash_blocks(tiku_crypto_arch_hash_t alg, uint32_t state[8],
@@ -27,13 +28,19 @@ void tiku_crypto_sw_hash_blocks(tiku_crypto_arch_hash_t alg, uint32_t state[8],
 void tiku_crypto_sw_sha512_blocks(uint64_t state[8], const void *data,
                                   size_t blocks);
 
-/** @brief An expanded AES key. */
+/** @brief An AES key made ready. */
 typedef struct {
+#if TIKU_CRYPTO_AES_UNIT
+    uint8_t key[32];                 /**< as given: the unit expands it     */
+    uint8_t len;
+#else
     uint8_t rk[240];                 /**< rounds + 1 blocks of 16 bytes     */
     uint8_t rounds;                  /**< 10, 12 or 14                      */
+#endif
 } tiku_crypto_sw_aes_t;
 
-/** @brief Expand a key of @p len 16, 24 or 32 bytes. */
+/** @brief Make a key of @p len 16, 24 or 32 bytes ready.  No AES call comes
+ *         from an interrupt handler: the chip's unit does one at a time. */
 void tiku_crypto_sw_aes_key(tiku_crypto_sw_aes_t *aes, const uint8_t *key,
                             size_t len);
 

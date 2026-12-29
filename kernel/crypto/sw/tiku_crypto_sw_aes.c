@@ -7,19 +7,102 @@
  *
  * tiku_crypto_sw_aes.c - AES (FIPS 197) with its modes, GCM, CCM and CMAC.
  *
- * The state is four little-endian columns.  GHASH runs in the same time for
- * every key and message; the S-box lookups do not where a data cache holds
- * part of the table.
+ * With TIKU_CRYPTO_AES_UNIT the chip's unit runs the blocks.  GHASH takes the
+ * same time for every key and message; the S-box lookups do not where a data
+ * cache holds part of the table.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
 
 #include "tiku_crypto_sw.h"
+#include <limits.h>
 #include <string.h>
 
+/* GHASH from a table of 288 bytes on the stack, where the CPU's words are 16
+ * bits long and shifting 32-bit ones is slow. */
+#ifndef TIKU_CRYPTO_GHASH_TABLE
+#define TIKU_CRYPTO_GHASH_TABLE  (UINT_MAX == 0xFFFFu)
+#endif
+
 /*---------------------------------------------------------------------------*/
-/* TABLES                                                                    */
+/* WIPE                                                                      */
 /*---------------------------------------------------------------------------*/
+
+/** @brief A word of the CPU's, at an address in any buffer that fits it. */
+typedef unsigned int __attribute__((may_alias)) word_t;
+
+/** @brief A block the CPU can take by words. */
+#define ALIGNED  __attribute__((aligned(sizeof(word_t))))
+
+void tiku_crypto_sw_wipe(void *p, size_t len)
+{
+    volatile uint8_t *b = p;
+
+    for (; len != 0u && (uintptr_t)b % sizeof(word_t) != 0u; len--) {
+        *b++ = 0u;
+    }
+    for (; len >= sizeof(word_t); len -= sizeof(word_t)) {
+        *(volatile word_t *)b = 0u;
+        b += sizeof(word_t);
+    }
+    for (; len != 0u; len--) {
+        *b++ = 0u;
+    }
+}
+
+/*---------------------------------------------------------------------------*/
+/* BLOCK CIPHER                                                              */
+/*---------------------------------------------------------------------------*/
+
+#if TIKU_CRYPTO_AES_UNIT
+
+void tiku_crypto_sw_aes_key(tiku_crypto_sw_aes_t *aes, const uint8_t *key,
+                            size_t len)
+{
+    memcpy(aes->key, key, len);
+    aes->len = (uint8_t)len;
+}
+
+/** @brief Start blocks under @p aes in one direction; end() ends them. */
+static void begin(const tiku_crypto_sw_aes_t *aes, int decrypt)
+{
+    tiku_crypto_arch_aes_key(aes->key, aes->len, decrypt);
+}
+
+/** @brief Run one block of those begin() started. */
+static void block(const tiku_crypto_sw_aes_t *aes, int decrypt,
+                  const uint8_t in[16], uint8_t out[16])
+{
+    (void)aes;
+    (void)decrypt;
+    tiku_crypto_arch_aes_block(in, out);
+}
+
+/** @brief Leave no key in the unit. */
+static void end(void)
+{
+    tiku_crypto_arch_aes_clear();
+}
+
+void tiku_crypto_sw_aes_encrypt(const tiku_crypto_sw_aes_t *aes,
+                                const uint8_t in[16], uint8_t out[16])
+{
+    begin(aes, 0);
+    tiku_crypto_arch_aes_block(in, out);
+    end();
+}
+
+void tiku_crypto_sw_aes_decrypt(const tiku_crypto_sw_aes_t *aes,
+                                const uint8_t in[16], uint8_t out[16])
+{
+    begin(aes, 1);
+    tiku_crypto_arch_aes_block(in, out);
+    end();
+}
+
+#else /* !TIKU_CRYPTO_AES_UNIT */
+
+/* The state is four little-endian columns. */
 
 static const uint8_t sbox[256] = {
     0x63, 0x7c, 0x77, 0x7b, 0xf2, 0x6b, 0x6f, 0xc5,
@@ -91,28 +174,7 @@ static const uint8_t inv_sbox[256] = {
     0xe1, 0x69, 0x14, 0x63, 0x55, 0x21, 0x0c, 0x7d
 };
 
-/*---------------------------------------------------------------------------*/
-/* BLOCK CIPHER                                                              */
-/*---------------------------------------------------------------------------*/
-
 #define ROR(x, n)  ((x) >> (n) | (x) << (32 - (n)))
-
-void tiku_crypto_sw_wipe(void *p, size_t len)
-{
-    typedef unsigned int __attribute__((may_alias)) word_t;
-    volatile uint8_t *b = p;
-
-    for (; len != 0u && (uintptr_t)b % sizeof(word_t) != 0u; len--) {
-        *b++ = 0u;
-    }
-    for (; len >= sizeof(word_t); len -= sizeof(word_t)) {
-        *(volatile word_t *)b = 0u;
-        b += sizeof(word_t);
-    }
-    for (; len != 0u; len--) {
-        *b++ = 0u;
-    }
-}
 
 /** @brief Each of the four bytes of @p x doubled in GF(2^8). */
 static uint32_t twice(uint32_t x)
@@ -220,17 +282,46 @@ void tiku_crypto_sw_aes_decrypt(const tiku_crypto_sw_aes_t *aes,
     memcpy(out, s, sizeof s);
 }
 
+/* Nothing goes before or after a run of blocks in software. */
+#define begin(aes, decrypt)  ((void)(aes))
+#define end()                ((void)0)
+
+/** @brief Run one block. */
+static void block(const tiku_crypto_sw_aes_t *aes, int decrypt,
+                  const uint8_t in[16], uint8_t out[16])
+{
+    if (decrypt) {
+        tiku_crypto_sw_aes_decrypt(aes, in, out);
+    } else {
+        tiku_crypto_sw_aes_encrypt(aes, in, out);
+    }
+}
+
+#endif /* TIKU_CRYPTO_AES_UNIT */
+
 /*---------------------------------------------------------------------------*/
 /* MODES                                                                     */
 /*---------------------------------------------------------------------------*/
 
-/** @brief @p x ^= the @p n bytes at @p p, at most a block. */
-static void xor_in(uint8_t x[16], const uint8_t *p, size_t n)
+/** @brief @p d = @p a ^ @p b over @p n bytes, at most a block; @p d may be
+ *         either of them. */
+static void xor_to(uint8_t *d, const uint8_t *a, const uint8_t *b, size_t n)
 {
-    size_t i;
+    uint8_t i;
 
+    if (n == 16u && ((uintptr_t)d | (uintptr_t)a | (uintptr_t)b) %
+                    sizeof(word_t) == 0u) {
+        word_t *dw = (word_t *)(void *)d;
+        const word_t *aw = (const word_t *)(const void *)a;
+        const word_t *bw = (const word_t *)(const void *)b;
+
+        for (i = 16u / sizeof(word_t); i != 0u; i--) {
+            *dw++ = *aw++ ^ *bw++;
+        }
+        return;
+    }
     for (i = 0u; i < n; i++) {
-        x[i] ^= p[i];
+        d[i] = a[i] ^ b[i];
     }
 }
 
@@ -239,17 +330,18 @@ static void xor_in(uint8_t x[16], const uint8_t *p, size_t n)
 static void ctr_run(const tiku_crypto_sw_aes_t *aes, uint8_t ctr[16],
                     uint8_t wide, const uint8_t *in, uint8_t *out, size_t len)
 {
-    uint8_t ks[16], i;
+    uint8_t ks[16] ALIGNED, i;
     size_t n;
 
+    begin(aes, 0);
     for (; len != 0u; len -= n, in += n, out += n) {
         n = len < 16u ? len : 16u;
-        tiku_crypto_sw_aes_encrypt(aes, ctr, ks);
-        xor_in(ks, in, n);
-        memcpy(out, ks, n);
+        block(aes, 0, ctr, ks);
+        xor_to(out, in, ks, n);
         for (i = 16u; i > 16u - wide && ++ctr[i - 1u] == 0u; i--) {
         }
     }
+    end();
     tiku_crypto_sw_wipe(ks, sizeof ks);
 }
 
@@ -259,31 +351,40 @@ void tiku_crypto_sw_cipher(tiku_crypto_arch_cipher_t alg, int decrypt,
                            size_t len)
 {
     tiku_crypto_sw_aes_t aes;
-    const uint8_t *p = in;
-    uint8_t *q = out, keep[16];
+    const uint8_t *p = in, *chain = iv;
+    uint8_t *q = out, last[16];
+    size_t at;
 
     tiku_crypto_sw_aes_key(&aes, key, key_len);
     if (alg == TIKU_CRYPTO_ARCH_CTR) {
         ctr_run(&aes, iv, 16u, p, q, len);
-        len = 0u;
-    }
-    for (; len >= 16u; len -= 16u, p += 16, q += 16) {
-        if (alg == TIKU_CRYPTO_ARCH_ECB) {
-            if (decrypt) {
-                tiku_crypto_sw_aes_decrypt(&aes, p, q);
-            } else {
-                tiku_crypto_sw_aes_encrypt(&aes, p, q);
-            }
-        } else if (decrypt) {
-            memcpy(keep, p, sizeof keep);        /* q may be p */
-            tiku_crypto_sw_aes_decrypt(&aes, p, q);
-            xor_in(q, iv, 16u);
-            memcpy(iv, keep, sizeof keep);
-        } else {
-            xor_in(iv, p, 16u);
-            tiku_crypto_sw_aes_encrypt(&aes, iv, iv);
-            memcpy(q, iv, 16u);
+    } else if (alg == TIKU_CRYPTO_ARCH_ECB) {
+        begin(&aes, decrypt);
+        for (at = 0u; at < len; at += 16u) {
+            block(&aes, decrypt, p + at, q + at);
         }
+        end();
+    } else if (len != 0u && decrypt) {
+        /* From the last block to the first: q may be p, and a block needs
+         * the ciphertext before it. */
+        memcpy(last, p + len - 16u, sizeof last);
+        begin(&aes, 1);
+        for (at = len; at != 0u; ) {
+            at -= 16u;
+            block(&aes, 1, p + at, q + at);
+            xor_to(q + at, q + at, at != 0u ? p + at - 16u : iv, 16u);
+        }
+        end();
+        memcpy(iv, last, sizeof last);
+    } else if (len != 0u) {
+        begin(&aes, 0);
+        for (at = 0u; at < len; at += 16u) {
+            xor_to(q + at, p + at, chain, 16u);
+            block(&aes, 0, q + at, q + at);
+            chain = q + at;
+        }
+        end();
+        memcpy(iv, chain, 16u);
     }
     tiku_crypto_sw_wipe(&aes, sizeof aes);
 }
@@ -292,6 +393,114 @@ void tiku_crypto_sw_cipher(tiku_crypto_arch_cipher_t alg, int decrypt,
 /* GCM (SP 800-38D)                                                          */
 /*---------------------------------------------------------------------------*/
 
+#if TIKU_CRYPTO_GHASH_TABLE
+
+/** @brief A GHASH in progress, by 16-bit words. */
+typedef struct {
+    uint16_t t[16][9];               /**< the key times each 4-bit number   */
+    uint16_t y[8];
+} ghash_t;
+
+/** @brief Start a GHASH under key @p h. */
+static void ghash_key(ghash_t *g, const uint8_t h[16])
+{
+    uint8_t i, j, k;
+
+    memset(g, 0, sizeof *g);
+    for (j = 0u; j < 8u; j++) {
+        g->t[8][j] = (uint16_t)((uint16_t)h[2u * j] << 8 | h[2u * j + 1u]);
+    }
+    for (i = 4u; i != 0u; i >>= 1) {     /* a bit to the right: times x */
+        g->t[i][0] = g->t[2u * i][0] >> 1;
+        for (j = 1u; j < 9u; j++) {
+            g->t[i][j] = (uint16_t)(g->t[2u * i][j] >> 1 |
+                                    (uint16_t)(g->t[2u * i][j - 1u] << 15));
+        }
+    }
+    for (i = 2u; i < 16u; i = (uint8_t)(i << 1)) {
+        for (k = 1u; k < i; k++) {
+            for (j = 0u; j < 9u; j++) {
+                g->t[i + k][j] = g->t[i][j] ^ g->t[k][j];
+            }
+        }
+    }
+}
+
+/** @brief Replace @p y by the product @p a, of 16 words, modulo
+ *         x^128 + x^7 + x^2 + x + 1. */
+static void ghash_reduce(uint16_t y[8], uint16_t a[17])
+{
+    uint8_t i;
+    uint16_t w;
+
+    for (i = 8u; i-- != 0u; ) {
+        w = a[i + 8u];
+        a[i] ^= w ^ w >> 1 ^ w >> 2 ^ w >> 7;
+        a[i + 1u] ^= (uint16_t)(w << 15) ^ (uint16_t)(w << 14) ^
+                     (uint16_t)(w << 9);
+    }
+    memcpy(y, a, 16u);
+}
+
+/**
+ * @brief Add @p len bytes to a GHASH, the last block padded with zeros.
+ *
+ * What it looks up depends on secrets, so the table must be in memory with
+ * no cache before it.
+ */
+static void ghash(ghash_t *g, const uint8_t *p, size_t len)
+{
+    uint16_t a[17], *d;
+    const uint16_t *r;
+    uint8_t block[16], s, i, j;
+    size_t n;
+
+    for (; len != 0u; len -= n, p += n) {
+        n = len < 16u ? len : 16u;
+        memset(block, 0, sizeof block);
+        memcpy(block, p, n);
+        for (i = 0u; i < 8u; i++) {
+            g->y[i] ^= (uint16_t)((uint16_t)block[2u * i] << 8 |
+                                  block[2u * i + 1u]);
+        }
+        memset(a, 0, sizeof a);
+        /* The right digit of every word, the highest powers of x, first. */
+        for (s = 0u; s < 4u; s++) {
+            for (i = 16u; s != 0u && i != 0u; i--) {
+                a[i] = (uint16_t)(a[i] >> 4 | (uint16_t)(a[i - 1u] << 12));
+            }
+            a[0] = s != 0u ? a[0] >> 4 : a[0];
+            for (i = 0u; i < 8u; i++) {
+                r = g->t[g->y[i] & 15u];
+                g->y[i] >>= 4;
+                d = a + i;
+                for (j = 9u; j != 0u; j--) {
+                    *d++ ^= *r++;
+                }
+            }
+        }
+        ghash_reduce(g->y, a);
+    }
+}
+
+/** @brief @p tag ^= the GHASH. */
+static void ghash_tag(const ghash_t *g, uint8_t tag[16])
+{
+    uint8_t i;
+
+    for (i = 0u; i < 8u; i++) {
+        tag[2u * i] ^= (uint8_t)(g->y[i] >> 8);
+        tag[2u * i + 1u] ^= (uint8_t)g->y[i];
+    }
+}
+
+#else /* !TIKU_CRYPTO_GHASH_TABLE */
+
+/** @brief A GHASH in progress, by 32-bit words. */
+typedef struct {
+    uint32_t h[4], y[4];
+} ghash_t;
+
 /** @brief The big-endian word at @p p. */
 static uint32_t load_be(const uint8_t *p)
 {
@@ -299,15 +508,19 @@ static uint32_t load_be(const uint8_t *p)
            (uint32_t)p[2] << 8 | p[3];
 }
 
-/**
- * @brief Add @p len bytes to the GHASH @p y under key @p h, the last block
- *        padded with zeros.
- *
- * Masks take the place of branches on the bits of @p y and of the running
- * product, which are secret.
- */
-static void ghash(uint32_t y[4], const uint32_t h[4], const uint8_t *p,
-                  size_t len)
+static void ghash_key(ghash_t *g, const uint8_t h[16])
+{
+    uint8_t i;
+
+    for (i = 0u; i < 4u; i++) {
+        g->h[i] = load_be(h + 4u * i);
+        g->y[i] = 0u;
+    }
+}
+
+/* Masks take the place of branches on the bits of the hash and of the running
+ * product, which are secret. */
+static void ghash(ghash_t *g, const uint8_t *p, size_t len)
 {
     uint32_t v[4], z[4], w, m;
     uint8_t block[16], i, j;
@@ -317,10 +530,10 @@ static void ghash(uint32_t y[4], const uint32_t h[4], const uint8_t *p,
         n = len < 16u ? len : 16u;
         memset(block, 0, sizeof block);
         memcpy(block, p, n);
-        memcpy(v, h, sizeof v);
+        memcpy(v, g->h, sizeof v);
         memset(z, 0, sizeof z);
         for (i = 0u; i < 4u; i++) {
-            w = y[i] ^ load_be(block + 4u * i);
+            w = g->y[i] ^ load_be(block + 4u * i);
             for (j = 0u; j < 32u; j++, w <<= 1) {
                 m = 0u - (w >> 31);
                 z[0] ^= v[0] & m;
@@ -334,9 +547,20 @@ static void ghash(uint32_t y[4], const uint32_t h[4], const uint8_t *p,
                 v[0] = v[0] >> 1 ^ (0xe1000000u & m);
             }
         }
-        memcpy(y, z, sizeof z);
+        memcpy(g->y, z, sizeof z);
     }
 }
+
+static void ghash_tag(const ghash_t *g, uint8_t tag[16])
+{
+    uint8_t i;
+
+    for (i = 0u; i < 16u; i++) {
+        tag[i] ^= (uint8_t)(g->y[i / 4u] >> (24u - 8u * (i % 4u)));
+    }
+}
+
+#endif /* TIKU_CRYPTO_GHASH_TABLE */
 
 void tiku_crypto_sw_gcm(int decrypt, const uint8_t *key, size_t key_len,
                         const uint8_t j0[16], const uint8_t lengths[16],
@@ -344,32 +568,28 @@ void tiku_crypto_sw_gcm(int decrypt, const uint8_t *key, size_t key_len,
                         void *out, size_t len, uint8_t tag[16])
 {
     tiku_crypto_sw_aes_t aes;
-    uint32_t h[4], y[4] = { 0u, 0u, 0u, 0u };
-    uint8_t b[16], i;
+    ghash_t g;
+    uint8_t b[16];
 
     tiku_crypto_sw_aes_key(&aes, key, key_len);
     memset(b, 0, sizeof b);
     tiku_crypto_sw_aes_encrypt(&aes, b, b);
-    for (i = 0u; i < 4u; i++) {
-        h[i] = load_be(b + 4u * i);
-    }
-    ghash(y, h, aad, aad_len);
+    ghash_key(&g, b);
+    ghash(&g, aad, aad_len);
     if (decrypt) {
-        ghash(y, h, in, len);            /* before out, which may be in */
+        ghash(&g, in, len);              /* before out, which may be in */
     }
     memcpy(b, j0, sizeof b);
     b[15] = 2u;                          /* the counter after J0 */
     ctr_run(&aes, b, 4u, in, out, len);
     if (!decrypt) {
-        ghash(y, h, out, len);
+        ghash(&g, out, len);
     }
-    ghash(y, h, lengths, 16u);
+    ghash(&g, lengths, 16u);
     tiku_crypto_sw_aes_encrypt(&aes, j0, tag);
-    for (i = 0u; i < 16u; i++) {
-        tag[i] ^= (uint8_t)(y[i / 4u] >> (24u - 8u * (i % 4u)));
-    }
+    ghash_tag(&g, tag);
     tiku_crypto_sw_wipe(&aes, sizeof aes);
-    tiku_crypto_sw_wipe(h, sizeof h);
+    tiku_crypto_sw_wipe(&g, sizeof g);
 }
 
 /*---------------------------------------------------------------------------*/
@@ -383,11 +603,13 @@ static void cbc_mac(const tiku_crypto_sw_aes_t *aes, uint8_t x[16],
 {
     size_t n;
 
+    begin(aes, 0);
     for (; len != 0u; len -= n, p += n) {
         n = len < 16u ? len : 16u;
-        xor_in(x, p, n);
-        tiku_crypto_sw_aes_encrypt(aes, x, x);
+        xor_to(x, x, p, n);
+        block(aes, 0, x, x);
     }
+    end();
 }
 
 void tiku_crypto_sw_ccm(int decrypt, const uint8_t *key, size_t key_len,
@@ -397,7 +619,7 @@ void tiku_crypto_sw_ccm(int decrypt, const uint8_t *key, size_t key_len,
                         void *out, size_t len, uint8_t tag[16])
 {
     tiku_crypto_sw_aes_t aes;
-    uint8_t x[16], b[16];
+    uint8_t x[16] ALIGNED, b[16] ALIGNED;
     size_t n;
 
     tiku_crypto_sw_aes_key(&aes, key, key_len);
@@ -420,7 +642,7 @@ void tiku_crypto_sw_ccm(int decrypt, const uint8_t *key, size_t key_len,
         cbc_mac(&aes, x, out, len);
     }
     tiku_crypto_sw_aes_encrypt(&aes, a0, b);
-    xor_in(x, b, sizeof x);
+    xor_to(x, x, b, sizeof x);
     memcpy(tag, x, sizeof x);
     tiku_crypto_sw_wipe(&aes, sizeof aes);
 }
@@ -448,7 +670,7 @@ void tiku_crypto_sw_cmac_last(uint8_t last[16], const uint8_t *tail,
         cmac_double(last);               /* K2 */
         last[len] ^= 0x80u;
     }
-    xor_in(last, tail, len);
+    xor_to(last, last, tail, len);
 }
 
 void tiku_crypto_sw_cmac(const uint8_t *key, size_t key_len, const void *msg,
@@ -456,7 +678,7 @@ void tiku_crypto_sw_cmac(const uint8_t *key, size_t key_len, const void *msg,
 {
     tiku_crypto_sw_aes_t aes;
     const uint8_t *p = msg;
-    uint8_t x[16], last[16];
+    uint8_t x[16] ALIGNED, last[16] ALIGNED;
     size_t whole = len == 0u ? 0u : (len - 1u) & ~(size_t)15u;
 
     tiku_crypto_sw_aes_key(&aes, key, key_len);

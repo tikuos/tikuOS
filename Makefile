@@ -2698,6 +2698,12 @@ SRCS += arch/msp430/tiku_uart_baud_arch.c
 SRCS += arch/msp430/tiku_mem_arch.c
 SRCS += arch/msp430/tiku_mpu_arch.c
 SRCS += arch/msp430/tiku_region_arch.c
+# AES runs on the chip's AES256 unit; 0 takes it from kernel/crypto/sw.
+TIKU_CRYPTO_AES_UNIT ?= 1
+ifeq ($(TIKU_CRYPTO_AES_UNIT),1)
+SRCS += arch/msp430/tiku_crypto_arch.c
+CFLAGS += -DTIKU_CRYPTO_AES_UNIT=1
+endif
 SRCS += arch/msp430/tiku_nvm_region_msp430.c
 
 endif
@@ -2709,8 +2715,9 @@ SRCS += hal/tiku_cpu.c
 endif
 SRCS += kernel/cpu/tiku_cpu_settings.c
 # TIKU_CRYPTO_ENABLE=1 builds the crypto service for programs: kernel/crypto
-# with /sys/crypto, /dev/random and /dev/urandom.  It runs in software except
-# on apollo510, where the CryptoCell-312 is under it and it is on by default.
+# with /sys/crypto, /dev/random and /dev/urandom.  The CryptoCell-312 is under
+# it on apollo510, where it is on by default, and the AES256 unit on msp430;
+# elsewhere it runs in software.
 TIKU_CRYPTO_ENABLE ?= $(if $(filter apollo510,$(MCU)),1,0)
 include kernel/crypto/crypto.mk
 # The loops a public-key operation spends its time in.
