@@ -245,10 +245,21 @@ int tiku_crypto_cipher(tiku_crypto_cipher_alg_t alg, int decrypt,
 int tiku_crypto_cmac(const tiku_crypto_key_t *key, const void *msg, size_t len,
                      uint8_t *tag);
 
-/** @brief Ciphers with a tag, each with a 16, 24 or 32-byte key. */
+/** @brief 1 builds ChaCha20-Poly1305: 6 KB of code on the MSP430, which
+ *         builds without it unless told. */
+#ifndef TIKU_CRYPTO_CHACHA_ENABLE
+#if defined(PLATFORM_MSP430)
+#define TIKU_CRYPTO_CHACHA_ENABLE  0
+#else
+#define TIKU_CRYPTO_CHACHA_ENABLE  1
+#endif
+#endif
+
+/** @brief Ciphers with a tag; the AES ones take keys of 16, 24 or 32 bytes. */
 typedef enum {
     TIKU_CRYPTO_AES_GCM = 0,         /**< 12-byte nonce; tag of 12 to 16    */
-    TIKU_CRYPTO_AES_CCM              /**< nonce of 7 to 13; tag of 4, 6 .. 16 */
+    TIKU_CRYPTO_AES_CCM,             /**< nonce of 7 to 13; tag of 4, 6 .. 16 */
+    TIKU_CRYPTO_CHACHA20_POLY1305    /**< key of 32, nonce of 12, tag of 16 */
 } tiku_crypto_aead_alg_t;
 
 /** @brief Longest tag, in bytes. */

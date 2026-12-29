@@ -126,4 +126,15 @@ int tiku_crypto_arch_ccm(int decrypt, const uint8_t *key, size_t key_len,
 int tiku_crypto_arch_cmac(const uint8_t *key, size_t key_len, const void *msg,
                           size_t len, uint8_t tag[16]);
 
+/**
+ * @brief Encrypt or decrypt with ChaCha20 (RFC 8439).
+ *
+ * @param counter  The number of the first 64-byte block
+ * @param out      @p len bytes; may be @p in
+ * @return 0, or -1 on an engine error, with @p out undefined
+ */
+int tiku_crypto_arch_chacha20(const uint8_t key[32], const uint8_t nonce[12],
+                              uint32_t counter, const void *in, void *out,
+                              size_t len);
+
 #endif /* TIKU_CRYPTO_ENGINE_H_ */

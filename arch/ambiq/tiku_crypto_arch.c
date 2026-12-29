@@ -5,7 +5,8 @@
  *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
  *
- * tiku_crypto_arch.c - Apollo510 CryptoCell-312: power, DMA, hash and AES.
+ * tiku_crypto_arch.c - Apollo510 CryptoCell-312: power, DMA, hash, AES and
+ * ChaCha20.
  *
  * Register sequence: TrustedFirmware tf-psa-crypto-drivers, vendor/arm/cc3xx
  * (BSD-3-Clause), and the power order of AmbiqSuite's am_hal_pwrctrl.c.
@@ -57,6 +58,7 @@ static uint8_t  cc_ready;           /* the engines answered at power-up */
 static uint8_t  cc_dirty;           /* what operations left behind      */
 #define CC_DIRTY_HASH  1u           /* a chaining value                 */
 #define CC_DIRTY_AES   2u           /* keys, counters and MAC state     */
+#define CC_DIRTY_CHACHA 4u          /* a key                            */
 static uint32_t cc_ups;
 
 /** @brief Set or clear bits of DEVPWREN, which other drivers also write. */
@@ -193,6 +195,14 @@ static void cc_wipe(void)
         CC_WR(HASHCLKENABLE, 0u);
         CC_WR(AESCLKENABLE, 0u);
     }
+    if ((cc_dirty & CC_DIRTY_CHACHA) != 0u) {
+        CC_WR(CHACHACLKENABLE, 1u);
+        CC_WR(CHACHAKEY0, 0u); CC_WR(CHACHAKEY1, 0u);
+        CC_WR(CHACHAKEY2, 0u); CC_WR(CHACHAKEY3, 0u);
+        CC_WR(CHACHAKEY4, 0u); CC_WR(CHACHAKEY5, 0u);
+        CC_WR(CHACHAKEY6, 0u); CC_WR(CHACHAKEY7, 0u);
+        CC_WR(CHACHACLKENABLE, 0u);
+    }
 }
 
 void tiku_crypto_arch_release(void)
@@ -237,6 +247,7 @@ uint32_t tiku_crypto_arch_power_ups(void)
 #define CC_FLOW_AES_HASH     0x03u   /* input to the AES and to the hash    */
 #define CC_FLOW_HASH         0x07u
 #define CC_FLOW_AES_TO_HASH  0x0Au   /* AES output to memory and to the hash */
+#define CC_FLOW_CHACHA       0x10u
 
 /* HOSTRGFIRR bits a transfer ends with, and every DMA bit of the clear and
  * mask registers; the mask leaves SYM_DMA_COMPLETED unmasked. */
@@ -376,6 +387,7 @@ static int cc_end(int rc, uint8_t dirty)
         CC_WR(CRYPTOCTL, CC_FLOW_BYPASS);
         CC_WR(HASHCLKENABLE, 0u);
         CC_WR(AESCLKENABLE, 0u);
+        CC_WR(CHACHACLKENABLE, 0u);
         CC_WR(DMACLKENABLE, 0u);
         cc_dirty |= dirty;
         if (rc != 0) {
@@ -793,4 +805,39 @@ int tiku_crypto_arch_cmac(const uint8_t *key, size_t key_len, const void *msg,
         tiku_crypto_sw_wipe(last, sizeof last);
     }
     return cc_end(rc, CC_DIRTY_AES);
+}
+
+/*---------------------------------------------------------------------------*/
+/* CHACHA20                                                                  */
+/*---------------------------------------------------------------------------*/
+
+int tiku_crypto_arch_chacha20(const uint8_t key[32], const uint8_t nonce[12],
+                              uint32_t counter, const void *in, void *out,
+                              size_t len)
+{
+    int rc = cc_begin();
+
+    if (rc == 0 && len != 0u) {
+        CC_WR(CHACHACLKENABLE, 1u);
+        CC_WR(CRYPTOCTL, CC_FLOW_CHACHA);
+        CC_WR(CHACHAKEY0, cc_word(key));
+        CC_WR(CHACHAKEY1, cc_word(key + 4));
+        CC_WR(CHACHAKEY2, cc_word(key + 8));
+        CC_WR(CHACHAKEY3, cc_word(key + 12));
+        CC_WR(CHACHAKEY4, cc_word(key + 16));
+        CC_WR(CHACHAKEY5, cc_word(key + 20));
+        CC_WR(CHACHAKEY6, cc_word(key + 24));
+        CC_WR(CHACHAKEY7, cc_word(key + 28));
+        CC_WR(CHACHABLOCKCNTLSB, counter);
+        CC_WR(CHACHABLOCKCNTMSB, cc_word(nonce));
+        CC_WR(CHACHAIV0, cc_word(nonce + 4));
+        CC_WR(CHACHAIV1, cc_word(nonce + 8));
+        /* Last: this write starts the first block from the registers above.
+         * Zero in the other bits is a 256-bit key and 20 rounds. */
+        CC_WR(CHACHACONTROLREG, CRYPTO_CHACHACONTROLREG_INITFROMHOST_Msk |
+                                    CRYPTO_CHACHACONTROLREG_USEIV96BIT_Msk);
+        rc = cc_pass(in, out, len);
+        CC_WAIT_CLEAR(CHACHABUSY, rc);
+    }
+    return cc_end(rc, CC_DIRTY_CHACHA);
 }

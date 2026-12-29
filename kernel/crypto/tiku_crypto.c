@@ -76,6 +76,18 @@ static void store_be32(uint8_t *p, uint32_t v)
     p[3] = (uint8_t)v;
 }
 
+#if TIKU_CRYPTO_CHACHA_ENABLE
+/** @brief Store @p v little-endian in eight bytes at @p p. */
+static void store_le64(uint8_t *p, uint64_t v)
+{
+    uint8_t i;
+
+    for (i = 0u; i < 8u; i++) {
+        p[i] = (uint8_t)(v >> (8u * i));
+    }
+}
+#endif
+
 /** @brief What a provider needs of a message besides its bytes. */
 typedef struct {
     uint8_t first[16];               /**< GCM's length block; CCM's B0      */
@@ -632,6 +644,66 @@ int tiku_crypto_cmac(const tiku_crypto_key_t *key, const void *msg, size_t len,
     return TIKU_CRYPTO_OK;
 }
 
+#if TIKU_CRYPTO_CHACHA_ENABLE
+/** @brief ChaCha20 over @p len bytes from block @p counter.  @return 0, or -1
+ *         when the engine failed, with @p out undefined */
+static int chacha20(const uint8_t *key, const uint8_t *nonce, uint32_t counter,
+                    const void *in, void *out, size_t len)
+{
+#if TIKU_CRYPTO_ENGINE
+    if (engine_pays(len, TIKU_CRYPTO_ARCH_CHACHA_MIN)) {
+        int rc;
+
+        ENGINE_LOCK();
+        rc = tiku_crypto_arch_chacha20(key, nonce, counter, in, out, len);
+        ENGINE_UNLOCK();
+        return engine_done(rc);
+    }
+#endif
+    tiku_crypto_sw_chacha20(key, nonce, counter, in, out, len);
+    count(&s_software_ops);
+    return 0;
+}
+
+/** @brief ChaCha20-Poly1305 over one message (RFC 8439, 2.8).  @return as
+ *         aead_run() */
+static int chacha_poly(int decrypt, const tiku_crypto_key_t *key,
+                       const tiku_crypto_msg_t *m, uint8_t full[16])
+{
+    tiku_crypto_sw_poly1305_t poly;
+    uint8_t b[32];
+    int rc = TIKU_CRYPTO_OK;
+
+    /* The tag's key is the first half of block 0; the data starts at 1. */
+    memset(b, 0, sizeof b);
+    tiku_crypto_sw_chacha20(key->bytes, m->nonce, 0u, b, b, sizeof b);
+    tiku_crypto_sw_poly1305_init(&poly, b);
+    tiku_crypto_sw_poly1305_padded(&poly, m->aad, m->aad_len);
+    if (decrypt) {
+        tiku_crypto_sw_poly1305_padded(&poly, m->in, m->len);
+    }
+    if (m->len != 0u &&
+        chacha20(key->bytes, m->nonce, 1u, m->in, m->out, m->len) != 0) {
+        if (m->in == m->out) {
+            rc = TIKU_CRYPTO_ERR_ENGINE;
+        } else {
+            tiku_crypto_sw_chacha20(key->bytes, m->nonce, 1u, m->in, m->out,
+                                    m->len);
+            count(&s_software_ops);
+        }
+    }
+    if (!decrypt) {
+        tiku_crypto_sw_poly1305_padded(&poly, m->out, m->len);
+    }
+    store_le64(b, m->aad_len);
+    store_le64(b + 8, m->len);
+    tiku_crypto_sw_poly1305_padded(&poly, b, 16u);
+    tiku_crypto_sw_poly1305_final(&poly, full);
+    tiku_crypto_sw_wipe(b, sizeof b);
+    return rc;
+}
+#endif
+
 /** @brief Run one message; @p full gets the tag it makes.  @return
  *         TIKU_CRYPTO_OK, or TIKU_CRYPTO_ERR_ENGINE with the input lost */
 static int aead_run(tiku_crypto_aead_alg_t alg, int decrypt,
@@ -640,6 +712,11 @@ static int aead_run(tiku_crypto_aead_alg_t alg, int decrypt,
 {
     aead_form_t f;
 
+#if TIKU_CRYPTO_CHACHA_ENABLE
+    if (alg == TIKU_CRYPTO_CHACHA20_POLY1305) {
+        return chacha_poly(decrypt, key, m, full);
+    }
+#endif
 #if TIKU_CRYPTO_ENGINE
     if (engine_pays(m->len + m->aad_len, TIKU_CRYPTO_ARCH_AEAD_MIN)) {
         if (engine_done(engine_aead(alg, decrypt, key, m, tag_len,
@@ -676,6 +753,10 @@ static int aead_ok(tiku_crypto_aead_alg_t alg, const tiku_crypto_key_t *key,
     }
     if (alg == TIKU_CRYPTO_AES_GCM) {
         return m->nonce_len == 12u && tag_len >= 12u && tag_len <= 16u;
+    }
+    if (alg == TIKU_CRYPTO_CHACHA20_POLY1305) {
+        return TIKU_CRYPTO_CHACHA_ENABLE && key->len == 32u &&
+               m->nonce_len == 12u && tag_len == 16u;
     }
     return alg == TIKU_CRYPTO_AES_CCM && m->nonce_len >= 7u &&
            m->nonce_len <= 13u && tag_len >= 4u && tag_len <= 16u &&

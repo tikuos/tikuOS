@@ -76,6 +76,29 @@ void tiku_crypto_sw_cmac(const uint8_t *key, size_t key_len, const void *msg,
 void tiku_crypto_sw_cmac_last(uint8_t last[16], const uint8_t *tail,
                               size_t len);
 
+/** @brief tiku_crypto_arch_chacha20() in software. */
+void tiku_crypto_sw_chacha20(const uint8_t key[32], const uint8_t nonce[12],
+                             uint32_t counter, const void *in, void *out,
+                             size_t len);
+
+/** @brief A Poly1305 tag in progress. */
+typedef struct {
+    uint32_t r[5], h[5];
+    uint8_t  s[16];
+} tiku_crypto_sw_poly1305_t;
+
+/** @brief Start a tag; a key makes one tag only. */
+void tiku_crypto_sw_poly1305_init(tiku_crypto_sw_poly1305_t *c,
+                                  const uint8_t key[32]);
+
+/** @brief Add @p len bytes, and zeros up to a whole block. */
+void tiku_crypto_sw_poly1305_padded(tiku_crypto_sw_poly1305_t *c,
+                                    const void *data, size_t len);
+
+/** @brief Write the tag and wipe @p c. */
+void tiku_crypto_sw_poly1305_final(tiku_crypto_sw_poly1305_t *c,
+                                   uint8_t tag[16]);
+
 /** @brief Zero @p len bytes with stores the compiler keeps. */
 void tiku_crypto_sw_wipe(void *p, size_t len);
 
