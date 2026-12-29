@@ -184,7 +184,7 @@ C6_SRCS += $(EXP_SRCS)
 CFLAGS += $(EXP_CFLAGS)
 C6_LDFLAGS += $(EXP_LDFLAGS)
 C6_LIBS += $(EXP_LIBS)
-# The crypto kit's hashes and AES are names for kernel/crypto.
+# The crypto kit's algorithms are names for kernel/crypto.
 ifneq (,$(filter tikukits/crypto/%,$(C6_SRCS)))
 include kernel/crypto/crypto.mk
 C6_SRCS += $(KCRYPTO_SRCS)

@@ -99,6 +99,9 @@ void tiku_crypto_sw_poly1305_padded(tiku_crypto_sw_poly1305_t *c,
 void tiku_crypto_sw_poly1305_final(tiku_crypto_sw_poly1305_t *c,
                                    uint8_t tag[16]);
 
+/** @brief Modular arithmetic in software, in the work memory it is given. */
+extern const tiku_crypto_pk_t tiku_crypto_sw_pk;
+
 /** @brief Zero @p len bytes with stores the compiler keeps. */
 void tiku_crypto_sw_wipe(void *p, size_t len);
 

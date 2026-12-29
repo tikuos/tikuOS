@@ -253,7 +253,7 @@ S31_SRCS += hal/tiku_cpu_cores.c arch/esp32s31/tiku_cpu_cores_arch.c
 else ifneq ($(TIKU_CPU_CORES),1)
 $(error TIKU_CPU_CORES must be 1 or 2 on the ESP32-S31)
 endif
-# The crypto kit's hashes and AES are names for kernel/crypto.
+# The crypto kit's algorithms are names for kernel/crypto.
 ifneq (,$(filter tikukits/crypto/%,$(S31_SRCS)))
 include kernel/crypto/crypto.mk
 S31_SRCS += $(KCRYPTO_SRCS)

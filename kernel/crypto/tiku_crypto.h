@@ -298,6 +298,100 @@ int tiku_crypto_aead_open(tiku_crypto_aead_alg_t alg,
                           size_t tag_len);
 
 /*---------------------------------------------------------------------------*/
+/* PUBLIC KEY                                                                */
+/*---------------------------------------------------------------------------*/
+
+/* Numbers are big-endian and as long as the curve's: 32 bytes on P-256 and 48
+ * on P-384.  A public key is x and y; a signature is r and s.  Steps and
+ * addresses do not depend on a private key.  One operation takes 10 to 100 ms
+ * and runs alone: other threads' operations wait. */
+
+/** @brief A curve; the two below are the ones there are. */
+typedef struct tiku_crypto_curve tiku_crypto_curve_t;
+extern const tiku_crypto_curve_t tiku_crypto_p256, tiku_crypto_p384;
+
+/** @brief Length of a number on @p c, in bytes. */
+size_t tiku_crypto_curve_size(const tiku_crypto_curve_t *c);
+
+/**
+ * @brief Check a signature (ECDSA, FIPS 186-5).
+ * @param hash  The message's digest; its first bits count, as many as the
+ *              order has
+ * @return TIKU_CRYPTO_OK; TIKU_CRYPTO_ERR_AUTH, also for a public key that is
+ *         no point of the curve; TIKU_CRYPTO_ERR_PARAM for a NULL
+ */
+int tiku_crypto_ecdsa_verify(const tiku_crypto_curve_t *c, const uint8_t *pub,
+                             const uint8_t *hash, size_t hash_len,
+                             const uint8_t *sig);
+
+/**
+ * @brief Sign a digest.  The nonce is RFC 6979's with random bytes mixed in.
+ * @return TIKU_CRYPTO_OK; TIKU_CRYPTO_ERR_PARAM for a NULL or a key that is 0
+ *         or not below the order; TIKU_CRYPTO_ERR_ENGINE
+ */
+int tiku_crypto_ecdsa_sign(const tiku_crypto_curve_t *c, const uint8_t *priv,
+                           const uint8_t *hash, size_t hash_len,
+                           uint8_t *sig);
+
+/** @brief Make a key pair.  @return TIKU_CRYPTO_OK, or an error with @p priv
+ *         zeroed */
+int tiku_crypto_ec_keypair(const tiku_crypto_curve_t *c, uint8_t *priv,
+                           uint8_t *pub);
+
+/** @brief The public key of @p priv.  @return as tiku_crypto_ecdsa_sign() */
+int tiku_crypto_ec_public(const tiku_crypto_curve_t *c, const uint8_t *priv,
+                          uint8_t *pub);
+
+/**
+ * @brief The secret two key pairs share: the x of @p priv times @p peer.
+ * @return TIKU_CRYPTO_OK; TIKU_CRYPTO_ERR_PARAM for a NULL, a private key out
+ *         of range or a @p peer that is no point of the curve
+ */
+int tiku_crypto_ecdh(const tiku_crypto_curve_t *c, const uint8_t *priv,
+                     const uint8_t *peer, uint8_t *secret);
+
+/**
+ * @brief X25519 (RFC 7748); its 32-byte numbers are little-endian.
+ * @param priv  Any 32 random bytes
+ * @param peer  The other public key; NULL makes @p secret the public key of
+ *              @p priv
+ * @return TIKU_CRYPTO_OK; TIKU_CRYPTO_ERR_PARAM, also for a @p peer that
+ *         gives the secret 0
+ */
+int tiku_crypto_x25519(const uint8_t *priv, const uint8_t *peer,
+                       uint8_t *secret);
+
+/** @brief Longest RSA modulus, in bytes; the shortest is 128. */
+#define TIKU_CRYPTO_RSA_MAX  512u
+
+/** @brief How a signature holds the digest (RFC 8017). */
+typedef enum {
+    TIKU_CRYPTO_RSA_PKCS1 = 0,       /**< PKCS #1 v1.5; SHA-256 and longer  */
+    TIKU_CRYPTO_RSA_PSS              /**< PSS with MGF1 over the same hash
+                                          and a salt as long as the digest  */
+} tiku_crypto_rsa_pad_t;
+
+/** @brief An RSA public key: modulus and exponent. */
+typedef struct {
+    const uint8_t *n;
+    size_t         n_len;
+    const uint8_t *e;
+    size_t         e_len;
+} tiku_crypto_rsa_key_t;
+
+/**
+ * @brief Check an RSA signature.
+ * @param hash  A digest of @p alg
+ * @return TIKU_CRYPTO_OK; TIKU_CRYPTO_ERR_AUTH; TIKU_CRYPTO_ERR_PARAM for a
+ *         NULL or a key no signature should be checked with
+ */
+int tiku_crypto_rsa_verify(tiku_crypto_rsa_pad_t pad,
+                           tiku_crypto_hash_alg_t alg,
+                           const tiku_crypto_rsa_key_t *key,
+                           const uint8_t *hash, const uint8_t *sig,
+                           size_t sig_len);
+
+/*---------------------------------------------------------------------------*/
 /* POWER                                                                     */
 /*---------------------------------------------------------------------------*/
 

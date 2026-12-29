@@ -23,8 +23,9 @@ kernel thread while the worker waits. Drivers refuse worker context through
 Kit code a worker runs that reaches hardware through the HAL holds the lock
 between the cores around it: the P4's SHA and AES engines
 (`arch/esp32p4/tiku_crypto_arch.c`) and SAR random source
-(`arch/esp32p4/tiku_trng_arch.c`). Kit modules with static scratch take the
-worker lock (`tikukits/crypto/tiku_kits_crypto_lock.h`).
+(`arch/esp32p4/tiku_trng_arch.c`). Kernel code with static scratch that
+workers call holds a worker lock of its own, as `kernel/crypto` does for
+public-key operations.
 
 ## Cores
 

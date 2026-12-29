@@ -278,6 +278,37 @@ static int aead_check(void)
            memcmp(full, ccm_out + 4, 4u) == 0;
 }
 
+/** @brief 1 when the engine finds a b + a - b to be c modulo 2^127 - 1. */
+static int pk_check(void)
+{
+    static const uint32_t n[4] = {
+        0xffffffffu, 0xffffffffu, 0xffffffffu, 0x7fffffffu
+    };
+    static const uint32_t a[4] = {
+        0x89abcdefu, 0x01234567u, 0x76543210u, 0x7edcba98u
+    };
+    static const uint32_t b[4] = {
+        0x0f1e2d3cu, 0x4b5a6978u, 0x8796a5b4u, 0x43d2e1f0u
+    };
+    static const uint32_t c[4] = {
+        0x597eb4fbu, 0xdd46c14du, 0x90d70c30u, 0x76786949u
+    };
+    static const tiku_crypto_pk_step_t p[] = {
+        { TIKU_CRYPTO_PK_MUL, 3u, 0u, 1u }, { TIKU_CRYPTO_PK_ADD, 3u, 3u, 0u },
+        { TIKU_CRYPTO_PK_SUB, 3u, 3u, 1u }, { TIKU_CRYPTO_PK_SUB, 3u, 3u, 2u }
+    };
+    const tiku_crypto_pk_t *m = &tiku_crypto_arch_pk;
+    int right;
+
+    m->open(n, 4u, 4u, NULL);
+    m->load(0u, a);
+    m->load(1u, b);
+    m->load(2u, c);
+    m->run(p, sizeof p / sizeof p[0]);
+    right = m->zero(3u);
+    return m->close() == 0 && right;
+}
+
 /** @brief 1 when the mode allows the engine and it passed its checks, which
  *         the first call runs. */
 static int engine_usable(void)
@@ -289,7 +320,7 @@ static int engine_usable(void)
         ENGINE_LOCK();
         if (s_health == ENGINE_UNTRIED) {
             (void)tiku_crypto_arch_hold();
-            if (hash_check() && aead_check()) {
+            if (hash_check() && aead_check() && pk_check()) {
                 s_health = ENGINE_GOOD;
             } else {
                 s_health = ENGINE_BAD;
@@ -812,4 +843,71 @@ int tiku_crypto_aead_open(tiku_crypto_aead_alg_t alg,
     }
     tiku_crypto_sw_wipe(full, sizeof full);
     return rc;
+}
+
+/*---------------------------------------------------------------------------*/
+/* PUBLIC KEY                                                                */
+/*---------------------------------------------------------------------------*/
+
+#if defined(TIKU_THREADS_ENABLE) && TIKU_THREADS_ENABLE
+#include <kernel/threads/tiku_thread.h>
+static tiku_thread_lock_t s_pk_lock;
+#define PK_LOCK()    tiku_thread_lock(&s_pk_lock)
+#define PK_UNLOCK()  ((void)tiku_thread_unlock(&s_pk_lock))
+#else
+#define PK_LOCK()    ((void)0)
+#define PK_UNLOCK()  ((void)0)
+#endif
+
+int tiku_crypto_pk_do(int (*job)(const tiku_crypto_pk_t *m, void *arg),
+                      void *arg)
+{
+    int rc = TIKU_CRYPTO_ERR_ENGINE, refused;
+
+    PK_LOCK();
+#if TIKU_CRYPTO_ENGINE
+    if (tiku_crypto_hold() == TIKU_CRYPTO_OK) {
+        ENGINE_LOCK();
+        rc = job(&tiku_crypto_arch_pk, arg);
+        ENGINE_UNLOCK();
+        (void)engine_done(rc == TIKU_CRYPTO_ERR_ENGINE ? -1 : 0);
+        tiku_crypto_release();
+    }
+#endif
+    /* A point the engine refuses may be its own mistake, and costs little to
+     * look at again. */
+    refused = rc == TIKU_CRYPTO_ERR_PARAM;
+    if (rc == TIKU_CRYPTO_ERR_ENGINE || refused) {
+        rc = job(&tiku_crypto_sw_pk, arg);
+        count(&s_software_ops);
+#if TIKU_CRYPTO_ENGINE
+        if (refused && rc != TIKU_CRYPTO_ERR_PARAM) {
+            (void)engine_done(-1);
+        }
+#endif
+    }
+    PK_UNLOCK();
+    return rc;
+}
+
+void tiku_crypto_pk_blind(uint32_t *by, const uint32_t *n, size_t words)
+{
+    uint32_t any = 0u;
+    size_t i;
+
+#if (TIKU_CRYPTO_ENABLE + 0)
+    if (tiku_crypto_random(by, words * sizeof *by) == TIKU_CRYPTO_OK) {
+        by[words - 1u] &= n[words - 1u] >> 1;            /* below n */
+        for (i = 0u; i < words; i++) {
+            any |= by[i];
+        }
+    }
+#else
+    (void)n;
+#endif
+    if (any == 0u) {
+        for (i = 0u; i < words; i++) {
+            by[i] = i == 0u;
+        }
+    }
 }

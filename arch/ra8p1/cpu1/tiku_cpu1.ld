@@ -32,15 +32,14 @@ SECTIONS
      * PC, which is exact only inside the first 128 bytes of the image. */
     .text BASE + 0x40 : { KEEP(*(.cpu1_reset)) *(.text*) *(.rodata*) }
 
-    /* .bss lies inside the carve, which the loader zero-fills; the payload
-     * has no startup code to clear it. */
-    .bss (DEFINED(__tiku_ipc_shared_size) ? BASE + 0x2100 : ALIGN(8)) (NOLOAD) : {
+    /* .bss lies above the shared page and inside the carve, which the loader
+     * zero-fills; the payload has no startup code to clear it. */
+    .bss BASE + 0x2100 (NOLOAD) : {
         __bss_start = .;
         *(.bss*) *(COMMON)
         __bss_end = .;
     }
-    __text_end = DEFINED(__tiku_ipc_shared_size) ?
-                 ADDR(.text) + SIZEOF(.text) : __bss_end;
+    __text_end = ADDR(.text) + SIZEOF(.text);
     ASSERT(__bss_end <= BASE + 16384 - 2048, "cpu1: bss overruns the stack floor")
 
     /* HardFault handler, pinned where the loader points vector 3. */
@@ -60,7 +59,7 @@ SECTIONS
         . = . + 0x1C0;
         . = . + (DEFINED(__tiku_ipc_shared_size) ? __tiku_ipc_shared_size : 0);
     }
-    ASSERT(. <= BASE + 16384 - 2048, "cpu1: shared IPC overruns the stack floor")
+    ASSERT(. <= BASE + 0x2100, "cpu1: shared IPC overruns .bss")
 
     /DISCARD/ : { *(.ARM.*) *(.comment) *(.debug*) *(.note*) }
 }
@@ -71,7 +70,7 @@ ASSERT(SIZEOF(.vectors) == 0x40,
 /* The payload must not grow into the fault handler's slot, nor the fault
  * handler into the page both talk through. */
 ASSERT(__text_end <= BASE + 0x1800,
-       "cpu1: code and bss overrun the fault handler at 0x1800")
+       "cpu1: code overruns the fault handler at 0x1800")
 ASSERT(__fault_end <= BASE + 0x1900,
        "cpu1: fault handler overruns the shared page")
 

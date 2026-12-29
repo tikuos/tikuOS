@@ -137,4 +137,62 @@ int tiku_crypto_arch_chacha20(const uint8_t key[32], const uint8_t nonce[12],
                               uint32_t counter, const void *in, void *out,
                               size_t len);
 
+/*---------------------------------------------------------------------------*/
+/* MODULAR ARITHMETIC                                                        */
+/*---------------------------------------------------------------------------*/
+
+/** @brief What one step of a program does to registers below the modulus. */
+enum {
+    TIKU_CRYPTO_PK_MUL = 0,          /**< d = a * b                         */
+    TIKU_CRYPTO_PK_SQR,              /**< d = a, squared b times            */
+    TIKU_CRYPTO_PK_ADD,              /**< d = a + b                         */
+    TIKU_CRYPTO_PK_SUB,              /**< d = a - b                         */
+    TIKU_CRYPTO_PK_COPY              /**< d = a                             */
+};
+
+/** @brief One step; the registers may be the same. */
+typedef struct {
+    uint8_t op, d, a, b;
+} tiku_crypto_pk_step_t;
+
+/** @brief Registers a program names; the ones above hold tables. */
+#define TIKU_CRYPTO_PK_NAMED  16u
+
+/** @brief Words of work memory for @p regs registers of @p words words. */
+#define TIKU_CRYPTO_PK_WORK(regs, words)  (((regs) + 2u) * (words) + 1u)
+
+/**
+ * @brief Arithmetic modulo one odd number, on numbered registers.
+ *
+ * One caller at a time, from open() to close().  Numbers go in and out as
+ * little-endian words below the modulus.  Nothing but the count of steps,
+ * registers and words sets the time of a call.
+ */
+typedef struct {
+    /** Start with modulus @p n, whose top word is not 0; @p work has
+     *  TIKU_CRYPTO_PK_WORK() words.  Every open() needs a close(). */
+    void (*open)(const uint32_t *n, size_t words, unsigned regs,
+                 uint32_t *work);
+    void (*load)(unsigned r, const uint32_t *v);
+    void (*store)(uint32_t *v, unsigned r);
+    void (*run)(const tiku_crypto_pk_step_t *step, size_t count);
+    /** Move named register @p r to table register @p t; @p r is undefined. */
+    void (*keep)(unsigned t, unsigned r);
+    /** Show entry @p index of a table of @p entries, each @p width registers
+     *  from @p t on, in @p r and the ones after it.  Programs then only read
+     *  those until close(). */
+    void (*pick)(unsigned r, unsigned t, unsigned width, unsigned entries,
+                 uint32_t index);
+    /** Exchange two named registers when @p on is 1. */
+    void (*swap)(unsigned a, unsigned b, uint32_t on);
+    /** @return 1 when register @p r is 0 */
+    int  (*zero)(unsigned r);
+    /** Wipe the registers.  @return 0, or -1 when something failed since
+     *  open() and no result can be used */
+    int  (*close)(void);
+} tiku_crypto_pk_t;
+
+/** @brief The engine's arithmetic; the caller holds the engine. */
+extern const tiku_crypto_pk_t tiku_crypto_arch_pk;
+
 #endif /* TIKU_CRYPTO_ENGINE_H_ */

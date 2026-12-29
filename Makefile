@@ -2116,7 +2116,7 @@ SRCS += arch/nordic/tiku_fault_arch.c
 SRCS += interfaces/bluetooth/tiku_ble_adv.c
 CFLAGS += -DTIKU_HAS_BLE_ADV=1
 TIKU_CAP_BLE_ADV := 1
-# P-256 ECDH from tikukits/crypto/p256, for the cryptoprobe command and the
+# P-256 ECDH by the kit's names, for the cryptoprobe command and the
 # stack's software pairing; --gc-sections drops it from a build without
 # either.
 SRCS += $(wildcard tikukits/crypto/p256/*.c)
@@ -2285,8 +2285,8 @@ SRCS += arch/ambiq/tiku_mpu_arch.c
 SRCS += arch/ambiq/tiku_region_arch.c
 SRCS += arch/ambiq/tiku_nvm_region_apollo510.c
 SRCS += arch/ambiq/tiku_gpio_arch.c
-# The CryptoCell-312's power holds, which the TRNG takes, and its hash engine.
-SRCS += arch/ambiq/tiku_crypto_arch.c
+# The CryptoCell-312: its power holds, which the TRNG takes, and its engines.
+SRCS += arch/ambiq/tiku_crypto_arch.c arch/ambiq/tiku_crypto_pk_arch.c
 # Board-fitted parts.  Each driver below defines its TIKU_DRV_*_ENABLE as a
 # -D capability macro, so its shell command and VFS nodes gate on it whatever
 # the include order (shell/tiku_shell_config.h).  The capability
@@ -2523,8 +2523,8 @@ CFLAGS += -DTIKU_HAS_COPROC=1 -DTIKU_COPROC_MSG_CAP=192u
 # The Cortex-M33 payload is a separate link with the same toolchain and its
 # own flags.  -mfloat-abi=soft: CPACR is zero out of reset, so the FPU is off
 # and an FP instruction faults. Code ends before the fault handler at 0x1800.
-# IPC builds place .bss after the shared ring; other builds keep it below
-# the handler. The linker checks both layouts and the stack floor.
+# .bss follows the shared page and ring; the linker checks both and the
+# stack floor.
 CPU1_BUILD    = $(BUILD_DIR)/cpu1
 CPU1_CFLAGS   = -mcpu=cortex-m33 -mthumb -mfloat-abi=soft -Os -Wall -Wextra \
                 -Werror -ffreestanding -fno-builtin -fno-common -nostdlib \
@@ -2537,7 +2537,8 @@ endif
 CPU1_OBJS     = $(CPU1_BUILD)/tiku_cpu1_payload.o \
                 $(CPU1_BUILD)/tiku_cpu1_sha256.o \
                 $(CPU1_BUILD)/tiku_cpu1_libc.o \
-                $(CPU1_BUILD)/tiku_kits_crypto_p256.o
+                $(CPU1_BUILD)/tiku_kits_crypto_p256.o \
+                $(addprefix $(CPU1_BUILD)/,$(KCRYPTO_SRCS:.c=.o))
 TIKU_CPU1_IMG_O = $(CPU1_BUILD)/tiku_cpu1_img.o
 endif
 SRCS += arch/ra8p1/tiku_wake_arch.c
@@ -2712,9 +2713,13 @@ SRCS += kernel/cpu/tiku_cpu_settings.c
 # on apollo510, where the CryptoCell-312 is under it and it is on by default.
 TIKU_CRYPTO_ENABLE ?= $(if $(filter apollo510,$(MCU)),1,0)
 include kernel/crypto/crypto.mk
+# The loops a public-key operation spends its time in.
+ifneq ($(TIKU_PLATFORM),msp430)
+$(BUILD_DIR)/kernel/crypto/sw/tiku_crypto_sw_pk.o: CFLAGS += -O2
+endif
 ifeq ($(TIKU_CRYPTO_ENABLE),1)
 SRCS += $(KCRYPTO_SRCS)
-SRCS += kernel/crypto/tiku_crypto_random.c
+SRCS += kernel/crypto/tiku_crypto_random.c kernel/crypto/tiku_crypto_keys.c
 SRCS += kernel/vfs/tree/tiku_vfs_tree_crypto.c
 SRCS += kernel/vfs/tree/tiku_vfs_tree_random.c   # /dev/random, /dev/urandom
 CFLAGS += -DTIKU_CRYPTO_ENABLE=1
@@ -4434,9 +4439,9 @@ SRCS += $(wildcard third_party/renesas-rsip/*.c)
 $(BUILD_DIR)/third_party/renesas-rsip/%.o: CFLAGS += -include arch/ra8p1/tiku_rsip_wait.h -mgeneral-regs-only
 $(BUILD_DIR)/arch/ra8p1/tiku_trng_arch.o: CFLAGS += -mgeneral-regs-only
 endif
-# The crypto kit's hashes, MACs and AES are names for kernel/crypto, so a
-# build that lists one of them, a driver's build.mk included, needs it too.
-ifneq (,$(filter $(addprefix tikukits/crypto/,sha1/% sha256/% sha384/% hmac/% hkdf/% aes128/% gcm/% ccm/%),$(SRCS)))
+# The crypto kit's algorithms are names for kernel/crypto, so a build that
+# lists one of them, a driver's build.mk included, needs it too.
+ifneq (,$(filter tikukits/crypto/%,$(SRCS)))
 SRCS += $(KCRYPTO_SRCS)
 endif
 
@@ -4944,6 +4949,10 @@ $(CPU1_BUILD)/%.o: arch/ra8p1/cpu1/%.c
 	$(CC) $(CPU1_CFLAGS) -c -o $@ $<
 
 $(CPU1_BUILD)/tiku_kits_crypto_p256.o: tikukits/crypto/p256/tiku_kits_crypto_p256.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CPU1_CFLAGS) -c -o $@ $<
+
+$(CPU1_BUILD)/kernel/crypto/%.o: kernel/crypto/%.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CPU1_CFLAGS) -c -o $@ $<
 
