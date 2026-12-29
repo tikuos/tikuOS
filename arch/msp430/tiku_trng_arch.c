@@ -20,7 +20,7 @@
 #include <string.h>
 
 #include <interfaces/adc/tiku_adc.h>
-#include <tikukits/crypto/sha256/tiku_kits_crypto_sha256.h>
+#include <kernel/crypto/tiku_crypto.h>
 
 /*
  * Rounds hashed per 32-byte output block.  Each round yields only a few
@@ -69,16 +69,16 @@ tiku_trng_arch_init(void)
 static int
 trng_block(uint8_t out[TRNG_BLOCK_BYTES])
 {
-    tiku_kits_crypto_sha256_ctx_t sha;
+    tiku_crypto_hash_t sha;
     uint16_t i;
     uint16_t cnt_first = 0u;
     uint8_t  cnt_varied = 0u;
     uint8_t  perturb = 0u;
 
-    tiku_kits_crypto_sha256_init(&sha);
+    (void)tiku_crypto_hash_init(&sha, TIKU_CRYPTO_SHA256);
     /* Chain the previous digest so blocks differ and to carry forward
      * whatever entropy the last call accumulated. */
-    (void)tiku_kits_crypto_sha256_update(&sha, trng_chain, sizeof trng_chain);
+    (void)tiku_crypto_hash_update(&sha, trng_chain, sizeof trng_chain);
 
     for (i = 0u; i < TRNG_POOL_ROUNDS; i++) {
         uint16_t t0, cnt, tnoise;
@@ -110,7 +110,7 @@ trng_block(uint8_t out[TRNG_BLOCK_BYTES])
         sample[1] = (uint8_t)(cnt >> 8);
         sample[2] = (uint8_t)(adc ^ tnoise);
         sample[3] = (uint8_t)((adc ^ tnoise) >> 8);
-        (void)tiku_kits_crypto_sha256_update(&sha, sample, sizeof sample);
+        (void)tiku_crypto_hash_update(&sha, sample, sizeof sample);
 
         /* Feedback: perturb the next ACLK sampling phase by a
          * noise-dependent number of cycles so rounds decorrelate. */
@@ -130,7 +130,7 @@ trng_block(uint8_t out[TRNG_BLOCK_BYTES])
         return TIKU_TRNG_ERR_TIMEOUT;
     }
 
-    (void)tiku_kits_crypto_sha256_final(&sha, out);
+    (void)tiku_crypto_hash_final(&sha, out);
     memcpy(trng_chain, out, sizeof trng_chain);
     return TIKU_TRNG_OK;
 }

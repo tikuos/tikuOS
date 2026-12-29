@@ -39,8 +39,9 @@
 #include <arch/esp32p4/tiku_trng_arch.h>
 #elif defined(PLATFORM_ESP32S31)
 #include <arch/esp32s31/tiku_trng_arch.h>
-#elif defined(PLATFORM_MSP430) && (TIKU_KIT_CRYPTO_ENABLE + 0)
-/* Clock jitter conditioned with the crypto kit's SHA-256. */
+#elif defined(PLATFORM_MSP430) && \
+    ((TIKU_CRYPTO_ENABLE + 0) || (TIKU_KIT_CRYPTO_ENABLE + 0))
+/* Clock jitter conditioned with the kernel's SHA-256. */
 #include <arch/msp430/tiku_trng_arch.h>
 #else
 #undef TIKU_TRNG_HAVE

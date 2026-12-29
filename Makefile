@@ -4118,11 +4118,6 @@ SRCS   += $(wildcard tikukits/crypto/x25519/*.c)
 SRCS   += $(wildcard tikukits/crypto/p256/*.c)
 SRCS   += $(wildcard tikukits/crypto/p384/*.c)
 SRCS   += $(wildcard tikukits/crypto/rsa/*.c)
-# MSP430 has no hardware TRNG: its SHA-256-conditioned software entropy
-# source lives in the arch layer and is only linkable with the crypto kit.
-ifeq ($(TIKU_PLATFORM),msp430)
-SRCS   += arch/msp430/tiku_trng_arch.c
-endif
 SRCS   += $(wildcard tikukits/net/tls/x509/*.c)
 # HAS_TLS=1 adds the TLS clients (PSK, TLS 1.3, TLS 1.2).  They need
 # TIKU_KITS_CRYPTO_TLS_RNG_FILL, which tiku_kits_crypto_tls_config.h maps to
@@ -4443,6 +4438,13 @@ endif
 # lists one of them, a driver's build.mk included, needs it too.
 ifneq (,$(filter tikukits/crypto/%,$(SRCS)))
 SRCS += $(KCRYPTO_SRCS)
+endif
+# MSP430 has no hardware TRNG: its software entropy source hashes with
+# kernel/crypto.
+ifeq ($(TIKU_PLATFORM),msp430)
+ifneq (,$(filter 1,$(TIKU_CRYPTO_ENABLE) $(TIKU_KIT_CRYPTO_ENABLE)))
+SRCS += arch/msp430/tiku_trng_arch.c
+endif
 endif
 
 # $(sort) also removes duplicates.  Some files are added by two blocks
