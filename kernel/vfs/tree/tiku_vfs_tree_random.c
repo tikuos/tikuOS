@@ -5,20 +5,27 @@
  *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
  *
- * tiku_vfs_tree_random.c - Expose hardware entropy through VFS character nodes.
+ * tiku_vfs_tree_random.c - Random bytes through VFS character nodes.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
 #include "tiku_vfs_tree_random.h"
 #include <stdio.h>
-#ifdef TIKU_VFS_TRNG_HEADER
+#if TIKU_VFS_HAS_RANDOM
+#if (TIKU_CRYPTO_ENABLE + 0)
+#include <kernel/crypto/tiku_crypto.h>
+#define RANDOM_FILL(p, n)  (tiku_crypto_random((p), (n)) == TIKU_CRYPTO_OK)
+#else
 #include TIKU_VFS_TRNG_HEADER
+#define RANDOM_FILL(p, n)                                                  \
+    (tiku_trng_arch_read_bytes((uint8_t *)(p), (n)) == TIKU_TRNG_OK)
+#endif
 
 int tiku_vfs_random_text(char *buf, size_t max)
 {
     uint32_t word;
 
-    if (tiku_trng_arch_read_u32(&word) != TIKU_TRNG_OK) return TIKU_VFS_EIO;
+    if (!RANDOM_FILL(&word, sizeof word)) return TIKU_VFS_EIO;
     return snprintf(buf, max, "%08lx\n", (unsigned long)word);
 }
 
@@ -29,8 +36,7 @@ static int random_bytes(uint32_t offset, char *buf, size_t max, uint32_t *total)
 
     if (total != NULL) *total = 0;
     if (offset != 0) return 0;
-    if (tiku_trng_arch_read_bytes((uint8_t *)buf, n) != TIKU_TRNG_OK)
-        return TIKU_VFS_EIO;
+    if (!RANDOM_FILL(buf, n)) return TIKU_VFS_EIO;
     if (total != NULL) *total = (uint32_t)n;
     return (int)n;
 }

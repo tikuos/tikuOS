@@ -91,6 +91,22 @@ int tiku_crypto_hash_update(tiku_crypto_hash_t *h, const void *msg,
 int tiku_crypto_hash_final(tiku_crypto_hash_t *h, uint8_t *digest);
 
 /*---------------------------------------------------------------------------*/
+/* RANDOM NUMBERS                                                            */
+/*---------------------------------------------------------------------------*/
+
+/**
+ * @brief Fill @p out with @p len random bytes fit for keys and nonces.
+ *
+ * A generator (NIST SP 800-90A CTR_DRBG, AES-256) seeded from the chip's
+ * entropy source and seeded again every hour or 4096 generations; without a
+ * usable engine, the entropy source itself.
+ *
+ * @return TIKU_CRYPTO_OK; else an error with @p out zeroed, and nothing in it
+ *         to be used
+ */
+int tiku_crypto_random(void *out, size_t len);
+
+/*---------------------------------------------------------------------------*/
 /* KEYS                                                                      */
 /*---------------------------------------------------------------------------*/
 

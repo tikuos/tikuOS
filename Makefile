@@ -2708,7 +2708,7 @@ SRCS += hal/tiku_cpu.c
 endif
 SRCS += kernel/cpu/tiku_cpu_settings.c
 # TIKU_CRYPTO_ENABLE=1 builds the crypto service, kernel/crypto with
-# /sys/crypto, over the chip's engine.  Default on for apollo510, whose
+# /sys/crypto and /dev/random, over the chip's engine.  Default on for apollo510, whose
 # CryptoCell-312 is the one engine under the service; refused on other parts.
 TIKU_CRYPTO_ENABLE ?= $(if $(filter apollo510,$(MCU)),1,0)
 ifeq ($(TIKU_CRYPTO_ENABLE),1)
@@ -2716,7 +2716,9 @@ ifneq ($(MCU),apollo510)
 $(error TIKU_CRYPTO_ENABLE=1 requires MCU=apollo510; currently MCU=$(MCU))
 endif
 SRCS += kernel/crypto/tiku_crypto.c
+SRCS += kernel/crypto/tiku_crypto_random.c
 SRCS += kernel/vfs/tree/tiku_vfs_tree_crypto.c
+SRCS += kernel/vfs/tree/tiku_vfs_tree_random.c   # /dev/random, /dev/urandom
 CFLAGS += -DTIKU_CRYPTO_ENABLE=1
 endif
 # Portable u8 vector kernels: Helium (MVE) code when the -mcpu has it

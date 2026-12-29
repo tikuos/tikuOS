@@ -31,9 +31,7 @@
 #include <interfaces/bus/tiku_i2c_bus.h>
 #include <interfaces/bus/tiku_spi_bus.h>
 #include <stdio.h>
-#ifdef TIKU_VFS_TRNG_HEADER
 #include "tiku_vfs_tree_random.h"
-#endif
 
 /*---------------------------------------------------------------------------*/
 /* LED STATE                                                                 */
@@ -555,7 +553,7 @@ static const tiku_vfs_node_t dev_children[] = {
     { "console",  TIKU_VFS_FILE, console_read, console_write, NULL, 0,
       &desc_console },
     { "null",     TIKU_VFS_FILE, devnull_read, devnull_write, NULL, 0 },
-#ifdef TIKU_VFS_TRNG_HEADER
+#if TIKU_VFS_HAS_RANDOM
     TIKU_VFS_RANDOM_NODE("random"),
     TIKU_VFS_RANDOM_NODE("urandom"),
 #endif
