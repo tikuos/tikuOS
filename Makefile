@@ -2707,15 +2707,12 @@ else
 SRCS += hal/tiku_cpu.c
 endif
 SRCS += kernel/cpu/tiku_cpu_settings.c
-# TIKU_CRYPTO_ENABLE=1 builds the crypto service, kernel/crypto with
-# /sys/crypto and /dev/random, over the chip's engine.  Default on for apollo510, whose
-# CryptoCell-312 is the one engine under the service; refused on other parts.
+# TIKU_CRYPTO_ENABLE=1 builds the crypto service for programs: kernel/crypto
+# with /sys/crypto, /dev/random and /dev/urandom.  It runs in software except
+# on apollo510, where the CryptoCell-312 is under it and it is on by default.
 TIKU_CRYPTO_ENABLE ?= $(if $(filter apollo510,$(MCU)),1,0)
 ifeq ($(TIKU_CRYPTO_ENABLE),1)
-ifneq ($(MCU),apollo510)
-$(error TIKU_CRYPTO_ENABLE=1 requires MCU=apollo510; currently MCU=$(MCU))
-endif
-SRCS += kernel/crypto/tiku_crypto.c
+SRCS += kernel/crypto/tiku_crypto.c $(wildcard kernel/crypto/sw/*.c)
 SRCS += kernel/crypto/tiku_crypto_random.c
 SRCS += kernel/vfs/tree/tiku_vfs_tree_crypto.c
 SRCS += kernel/vfs/tree/tiku_vfs_tree_random.c   # /dev/random, /dev/urandom
@@ -4436,6 +4433,12 @@ SRCS += $(wildcard third_party/renesas-rsip/*.c)
 $(BUILD_DIR)/third_party/renesas-rsip/%.o: CFLAGS += -include arch/ra8p1/tiku_rsip_wait.h -mgeneral-regs-only
 $(BUILD_DIR)/arch/ra8p1/tiku_trng_arch.o: CFLAGS += -mgeneral-regs-only
 endif
+# The crypto kit's hashes, AES, GCM and CCM are names for kernel/crypto, so a
+# build that lists one of them, a driver's build.mk included, needs it too.
+ifneq (,$(filter $(addprefix tikukits/crypto/,sha1/% sha256/% aes128/% gcm/% ccm/%),$(SRCS)))
+SRCS += kernel/crypto/tiku_crypto.c $(wildcard kernel/crypto/sw/*.c)
+endif
+
 # $(sort) also removes duplicates.  Some files are added by two blocks
 # (tikukits/crypto/p256 by the Nordic block for the stack's software
 # pairing and by the crypto kit; tiku_i2c_arch.c twice on RA8P1), and an

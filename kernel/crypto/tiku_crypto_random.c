@@ -8,14 +8,14 @@
  * tiku_crypto_random.c - random bytes: CTR_DRBG over the entropy source.
  *
  * NIST SP 800-90A CTR_DRBG with AES-256 and the derivation function, seeded
- * from the port's entropy source.  Without a usable engine the bytes come
- * from the source itself.
+ * from the port's entropy source, over the crypto service's AES.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
 
 #include "tiku_crypto.h"
 #include "tiku.h"
+#include "sw/tiku_crypto_sw.h"          /* tiku_crypto_sw_wipe() */
 #include <hal/tiku_trng_hal.h>
 #include <kernel/timers/tiku_clock.h>
 #include <string.h>
@@ -52,15 +52,7 @@ static uint8_t  r_seeded;
 static uint32_t r_calls;            /* generations since the seed           */
 static tiku_clock_time_t r_seeded_at;
 
-/** @brief Zero @p len bytes with stores the compiler keeps. */
-static void wipe(void *p, size_t len)
-{
-    volatile uint8_t *b = p;
-
-    while (len-- != 0u) {
-        *b++ = 0u;
-    }
-}
+#define wipe(p, len)  tiku_crypto_sw_wipe((p), (len))
 
 /** @brief XOR the generator's next @p len bytes into @p out. */
 static int stream(void *out, size_t len)
@@ -158,9 +150,14 @@ static int reseed(void)
     return rc;
 }
 
-/** @brief Fill @p out from the generator, which then forgets how: the key
- *         changes after each generation. */
-static int generate(uint8_t *out, size_t len)
+/**
+ * @brief Fill @p out from the generator, which then forgets how: the key
+ *        changes after each generation.
+ *
+ * A generator with one good seed goes on when a later seed fails, and asks
+ * for it again at the next generation.
+ */
+static int generate_once(uint8_t *out, size_t len)
 {
     uint8_t none[SEED_LEN];
     int rc = TIKU_CRYPTO_OK;
@@ -169,6 +166,9 @@ static int generate(uint8_t *out, size_t len)
         (tiku_clock_time_t)(tiku_clock_time() - r_seeded_at) >=
             (tiku_clock_time_t)(RESEED_SECONDS * TIKU_CLOCK_SECOND)) {
         rc = reseed();
+        if (r_seeded) {
+            rc = TIKU_CRYPTO_OK;
+        }
     }
     if (rc == TIKU_CRYPTO_OK) {
         memset(out, 0, len);
@@ -182,11 +182,20 @@ static int generate(uint8_t *out, size_t len)
     return rc;
 }
 
+/** @brief generate_once(), again after an error: an engine that lost the
+ *         bytes has a check to pass before it gets the second try. */
+static int generate(uint8_t *out, size_t len)
+{
+    int rc = generate_once(out, len);
+
+    return rc == TIKU_CRYPTO_OK ? rc : generate_once(out, len);
+}
+
 int tiku_crypto_random(void *out, size_t len)
 {
     uint8_t *p = out;
     size_t n;
-    int rc = TIKU_CRYPTO_OK;
+    int rc = TIKU_CRYPTO_OK, held;
 
     if (out == NULL && len != 0u) {
         return TIKU_CRYPTO_ERR_PARAM;
@@ -203,28 +212,25 @@ int tiku_crypto_random(void *out, size_t len)
     p += n;
     len -= n;
     if (len != 0u) {
-        rc = tiku_crypto_hold();
-        if (rc == TIKU_CRYPTO_OK) {
-            /* One generation gives at most 64 KB. */
-            for (; len >= POOL_LEN && rc == TIKU_CRYPTO_OK; len -= n, p += n) {
-                n = len < 0x10000u ? len : 0x10000u;
-                rc = generate(p, n);
+        held = tiku_crypto_hold() == TIKU_CRYPTO_OK;
+        /* One generation gives at most 64 KB. */
+        for (; len >= POOL_LEN && rc == TIKU_CRYPTO_OK; len -= n, p += n) {
+            n = len < 0x10000u ? len : 0x10000u;
+            rc = generate(p, n);
+        }
+        if (len != 0u && rc == TIKU_CRYPTO_OK) {
+            rc = generate(r_pool, POOL_LEN);
+            if (rc == TIKU_CRYPTO_OK) {
+                memcpy(p, r_pool, len);
+                wipe(r_pool, len);
+                r_left = (uint8_t)(POOL_LEN - len);
             }
-            if (len != 0u && rc == TIKU_CRYPTO_OK) {
-                rc = generate(r_pool, POOL_LEN);
-                if (rc == TIKU_CRYPTO_OK) {
-                    memcpy(p, r_pool, len);
-                    wipe(r_pool, len);
-                    r_left = (uint8_t)(POOL_LEN - len);
-                }
-            }
+        }
+        if (held) {
             tiku_crypto_release();
         }
         if (rc != TIKU_CRYPTO_OK) {
-            /* No engine: the generator starts over when there is one. */
-            r_seeded = 0u;
-            rc = tiku_trng_arch_read_bytes(p, len) == TIKU_TRNG_OK
-                     ? TIKU_CRYPTO_OK : TIKU_CRYPTO_ERR_ENGINE;
+            r_seeded = 0u;               /* a step cut short: start over */
         }
     }
     RANDOM_UNLOCK();

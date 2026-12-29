@@ -21,7 +21,7 @@
 #include "tiku_vfs_tree_sys.h"
 #include <errno.h>
 #include <hal/tiku_crypto_hal.h>   /* /sys/crypto mode + counters */
-#if TIKU_CRYPTO_ENGINE
+#if (TIKU_CRYPTO_ENABLE + 0)
 #include "tiku_vfs_tree_crypto.h"
 #endif
 #if (TIKU_HAS_BLE_ADV + 0)
@@ -2190,11 +2190,11 @@ static const tiku_vfs_node_t sys_children[] = {
     { "vfs",      TIKU_VFS_DIR,  NULL, NULL,
       tiku_vfs_tree_vfs_children,      TIKU_VFS_TREE_VFS_NCHILD },
     { "sched",    TIKU_VFS_DIR,  NULL, NULL, sys_sched_children, 1 },
-#if TIKU_CRYPTO_ENGINE
+#if TIKU_CRYPTO_HW
+    { "crypto",   TIKU_VFS_DIR,  NULL, NULL, sys_crypto_children, 3 },
+#elif (TIKU_CRYPTO_ENABLE + 0)
     { "crypto",   TIKU_VFS_DIR,  NULL, NULL,
       tiku_vfs_tree_crypto_children,   TIKU_VFS_TREE_CRYPTO_NCHILD },
-#elif TIKU_CRYPTO_HW
-    { "crypto",   TIKU_VFS_DIR,  NULL, NULL, sys_crypto_children, 3 },
 #endif
 #if (TIKU_HAS_BLE_ADV + 0) || (TIKU_HAS_154_LISTEN + 0)
     { "radio",    TIKU_VFS_DIR,  NULL, NULL, sys_radio_children,

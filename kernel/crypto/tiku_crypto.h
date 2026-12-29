@@ -5,9 +5,10 @@
  *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
  *
- * tiku_crypto.h - cryptography on the chip's own engine.
+ * tiku_crypto.h - cryptography, on the chip's engine or in software.
  *
- * Calls are synchronous and run from a process or a worker, never from an
+ * Each operation runs on the engine where the chip has one and it costs less
+ * energy.  Calls are synchronous, from a process or a worker, never from an
  * ISR.  The caller owns every buffer and context.
  *
  * SPDX-License-Identifier: Apache-2.0
@@ -25,8 +26,8 @@
 
 #define TIKU_CRYPTO_OK               0
 #define TIKU_CRYPTO_ERR_PARAM       -1  /**< bad argument                    */
-#define TIKU_CRYPTO_ERR_UNSUPPORTED -2  /**< no engine runs this operation   */
-#define TIKU_CRYPTO_ERR_ENGINE      -3  /**< the engine failed; no result    */
+#define TIKU_CRYPTO_ERR_UNSUPPORTED -2  /**< there is no engine to hold      */
+#define TIKU_CRYPTO_ERR_ENGINE      -3  /**< the engine lost the message     */
 #define TIKU_CRYPTO_ERR_AUTH        -4  /**< the tag does not match          */
 
 /*---------------------------------------------------------------------------*/
@@ -55,7 +56,7 @@ typedef struct {
     uint32_t state[8];               /**< chaining value                    */
     uint8_t  block[TIKU_CRYPTO_HASH_BLOCK]; /**< bytes short of a block     */
     uint8_t  alg;                    /**< tiku_crypto_hash_alg_t            */
-    int8_t   rc;                     /**< first error, returned by final    */
+    uint8_t  open;                   /**< 1 from init to final              */
 } tiku_crypto_hash_t;
 
 /** @brief Digest length of @p alg in bytes; 0 for an unknown algorithm. */
@@ -65,28 +66,28 @@ size_t tiku_crypto_hash_size(tiku_crypto_hash_alg_t alg);
  * @brief Hash one message.
  *
  * @param digest  tiku_crypto_hash_size(@p alg) bytes
- * @return TIKU_CRYPTO_OK or an error, with @p digest unchanged
+ * @return TIKU_CRYPTO_OK or TIKU_CRYPTO_ERR_PARAM, with @p digest unchanged
  */
 int tiku_crypto_hash(tiku_crypto_hash_alg_t alg, const void *msg, size_t len,
                      uint8_t *digest);
 
-/** @brief Start a hash.  @return TIKU_CRYPTO_OK or an error */
+/** @brief Start a hash.  @return TIKU_CRYPTO_OK or TIKU_CRYPTO_ERR_PARAM */
 int tiku_crypto_hash_init(tiku_crypto_hash_t *h, tiku_crypto_hash_alg_t alg);
 
 /**
  * @brief Add @p len bytes to a hash.
  *
- * A call that completes a block powers the engine: bracket a run of short
- * updates with tiku_crypto_hold() and tiku_crypto_release().
+ * Short updates run in software unless tiku_crypto_hold() keeps the engine
+ * powered across them.
  *
- * @return TIKU_CRYPTO_OK or an error, which the hash keeps
+ * @return TIKU_CRYPTO_OK; TIKU_CRYPTO_ERR_PARAM, also for a hash that ended
  */
 int tiku_crypto_hash_update(tiku_crypto_hash_t *h, const void *msg,
                             size_t len);
 
 /**
  * @brief End a hash and wipe @p h.
- * @return TIKU_CRYPTO_OK; else the hash's first error, @p digest unchanged
+ * @return TIKU_CRYPTO_OK or TIKU_CRYPTO_ERR_PARAM, with @p digest unchanged
  */
 int tiku_crypto_hash_final(tiku_crypto_hash_t *h, uint8_t *digest);
 
@@ -98,8 +99,7 @@ int tiku_crypto_hash_final(tiku_crypto_hash_t *h, uint8_t *digest);
  * @brief Fill @p out with @p len random bytes fit for keys and nonces.
  *
  * A generator (NIST SP 800-90A CTR_DRBG, AES-256) seeded from the chip's
- * entropy source and seeded again every hour or 4096 generations; without a
- * usable engine, the entropy source itself.
+ * entropy source and seeded again every hour or 4096 generations.
  *
  * @return TIKU_CRYPTO_OK; else an error with @p out zeroed, and nothing in it
  *         to be used
@@ -140,8 +140,8 @@ typedef enum {
  * @param iv   CBC's initialisation vector or CTR's first counter block;
  *             NULL for ECB
  * @param out  @p len bytes; @p in itself, or memory apart from it
- * @return TIKU_CRYPTO_OK or an error; after TIKU_CRYPTO_ERR_ENGINE @p out is
- *         zeroed and @p iv unchanged
+ * @return TIKU_CRYPTO_OK; TIKU_CRYPTO_ERR_PARAM; or, for a message in place
+ *         that the engine lost, TIKU_CRYPTO_ERR_ENGINE with @p out zeroed
  */
 int tiku_crypto_cipher(tiku_crypto_cipher_alg_t alg, int decrypt,
                        const tiku_crypto_key_t *key, uint8_t *iv,
@@ -169,8 +169,9 @@ typedef struct {
 
 /**
  * @brief Encrypt a message and make its tag.
- * @return TIKU_CRYPTO_OK or an error, with the output and the tag zeroed
- *         after TIKU_CRYPTO_ERR_ENGINE
+ * @return TIKU_CRYPTO_OK; TIKU_CRYPTO_ERR_PARAM; or, for a message in place
+ *         that the engine lost, TIKU_CRYPTO_ERR_ENGINE with the output and
+ *         the tag zeroed
  */
 int tiku_crypto_aead_seal(tiku_crypto_aead_alg_t alg,
                           const tiku_crypto_key_t *key,
@@ -179,8 +180,8 @@ int tiku_crypto_aead_seal(tiku_crypto_aead_alg_t alg,
 
 /**
  * @brief Check a message's tag and decrypt it.
- * @return TIKU_CRYPTO_OK; TIKU_CRYPTO_ERR_AUTH or _ENGINE with the output
- *         zeroed; another error
+ * @return TIKU_CRYPTO_OK; TIKU_CRYPTO_ERR_PARAM; TIKU_CRYPTO_ERR_AUTH, or
+ *         _ENGINE as for a seal, with the output zeroed
  */
 int tiku_crypto_aead_open(tiku_crypto_aead_alg_t alg,
                           const tiku_crypto_key_t *key,
@@ -204,29 +205,6 @@ int tiku_crypto_hold(void);
 
 /** @brief End one tiku_crypto_hold(). */
 void tiku_crypto_release(void);
-
-/*---------------------------------------------------------------------------*/
-/* FOR SOFTWARE IMPLEMENTATIONS                                              */
-/*---------------------------------------------------------------------------*/
-
-/**
- * @brief 1 when @p bytes of hashing cost less on the engine than in
- *        software: the engine is held, or @p bytes covers its power-up.
- */
-int tiku_crypto_hash_pays(size_t bytes);
-
-/**
- * @brief Offer whole blocks of a software hash to the engine.
- *
- * The caller compresses the blocks itself on any error.  Each such call
- * counts as software in tiku_crypto_stats().
- *
- * @param state  Chaining value, native-endian words; unchanged on an error
- * @return TIKU_CRYPTO_OK; TIKU_CRYPTO_ERR_UNSUPPORTED when
- *         tiku_crypto_hash_pays() is 0; TIKU_CRYPTO_ERR_ENGINE
- */
-int tiku_crypto_hash_blocks(tiku_crypto_hash_alg_t alg, uint32_t state[8],
-                            const void *data, size_t blocks);
 
 /*---------------------------------------------------------------------------*/
 /* STATUS                                                                    */
@@ -256,7 +234,8 @@ void tiku_crypto_mode_set(tiku_crypto_mode_t mode);
 /** @brief Copy the counts to @p out. */
 void tiku_crypto_stats(tiku_crypto_stats_t *out);
 
-/** @brief The engine's name, or "none" once it failed its check. */
+/** @brief The engine's name; "none" without one, or once it failed its
+ *         check. */
 const char *tiku_crypto_engine_name(void);
 
 #endif /* TIKU_CRYPTO_H_ */

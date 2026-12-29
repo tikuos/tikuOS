@@ -24,10 +24,12 @@
  * @brief Shortest message, in bytes, that costs less on an engine that is
  *        off than in software.
  *
- * On the TikuComputer-Apollo a SHA-256 of 256 bytes takes 2.8 uJ either way
- * and one of 4096 bytes 34.4 uJ in software and 6.1 uJ on the engine (96 MHz,
- * 5 V input).
+ * Measured on the TikuComputer-Apollo at 96 MHz and 5 V, software against
+ * engine: SHA-256 of 256 bytes 3.1 and 2.8 uJ, ECB of 32 bytes 1.8 and
+ * 2.0 uJ and of 64 bytes 2.9 and 2.0 uJ, GCM of 16 bytes 4.1 and 2.5 uJ.
  */
 #define TIKU_CRYPTO_ARCH_HASH_MIN  256u
+#define TIKU_CRYPTO_ARCH_AES_MIN   48u     /**< ECB, CBC and CTR */
+#define TIKU_CRYPTO_ARCH_AEAD_MIN  1u      /**< GCM and CCM      */
 
 #endif /* TIKU_AMBIQ_CRYPTO_ARCH_H_ */

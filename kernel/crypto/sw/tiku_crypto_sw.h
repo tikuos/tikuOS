@@ -1,0 +1,65 @@
+/*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
+ * Authors: Ambuj Varshney <ambuj@tiku-os.org>
+ *
+ * tiku_crypto_sw.h - the crypto service's operations in software.
+ *
+ * Each call takes what its namesake in hal/tiku_crypto_engine.h takes and
+ * gives the same bytes; none can fail.  Programs call tiku_crypto.h.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#ifndef TIKU_CRYPTO_SW_H_
+#define TIKU_CRYPTO_SW_H_
+
+#include <hal/tiku_crypto_engine.h>
+
+/** @brief tiku_crypto_arch_hash_blocks() in software. */
+void tiku_crypto_sw_hash_blocks(tiku_crypto_arch_hash_t alg, uint32_t state[8],
+                                const void *data, size_t blocks);
+
+/** @brief An expanded AES key. */
+typedef struct {
+    uint8_t rk[240];                 /**< rounds + 1 blocks of 16 bytes     */
+    uint8_t rounds;                  /**< 10, 12 or 14                      */
+} tiku_crypto_sw_aes_t;
+
+/** @brief Expand a key of @p len 16, 24 or 32 bytes. */
+void tiku_crypto_sw_aes_key(tiku_crypto_sw_aes_t *aes, const uint8_t *key,
+                            size_t len);
+
+/** @brief Encrypt one block; @p out may be @p in. */
+void tiku_crypto_sw_aes_encrypt(const tiku_crypto_sw_aes_t *aes,
+                                const uint8_t in[16], uint8_t out[16]);
+
+/** @brief Decrypt one block; @p out may be @p in. */
+void tiku_crypto_sw_aes_decrypt(const tiku_crypto_sw_aes_t *aes,
+                                const uint8_t in[16], uint8_t out[16]);
+
+/** @brief tiku_crypto_arch_cipher() in software. */
+void tiku_crypto_sw_cipher(tiku_crypto_arch_cipher_t alg, int decrypt,
+                           const uint8_t *key, size_t key_len,
+                           uint8_t iv[16], const void *in, void *out,
+                           size_t len);
+
+/** @brief tiku_crypto_arch_gcm() in software. */
+void tiku_crypto_sw_gcm(int decrypt, const uint8_t *key, size_t key_len,
+                        const uint8_t j0[16], const uint8_t lengths[16],
+                        const void *aad, size_t aad_len, const void *in,
+                        void *out, size_t len, uint8_t tag[16]);
+
+/** @brief tiku_crypto_arch_ccm() in software. */
+void tiku_crypto_sw_ccm(int decrypt, const uint8_t *key, size_t key_len,
+                        const uint8_t b0[16], const uint8_t a0[16],
+                        const uint8_t *first, size_t first_len,
+                        const void *aad, size_t aad_len, const void *in,
+                        void *out, size_t len, uint8_t tag[16]);
+
+/** @brief Zero @p len bytes with stores the compiler keeps. */
+void tiku_crypto_sw_wipe(void *p, size_t len);
+
+#endif /* TIKU_CRYPTO_SW_H_ */

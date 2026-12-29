@@ -253,6 +253,10 @@ S31_SRCS += hal/tiku_cpu_cores.c arch/esp32s31/tiku_cpu_cores_arch.c
 else ifneq ($(TIKU_CPU_CORES),1)
 $(error TIKU_CPU_CORES must be 1 or 2 on the ESP32-S31)
 endif
+# The crypto kit's hashes and AES are names for kernel/crypto.
+ifneq (,$(filter tikukits/crypto/%,$(S31_SRCS)))
+S31_SRCS += kernel/crypto/tiku_crypto.c $(wildcard kernel/crypto/sw/*.c)
+endif
 S31_SRCS := $(sort $(S31_SRCS))
 S31_ASM := arch/esp32s31/tiku_crt_arch.S
 S31_OBJS := $(patsubst %.c,$(S31_DIR)/%.o,$(S31_SRCS)) \
