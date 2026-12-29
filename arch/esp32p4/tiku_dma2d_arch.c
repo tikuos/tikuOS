@@ -224,14 +224,9 @@ void tiku_p4_dma2d_desc_block(tiku_p4_dma2d_desc_t *d,
 TIKU_P4_XIP_TEXT
 int tiku_p4_dma2d_claim(void)
 {
-    uint32_t state = TIKU_P4_IRQ_SAVE();
-
-    if (d2d_busy) {
-        TIKU_P4_IRQ_RESTORE(state);
+    if (__atomic_exchange_n(&d2d_busy, 1u, __ATOMIC_ACQUIRE)) {
         return TIKU_P4_DMA2D_ERR_BUSY;
     }
-    d2d_busy = 1u;
-    TIKU_P4_IRQ_RESTORE(state);
     if (!d2d_ready) {
         tiku_p4_dma2d_reset_claimed();
     }
@@ -240,7 +235,7 @@ int tiku_p4_dma2d_claim(void)
 
 void tiku_p4_dma2d_unclaim(void)
 {
-    d2d_busy = 0u;
+    __atomic_store_n(&d2d_busy, 0u, __ATOMIC_RELEASE);
 }
 
 TIKU_P4_XIP_TEXT

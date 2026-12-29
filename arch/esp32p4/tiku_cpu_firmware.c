@@ -176,6 +176,26 @@ static void cache_sync(uint32_t map, uint32_t start, uint32_t size, uint32_t op)
 }
 #define DCACHE_SYNC_CHUNK 32768u
 
+#if TIKU_CPU_CORES > 1
+static uint8_t cache_lock;
+
+/** @brief Take the cache's one set of command registers from the other core;
+ *         the caller has its interrupts off. */
+static void cache_acquire(void)
+{
+    while (__atomic_exchange_n(&cache_lock, 1u, __ATOMIC_ACQUIRE)) { }
+}
+
+/** @brief Let the other core have the command registers. */
+static void cache_release(void)
+{
+    __atomic_store_n(&cache_lock, 0u, __ATOMIC_RELEASE);
+}
+#else
+#define cache_acquire() ((void)0)
+#define cache_release() ((void)0)
+#endif
+
 /** @brief Synchronize aligned PSRAM or HP SRAM lines without losing adjacent
  *         dirty bytes; HP SRAM has only the L1 in front of it. */
 static void dcache_sync(const void *address, unsigned long length, int invalidate)
@@ -197,6 +217,7 @@ static void dcache_sync(const void *address, unsigned long length, int invalidat
         uintptr_t span = end - start;
         if (chunked && span > DCACHE_SYNC_CHUNK) span = DCACHE_SYNC_CHUNK;
         state = TIKU_P4_IRQ_SAVE();
+        cache_acquire();
         TIKU_P4_CACHE_FENCE();
         /* P4 writeback commands run twice to drain the writeback buffer. */
         cache_sync(0x10u, (uint32_t)start, (uint32_t)span, 4u);
@@ -209,6 +230,7 @@ static void dcache_sync(const void *address, unsigned long length, int invalidat
             cache_sync(psram ? 0x30u : 0x10u, (uint32_t)start, (uint32_t)span, 1u);
         }
         TIKU_P4_CACHE_FENCE();
+        cache_release();
         TIKU_P4_IRQ_RESTORE(state);
         start += span;
     }
@@ -233,11 +255,13 @@ void tiku_cpu_dcache_invalidate(const void *address, unsigned long length)
 void tiku_cpu_icache_invalidate(void)
 {
     uint32_t state = TIKU_P4_IRQ_SAVE();
+    cache_acquire();
 #if TIKU_CPU_CORES > 1
     cache_sync(3u, 0, 0, 1u);
 #else
     cache_sync(1u, 0, 0, 1u);
 #endif
+    cache_release();
     TIKU_P4_ICACHE_FENCE();
     TIKU_P4_IRQ_RESTORE(state);
 }

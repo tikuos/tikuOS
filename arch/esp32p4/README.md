@@ -502,6 +502,8 @@ RGB blocks through the 2D-DMA. Revision 1.3 uses 16 by 16 and 18 by 18.
 An owner can expire its outstanding scaler request with
 `tiku_p4_ppa_srm_expire()`. The driver stops the transfer, resets the
 claimed DMA engine and delivers the timeout before the owner reuses either buffer.
+`tiku_p4_dma2d_claim()` gives the engine to one caller on either core, and the
+cores take turns at the cache's command registers.
 A blend input may be a 1-byte picture of indices into a 256-entry ARGB8888
 table loaded with `tiku_p4_ppa_lut()`, and `tiku_p4_ppa_blend_keyed()`
 decides each pixel by colour keys first. A VGA fill takes 1.7 ms, doubling
