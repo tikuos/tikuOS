@@ -28,25 +28,8 @@
 #include <tikukits/crypto/p256/tiku_kits_crypto_p256.h>
 #include <tikukits/crypto/sha256/tiku_kits_crypto_sha256.h>
 
-#if defined(PLATFORM_NORDIC)
-#include <arch/nordic/tiku_trng_arch.h>
-#elif defined(PLATFORM_ESP32C5)
-#include <arch/esp32c5/tiku_trng_arch.h>
-#elif defined(PLATFORM_ESP32C61)
-#include <arch/esp32c61/tiku_trng_arch.h>
-#elif defined(PLATFORM_ESP32C6)
-#include <arch/esp32c6/tiku_trng_arch.h>
-#elif defined(PLATFORM_ESP32P4)
-#include <arch/esp32p4/tiku_trng_arch.h>
-#elif defined(PLATFORM_AMBIQ)
-#include <arch/ambiq/tiku_trng_arch.h>
-#elif defined(PLATFORM_RP2350)
-#include <arch/arm-rp2350/tiku_trng_arch.h>
-#elif defined(PLATFORM_STM32N6)
-#include <arch/stm32n6/tiku_trng_arch.h>
-#elif defined(PLATFORM_RA8P1)
-#include <arch/ra8p1/tiku_trng_arch.h>
-#else
+#include <hal/tiku_trng_hal.h>
+#if !TIKU_TRNG_HAVE
 #error "TIKU_MCP_TLS_ENABLE needs a TRNG: this port has none"
 #endif
 
@@ -161,31 +144,25 @@ drbg_update(const uint8_t *pd, uint16_t n)
     memset(m, 0, sizeof m);
 }
 
-void
+int
 tiku_mcp_tls_seed(void)
 {
     uint8_t seed[SEED_BYTES];
-    unsigned i;
 
     if (drbg_ready && drbg_outputs < TIKU_MCP_TLS_RESEED) {
-        return;
+        return 0;
     }
-    if (!drbg_ready) {
-        memset(drbg_K, 0x00, sizeof drbg_K);
-        memset(drbg_V, 0x01, sizeof drbg_V);
-        drbg_ready = 1u;
-    }
-    if (tiku_trng_arch_read_bytes(seed, sizeof seed) != TIKU_TRNG_OK) {
-        /* The state still moves; the next seed call tries the TRNG again. */
-        for (i = 0; i < sizeof seed; i++) {
-            seed[i] ^= (uint8_t)(tiku_clock_time() >> ((i & 3u) * 8u));
+    if (tiku_trng_arch_read_bytes(seed, sizeof seed) == TIKU_TRNG_OK) {
+        if (!drbg_ready) {
+            memset(drbg_K, 0x00, sizeof drbg_K);
+            memset(drbg_V, 0x01, sizeof drbg_V);
         }
-        drbg_outputs = TIKU_MCP_TLS_RESEED;
-    } else {
+        drbg_update(seed, (uint16_t)sizeof seed);
+        drbg_ready = 1u;
         drbg_outputs = 0u;
     }
-    drbg_update(seed, (uint16_t)sizeof seed);
     memset(seed, 0, sizeof seed);
+    return drbg_ready ? 0 : -1;
 }
 
 void
@@ -193,9 +170,6 @@ tiku_mcp_tls_rng(uint8_t *buf, size_t len)
 {
     size_t off = 0u;
 
-    if (!drbg_ready) {
-        tiku_mcp_tls_seed();
-    }
     while (off < len) {
         size_t take = len - off < 32u ? len - off : 32u;
 

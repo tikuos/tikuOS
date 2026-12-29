@@ -36,14 +36,17 @@ void tiku_mcp_tls_init(void);
  */
 const tiku_kits_crypto_tls_server_cred_t *tiku_mcp_tls_cred(void);
 
-/** @brief Handshake randomness: HMAC-DRBG output, never a TRNG read. */
+/** @brief Handshake randomness: HMAC-DRBG output, never a TRNG read; only
+ *         once tiku_mcp_tls_seed() has returned 0. */
 void tiku_mcp_tls_rng(uint8_t *buf, size_t len);
 
 /**
  * @brief Seed the generator from the TRNG on first use and after
  *        TIKU_MCP_TLS_RESEED outputs; call where no handshake waits.
+ * @return 0 once the generator holds a seed from the TRNG, also when a later
+ *         reseed fails, which the next call tries again; -1 without one
  */
-void tiku_mcp_tls_seed(void);
+int tiku_mcp_tls_seed(void);
 
 /**
  * /sys/mcp/tls/key: reads set or none; "new" makes a key from the TRNG,

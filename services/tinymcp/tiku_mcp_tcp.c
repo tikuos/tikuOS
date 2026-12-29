@@ -276,6 +276,12 @@ accept_conn(tiku_kits_net_tcp_conn_t *c)
             why = "no certificate";
             return;
         }
+        if (tiku_mcp_tls_seed() != 0) {
+            tiku_kits_net_tcp_abort(c);
+            refused++;
+            why = "no random numbers";
+            return;
+        }
         http = tls = 1;
         need += sizeof(tls_mem_t);
     }
@@ -395,7 +401,7 @@ tiku_mcp_tcp_listen(uint16_t p, int kind)
     }
 #if TIKU_MCP_TLS_ENABLE
     if (kind == TIKU_MCP_TCP_HTTPS) {
-        tiku_mcp_tls_seed();       /* no client waits on the TRNG yet */
+        (void)tiku_mcp_tls_seed(); /* no client waits on the TRNG yet */
     }
 #endif
     *port = p;
@@ -741,7 +747,7 @@ tiku_mcp_tcp_pump(void)
 
 #if TIKU_MCP_TLS_ENABLE
     if (https_port != 0u && !handshaking()) {
-        tiku_mcp_tls_seed();
+        (void)tiku_mcp_tls_seed();
     }
     if (line_port == 0u && http_port == 0u && https_port == 0u) {
 #else

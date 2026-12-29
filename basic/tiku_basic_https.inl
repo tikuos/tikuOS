@@ -39,26 +39,8 @@ _Static_assert(TIKU_BASIC_HTTP_HOST_MAX + TIKU_BASIC_HTTP_PATH_MAX +
                "BASIC HTTP request buffer too small for its bounded inputs");
 
 
-#if defined(PLATFORM_RP2350)
-#include <arch/arm-rp2350/tiku_trng_arch.h>
-#elif defined(PLATFORM_AMBIQ)
-#include <arch/ambiq/tiku_trng_arch.h>
-#elif defined(PLATFORM_MSP430)
-#include <arch/msp430/tiku_trng_arch.h>
-#elif defined(PLATFORM_NORDIC)
-#include <arch/nordic/tiku_trng_arch.h>            /* CRACEN ring-osc TRNG */
-#elif defined(PLATFORM_STM32N6)
-#include <arch/stm32n6/tiku_trng_arch.h>
-#elif defined(PLATFORM_RA8P1)
-#include <arch/ra8p1/tiku_trng_arch.h>
-#elif defined(PLATFORM_ESP32C61)
-#include <arch/esp32c61/tiku_trng_arch.h>
-#endif
-
-#if defined(PLATFORM_RP2350) || defined(PLATFORM_AMBIQ) || \
-    defined(PLATFORM_MSP430) || defined(PLATFORM_NORDIC) || \
-    defined(PLATFORM_STM32N6) || defined(PLATFORM_RA8P1) || \
-    defined(PLATFORM_ESP32C61)
+#include <hal/tiku_trng_hal.h>
+#if TIKU_TRNG_HAVE
 #include <tikukits/crypto/hmac/tiku_kits_crypto_hmac.h>
 
 /*
@@ -72,7 +54,8 @@ _Static_assert(TIKU_BASIC_HTTP_HOST_MAX + TIKU_BASIC_HTTP_PATH_MAX +
  * basic_https_rng_prepare() therefore seeds the DRBG before the TCP connect,
  * when no server is waiting, and every ClientHello draws from the DRBG.  It
  * reseeds every DRBG_RESEED_INTERVAL generates, also before a connect, for
- * forward secrecy.
+ * forward secrecy.  Until the TRNG has given one seed there is no connection:
+ * a key made from anything else could be guessed.
  */
 #define DRBG_SEED_BYTES       48u     /* >=256-bit entropy + nonce margin */
 #define DRBG_RESEED_INTERVAL  4096u   /* generates between reseeds (rare) */
@@ -120,48 +103,52 @@ static void drbg_update(const uint8_t *pd, uint16_t pd_len)
  * @brief Gather a fresh seed from the TRNG and rekey the DRBG.
  *
  * The only place the TRNG is read; the raw entropy is wiped afterwards.
+ *
+ * @return 0; -1 on a TRNG fault, with the DRBG as it was
  */
-static void drbg_reseed(void)
+static int drbg_reseed(void)
 {
     uint8_t seed[DRBG_SEED_BYTES];
     size_t  i;
-    if (tiku_trng_arch_read_bytes(seed, sizeof seed) != TIKU_TRNG_OK) {
-        /* On a TRNG fault, mix the clock into the seed so the state still
-         * changes. */
-        for (i = 0; i < sizeof seed; i++)
-            seed[i] ^= (uint8_t)(tiku_clock_time() >> ((i & 3u) * 8u));
+    int     rc = -1;
+    if (tiku_trng_arch_read_bytes(seed, sizeof seed) == TIKU_TRNG_OK) {
+        drbg_update(seed, (uint16_t)sizeof seed);
+        drbg_reseed_ctr = 0u;
+        rc = 0;
     }
-    drbg_update(seed, (uint16_t)sizeof seed);
     for (i = 0; i < sizeof seed; i++) seed[i] = 0u;   /* wipe raw entropy */
-    drbg_reseed_ctr = 0u;
+    return rc;
 }
 
 /**
  * @brief Seed the DRBG on first use and reseed it when the interval is due.
+ * @return 0 once the DRBG holds a seed from the TRNG, also when a later
+ *         reseed fails, which the next call tries again; -1 without one
  * @note Call before opening the connection: it is slow the first time and at
  *       each reseed, and no server should be waiting then.
  */
-static void basic_https_rng_prepare(void)
+static int basic_https_rng_prepare(void)
 {
     if (!drbg_ready) {
         size_t i;
         for (i = 0; i < 32u; i++) { drbg_K[i] = 0x00u; drbg_V[i] = 0x01u; }
+        if (drbg_reseed() != 0) return -1;
         drbg_ready = 1u;
-        drbg_reseed();
     } else if (drbg_reseed_ctr >= DRBG_RESEED_INTERVAL) {
-        drbg_reseed();
+        (void)drbg_reseed();
     }
+    return 0;
 }
 
 /**
  * @brief TLS RNG callback: HMAC-DRBG generate.
  *
- * Never reads the TRNG, so it does not stall a live handshake.
+ * Never reads the TRNG, so it does not stall a live handshake; the fetch
+ * calls basic_https_rng_prepare() before it connects.
  */
 static void basic_https_rng(uint8_t *b, size_t n)
 {
     size_t off = 0u;
-    if (!drbg_ready) basic_https_rng_prepare();   /* seeds on a first call */
     while (off < n) {
         size_t take = (n - off < 32u) ? (n - off) : 32u;
         drbg_hmac(drbg_K, drbg_V, 32u, drbg_V);   /* V = HMAC(K, V) */
@@ -172,18 +159,14 @@ static void basic_https_rng(uint8_t *b, size_t n)
     drbg_reseed_ctr++;
 }
 #else
-/** @brief No TRNG on this build: nothing to seed. */
-static void basic_https_rng_prepare(void) { }
+/** @brief This build has no TRNG.  @return -1, so no fetch connects */
+static int basic_https_rng_prepare(void) { return -1; }
 
-/**
- * @brief TLS RNG for a build without a TRNG: clock-derived and weak, for
- *        development builds only.
- */
+/** @brief TLS RNG callback of a build without a TRNG; never called. */
 static void
 basic_https_rng(uint8_t *b, size_t n)
 {
-    size_t i;
-    for (i = 0; i < n; i++) b[i] = (uint8_t)(tiku_clock_time() >> (i & 7));
+    memset(b, 0, n);
 }
 #endif
 
@@ -461,7 +444,10 @@ basic_https_get(const char *method, const char *host, const char *path,
 
     /* Seed the TLS RNG (HMAC-DRBG) before opening the connection: the TRNG
      * gather is slow, and here no peer is waiting on the handshake. */
-    basic_https_rng_prepare();
+    if (basic_https_rng_prepare() != 0) {
+        basic_report(TIKU_BASIC_ERR_IO, "HTTPGET: no random numbers for keys");
+        return -1;
+    }
 
     /* TCP connect :443 */
     tcp = basic_https_open(ip, src_seq);
