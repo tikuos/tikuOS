@@ -22,6 +22,7 @@
 #include <tiku.h>
 #include "tiku_pdm_arch.h"
 #include "tiku_i2s_rx_arch.h"
+#include "tiku_i2s_bus_arch.h"
 #include "tiku_cpu_common.h"
 #include "tiku_dma_arch.h"
 #include "tiku_esp32p4_regs.h"
@@ -39,6 +40,7 @@
 #define RX_RESET        (1u << 0)
 #define RX_FIFO_RESET   (1u << 1)
 #define RX_START        (1u << 2)
+#define RX_SLAVE        (1u << 3)
 #define RX_UPDATE       (1u << 8)
 #define RX_MONO         (1u << 6)
 #define RX_MONO_FIRST   (1u << 9)
@@ -97,8 +99,6 @@
 #define MUX_FUN_IE      (1u << 9)
 #define MUX_PULLS       (3u << 7)
 #define IN_SEL_MATRIX   (1u << 7)
-#define SIG_MCLK_OUT    26u
-#define SIG_BCLK_OUT    29u
 #define SIG_WS_OUT      30u                          /* I2S0_I_WS_PAD_OUT */
 #define SIG_SD_IN       28u                          /* I2S0_I_SD_PAD_IN */
 
@@ -161,8 +161,7 @@ static uint32_t last_peak, last_rms;
 /* Output matrix signal, or -1 for the serial input. */
 static const struct { uint8_t pin; int signal; } pads[] = {
 #ifdef TIKU_BOARD_I2S_MCLK_PIN
-    {TIKU_BOARD_I2S_MCLK_PIN, SIG_MCLK_OUT}, {TIKU_BOARD_I2S_BCLK_PIN, SIG_BCLK_OUT},
-    {TIKU_BOARD_I2S_WS_PIN, SIG_WS_OUT}, {TIKU_BOARD_I2S_DIN_PIN, -1}
+    {TIKU_BOARD_I2S_DIN_PIN, -1}        /* the bus drives the clock pads */
 #else
     {TIKU_BOARD_PDM_CLK_PIN, SIG_WS_OUT}, {TIKU_BOARD_PDM_DATA_PIN, -1}
 #endif
@@ -240,7 +239,9 @@ static uint32_t set_clock(uint32_t mclk)
         y = best_a % z;
     }
     put_bits(CLK_RX, CLK_RX_EN | CLK_RX_SRC, CLK_RX_EN);
+#ifndef TIKU_BOARD_I2S_MCLK_PIN
     put_bits(CLK_MST, CLK_MST_SEL, 0u);
+#endif
     put_bits(CLK_RX_DIV_Z, CLK_RX_DIV_Z_MSK, z | (yn1 << 9));
     put_bits(CLK_RX_DIV_NXY, 0x03FFFFFFu, n | (x << 8) | (y << 17));
     return mclk;
@@ -406,6 +407,13 @@ static int capture_start(uint32_t rate_hz, uint32_t slot_mask)
         release_pads();
         return TIKU_P4_PDM_ERR_NOMEM;
     }
+#ifdef TIKU_BOARD_I2S_MCLK_PIN
+    if (tiku_p4_i2s_bus_open(rate_hz) != TIKU_P4_I2S_OK) {
+        (void)tiku_arena_destroy(&ring_arena);
+        release_pads();
+        return TIKU_P4_PDM_ERR_BUSY;
+    }
+#endif
     ring = (dma_desc_t *)ring_arena.buf;
     bufs = (uint8_t (*)[BUF_BYTES])(ring_arena.buf + BUFS * sizeof *ring);
     state = TIKU_P4_IRQ_SAVE();
@@ -421,19 +429,24 @@ static int capture_start(uint32_t rate_hz, uint32_t slot_mask)
         (void)tiku_arena_destroy(&ring_arena);
         release_pads();
         TIKU_P4_IRQ_RESTORE(state);
+#ifdef TIKU_BOARD_I2S_MCLK_PIN
+        tiku_p4_i2s_bus_close();
+#endif
         return TIKU_P4_PDM_ERR_BUSY;
     }
+#ifndef TIKU_BOARD_I2S_MCLK_PIN
     /* I2S0: bus clock on, a reset, then the receive clock tree. */
     put_bits(CLK_SOC2, CLK_SOC2_I2S0, CLK_SOC2_I2S0);
     put_bits(LP_HP_CLK, LP_HP_I2S0_MCLK, LP_HP_I2S0_MCLK);
     put_bits(RST_EN2, RST_EN2_I2S0, RST_EN2_I2S0);
     put_bits(RST_EN2, RST_EN2_I2S0, 0u);
+#endif
 #ifdef TIKU_BOARD_I2S_MCLK_PIN
-    /* Philips I2S, two 16-bit slots, capture the codec's left channel.
-     * MCLK = 256 fs, BCLK = 32 fs. */
+    /* Philips I2S, two 16-bit slots, capture the codec's left channel.  The
+     * transmitter gives BCLK and WS; the receiver samples them at 256 fs. */
     uint32_t mclk = rate_hz * 256u;
     uint32_t conf = RX_PCM_BYPASS | RX_MSB_SHIFT | RX_LEFT_ALIGN | RX_BCK_DIV(8u) |
-                    RX_TDM_EN | RX_MONO | RX_MONO_FIRST;
+                    RX_TDM_EN | RX_MONO | RX_MONO_FIRST | RX_SLAVE;
     uint32_t conf1 = RX_CONF1_16BIT | 15u;
     uint32_t filter = 0, channels = (1u << 16) | 1u; /* two slots, left slot enabled */
 #else
@@ -451,10 +464,15 @@ static int capture_start(uint32_t rate_hz, uint32_t slot_mask)
     TIKU_P4_REG_WRITE(I2S_RX_EOF_NUM, BUF_BYTES);
     TIKU_P4_REG_WRITE(I2S_INT_CLR, I2S_INT_ALL);
     if (set_clock(mclk) == 0u) {
+#ifndef TIKU_BOARD_I2S_MCLK_PIN
         put_bits(CLK_SOC2, CLK_SOC2_I2S0, 0u);
+#endif
         (void)tiku_arena_destroy(&ring_arena);
         release_pads();
         TIKU_P4_IRQ_RESTORE(state);
+#ifdef TIKU_BOARD_I2S_MCLK_PIN
+        tiku_p4_i2s_bus_close();
+#endif
         return TIKU_P4_PDM_ERR_PARAM;
     }
     /* Channel 2 of the AHB DMA receives from I2S0 into the ring, refusing
@@ -508,14 +526,19 @@ static void capture_stop(void)
     put_bits(I2S_RX_CONF, RX_RESET, RX_RESET);
     put_bits(I2S_RX_CONF, RX_RESET, 0u);
     put_bits(CLK_RX, CLK_RX_EN, 0u);
+#ifndef TIKU_BOARD_I2S_MCLK_PIN
     put_bits(LP_HP_CLK, LP_HP_I2S0_MCLK, 0u);
     put_bits(CLK_SOC2, CLK_SOC2_I2S0, 0u);
+#endif
     release_pads();
     (void)tiku_arena_destroy(&ring_arena);
     ring = NULL;
     bufs = NULL;
     rate = 0u;
     TIKU_P4_IRQ_RESTORE(state);
+#ifdef TIKU_BOARD_I2S_MCLK_PIN
+    tiku_p4_i2s_bus_close();
+#endif
 }
 
 /** @brief Peak and RMS of @p n samples into the level record. */

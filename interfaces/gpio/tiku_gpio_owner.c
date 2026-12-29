@@ -38,7 +38,7 @@ static gpio_claim_t claims[TIKU_GPIO_CLAIM_LIMIT];
 /** @brief Labels tiku_gpio_owner() or /dev/gpio_owner report; unclaimable. */
 static const char *const reserved_names[] = {
     "free", "console", "peripheral", "unreadable", "invalid", "wifi",
-    TIKU_GPIO_OWNER_MICROPHONE
+    TIKU_GPIO_OWNER_MICROPHONE, TIKU_GPIO_OWNER_SPEAKER
 };
 
 /**
@@ -169,6 +169,12 @@ board_owner(uint8_t port, uint8_t pin)
         IS_BANKED_PIN(port, pin, TIKU_BOARD_I2S_WS_PIN) ||
         IS_BANKED_PIN(port, pin, TIKU_BOARD_I2S_DIN_PIN)) {
         return TIKU_GPIO_OWNER_MICROPHONE;
+    }
+#endif
+#if defined(TIKU_BOARD_I2S_DOUT_PIN)
+    if (IS_BANKED_PIN(port, pin, TIKU_BOARD_I2S_DOUT_PIN) ||
+        IS_BANKED_PIN(port, pin, TIKU_BOARD_AMPLIFIER_PIN)) {
+        return TIKU_GPIO_OWNER_SPEAKER;
     }
 #endif
 #if defined(TIKU_BOARD_PDM_CLK_PIN)

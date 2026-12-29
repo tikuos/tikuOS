@@ -25,7 +25,11 @@
 #include <kernel/vfs/tree/tiku_vfs_tree_random.h>
 #include <kernel/vfs/tree/tiku_vfs_tree_timer.h>
 #include <kernel/vfs/tree/tiku_vfs_tree_watch.h>
+#include <services/audio/tiku_audio_vfs.h>
 #include <services/audio/tiku_mic_vfs.h>
+#if TIKU_SPEAKER_ENABLE
+#include <services/audio/tiku_speaker_vfs.h>
+#endif
 #include <services/console/tiku_usb_serial_jtag.h>
 #include <hal/tiku_cpu.h>
 #include <hal/tiku_cpu_cores.h>
@@ -419,7 +423,10 @@ void tiku_p4x_psram_boot(void)
 #endif
     if (tiku_vfs_mount("/", &dev_node) ||
         tiku_vfs_mount("/dev", tiku_mic_vfs_dev()) ||
-        tiku_vfs_mount("/sys", tiku_mic_vfs_sys())) halt("P4X boot: device mounts\r\n");
+        tiku_vfs_mount("/sys", tiku_audio_vfs_sys())) halt("P4X boot: device mounts\r\n");
+#if TIKU_SPEAKER_ENABLE
+    if (tiku_vfs_mount("/dev", tiku_speaker_vfs_dev())) halt("P4X boot: speaker mount\r\n");
+#endif
     if (tiku_vfs_mount("/", tiku_proc_vfs_get())) halt("P4X boot: proc mount\r\n");
 #if TIKU_SHELL_ENABLE
     tiku_shell_io_set_backend(&tiku_shell_io_uart);

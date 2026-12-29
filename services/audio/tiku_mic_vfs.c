@@ -187,7 +187,7 @@ static const tiku_vfs_desc_t level_desc = {
     .vmax = 32767
 };
 
-static const tiku_vfs_node_t mic_children[] = {
+const tiku_vfs_node_t tiku_mic_vfs_nodes[TIKU_MIC_VFS_NODES] = {
     {.name = "enable", .type = TIKU_VFS_FILE, .read = enable_read, .write = enable_write,
      .desc = &switch_desc, .req_cap = TIKU_VFS_CAP_HW},
     {.name = "gain", .type = TIKU_VFS_FILE, .read = gain_read, .write = gain_write,
@@ -201,15 +201,4 @@ static const tiku_vfs_node_t mic_children[] = {
     {.name = "peak", .type = TIKU_VFS_FILE, .read = peak_read, .desc = &level_desc},
 };
 
-static const tiku_vfs_node_t audio_children[] = {
-    {.name = "mic", .type = TIKU_VFS_DIR, .children = mic_children,
-     .child_count = sizeof mic_children / sizeof mic_children[0]},
-};
-
-static const tiku_vfs_node_t sys_node = {
-    .name = "audio", .type = TIKU_VFS_DIR, .children = audio_children,
-    .child_count = sizeof audio_children / sizeof audio_children[0]
-};
-
 const tiku_vfs_node_t *tiku_mic_vfs_dev(void) { return &dev_node; }
-const tiku_vfs_node_t *tiku_mic_vfs_sys(void) { return &sys_node; }

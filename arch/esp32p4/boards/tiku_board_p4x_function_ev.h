@@ -23,8 +23,12 @@
 #define TIKU_BOARD_I2S_BCLK_PIN 12u
 #define TIKU_BOARD_I2S_WS_PIN   10u
 #define TIKU_BOARD_I2S_DIN_PIN  11u
+#define TIKU_BOARD_I2S_DOUT_PIN  9u
+/* The speaker amplifier's enable, on while high. */
+#define TIKU_BOARD_AMPLIFIER_PIN 53u
 #define TIKU_BOARD_LCD_BL_PIN 26u
 #define TIKU_BOARD_LCD_RESET_PIN 27u
-/* I2S on 10..13, C6 SDIO on 14..19 and EN on 54, USB, panel and button. */
-#define TIKU_BOARD_GPIO_RESERVED ((1023ULL << 10) | (15ULL << 24) | (1ULL << 35) | (1ULL << 54))
+/* I2S on 9..13, the amplifier on 53, C6 SDIO on 14..19 and EN on 54, USB,
+ * panel and button. */
+#define TIKU_BOARD_GPIO_RESERVED ((2047ULL << 9) | (1ULL << 53) | (15ULL << 24) | (1ULL << 35) | (1ULL << 54))
 #endif

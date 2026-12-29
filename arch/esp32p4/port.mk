@@ -155,9 +155,21 @@ P4_SRCS += kernel/timers/tiku_clock.c kernel/timers/tiku_timer.c kernel/timers/t
 P4_SRCS += arch/esp32p4/tiku_thread_arch.c arch/esp32p4/tiku_cpu_arch.c arch/esp32p4/tiku_timer_arch.c
 P4_SRCS += arch/esp32p4/tiku_libc_arch.c compat/posix/tiku_posix_vfs.c kernel/vfs/tree/tiku_vfs_tree_timer.c
 ifeq ($(P4X_MIC),1)
-P4_FLAGS += -DTIKU_MIC_ENABLE=1 -DTIKU_DRV_AUDIO_ES8311_ENABLE=1
+P4_FLAGS += -DTIKU_MIC_ENABLE=1
 P4_SRCS += services/audio/tiku_mic.c services/audio/tiku_mic_vfs.c services/audio/tiku_mic_p4x.c
-P4_SRCS += arch/esp32p4/tiku_pdm_arch.c arch/esp32p4/tiku_dma_arch.c drivers/audio/es8311/tiku_drv_audio_es8311.c
+P4_SRCS += arch/esp32p4/tiku_pdm_arch.c
+endif
+# P4X_SPEAKER=1: the board's speaker output as /dev/speaker and
+# /sys/audio/speaker, on the codec and I2S bus of the microphone.
+P4X_SPEAKER ?= 0
+ifeq ($(P4X_SPEAKER),1)
+P4_FLAGS += -DTIKU_SPEAKER_ENABLE=1
+P4_SRCS += services/audio/tiku_speaker.c services/audio/tiku_speaker_vfs.c services/audio/tiku_speaker_p4x.c
+endif
+ifneq ($(filter 1,$(P4X_MIC) $(P4X_SPEAKER)),)
+P4_FLAGS += -DTIKU_DRV_AUDIO_ES8311_ENABLE=1
+P4_SRCS += services/audio/tiku_audio_vfs.c services/audio/tiku_codec_p4x.c drivers/audio/es8311/tiku_drv_audio_es8311.c
+P4_SRCS += arch/esp32p4/tiku_i2s_bus_arch.c arch/esp32p4/tiku_dma_arch.c
 endif
 # The 512-byte CPU0 trap frame shares the worker stack with its canary and locals.
 P4_FLAGS += -DTIKU_THREAD_STACK_MIN=1024u

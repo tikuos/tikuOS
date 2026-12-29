@@ -73,7 +73,8 @@ $(error S31_MIC=1 requires the optional drivers/audio/es8389 checkout)
 endif
 CFLAGS += -DTIKU_MIC_ENABLE=1
 SRCS += arch/esp32s31/tiku_audio_arch.c drivers/audio/es8389/tiku_drv_audio_es8389.c \
-    services/audio/tiku_mic.c services/audio/tiku_mic_vfs.c services/audio/tiku_mic_s31.c
+    services/audio/tiku_mic.c services/audio/tiku_mic_vfs.c services/audio/tiku_mic_s31.c \
+    services/audio/tiku_audio_vfs.c
 endif
 # compat/posix: POSIX calls answered by the kernel's services, for programs
 # written for POSIX.  Off unless TIKU_POSIX_ENABLE=1, on the command line or

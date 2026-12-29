@@ -25,8 +25,8 @@ tree/tiku_vfs_tree_data.c     /data (the file store) and /sys/fs/data
 The other modules under `tree/` serve /sys/mem/layout, /sys/net,
 /sys/net/wifi, /sys/radio/154, /sys/usb, /sys/store, /sys/psram, /sys/gpu,
 /sys/flash, /sys/emmc, /sys/npu, /sys/coproc, /sys/lp, /sys/ipc and
-/dev/sensors where the build has them.  `/dev/mic` and `/sys/audio/mic` are
-the microphone service's (`services/audio/AGENTS.md`).
+/dev/sensors where the build has them.  `/dev/mic`, `/dev/speaker` and
+`/sys/audio` are the audio services' (`services/audio/AGENTS.md`).
 
 `/proc` is `kernel/process/tiku_proc_vfs.c`.  `/mnt/<name>`, another
 processor's tree, is `services/peer/tiku_peer_mount.c`
@@ -45,7 +45,8 @@ shell's `/sys/rules` and `/sys/jobs` (`shell/tiku_shell_vfs.c`), the init
 table's `/sys/init` (`services/init/tiku_init_vfs.c`), tinymcp's
 `/sys/mcp` (`services/tinymcp/tiku_mcp_vfs.c`), BASIC's `/data/basic`
 (`basic/tiku_basic_vfs.c`), the applications overlay's `/gui` and the
-microphone's `/dev/mic` and `/sys/audio` (`services/audio/tiku_mic_vfs.c`).
+audio services' `/dev/mic`, `/dev/speaker` and `/sys/audio`
+(`services/audio/tiku_audio_vfs.c`).
 A boot node mounts under `/`, `/sys` or `/dev`; a name a static child of
 that parent holds is refused (ECONFLICT).  Provider nodes and child tables must have static lifetime.  Rules,
 jobs and init are mounts and list after the static `/sys` children; BASIC
@@ -56,7 +57,8 @@ boot before the drivers start.  The mount table has `TIKU_VFS_MOUNT_MAX`
 entries: 22 by default, one additional slot for IPC, two for a board's
 peers (`/sys/peer` and `/mnt`), one for the shared FRAM mailbox
 (`/mailbox`), 16 for managed networking, two for SD FAT providers, two for
-the native media store's and two for the microphone's.  Of the 22, seventeen
+the native media store's and one for each audio device with one more for
+`/sys/audio`.  Of the 22, seventeen
 cover the driver registry and five the other boot providers.
 Subtree hardware initialization runs once; a later call rebuilds the
 namespace.  `tiku_boot_vfs_restore()` rebuilds it and remounts the drivers

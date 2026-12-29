@@ -377,7 +377,7 @@ void tiku_vfs_init(const tiku_vfs_node_t *root);
  *
  * The default fits the driver registry (/sys/drivers, eight /dev/<class>
  * directories, eight drivers) and five boot providers.  IPC, the peers, the
- * mailbox, networking, SD FAT, the media store and the microphone add theirs.
+ * mailbox, networking, SD FAT, the media store and the audio devices add theirs.
  */
 #ifndef TIKU_SD_FAT_ENABLE
 #define TIKU_SD_FAT_ENABLE 0
@@ -386,10 +386,21 @@ void tiku_vfs_init(const tiku_vfs_node_t *root);
 #ifndef TIKU_MEDIA_FS_ENABLE
 #define TIKU_MEDIA_FS_ENABLE 0
 #endif
-/** @brief Include the microphone's /dev and /sys nodes in the boot mount
- *  capacity (services/audio/tiku_mic_vfs.h). */
+/** @brief Include the microphone's nodes in the boot mount capacity
+ *  (services/audio/tiku_mic_vfs.h). */
 #ifndef TIKU_MIC_ENABLE
 #define TIKU_MIC_ENABLE 0
+#endif
+/** @brief Include the speaker's nodes in the boot mount capacity
+ *  (services/audio/tiku_speaker_vfs.h). */
+#ifndef TIKU_SPEAKER_ENABLE
+#define TIKU_SPEAKER_ENABLE 0
+#endif
+/** @brief The audio devices' mounts: one each under /dev, and /sys/audio. */
+#if TIKU_MIC_ENABLE || TIKU_SPEAKER_ENABLE
+#define TIKU_VFS_AUDIO_MOUNTS (TIKU_MIC_ENABLE + TIKU_SPEAKER_ENABLE + 1)
+#else
+#define TIKU_VFS_AUDIO_MOUNTS 0
 #endif
 /** @brief Mounts a build with the board's peers adds: /sys/peer and /mnt. */
 #if (TIKU_PEER_ENABLE + 0)
@@ -413,11 +424,11 @@ void tiku_vfs_init(const tiku_vfs_node_t *root);
 #if (TIKU_IPC_ENABLE + 0)
 #define TIKU_VFS_MOUNT_MAX (23 + TIKU_VFS_PEER_MOUNTS + TIKU_VFS_MAILBOX_MOUNTS + \
     TIKU_VFS_NET_MOUNTS + \
-    2 * (TIKU_SD_FAT_ENABLE + TIKU_MEDIA_FS_ENABLE + TIKU_MIC_ENABLE))
+    TIKU_VFS_AUDIO_MOUNTS + 2 * (TIKU_SD_FAT_ENABLE + TIKU_MEDIA_FS_ENABLE))
 #else
 #define TIKU_VFS_MOUNT_MAX (22 + TIKU_VFS_MAILBOX_MOUNTS + \
     TIKU_VFS_NET_MOUNTS + \
-    2 * (TIKU_SD_FAT_ENABLE + TIKU_MEDIA_FS_ENABLE + TIKU_MIC_ENABLE))
+    TIKU_VFS_AUDIO_MOUNTS + 2 * (TIKU_SD_FAT_ENABLE + TIKU_MEDIA_FS_ENABLE))
 #endif
 #endif
 

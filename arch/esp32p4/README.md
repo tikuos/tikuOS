@@ -81,6 +81,12 @@ The ES8311 at I2C address `0x18` returns mono 16 kHz PCM16 on GPIO11.
 The microphone service exposes samples at `/dev/mic` and capture controls
 under `/sys/audio/mic`.
 
+`P4X_SPEAKER=1` adds the board's speaker output. I2S0 sends PCM16 to the
+ES8311 on GPIO9, and GPIO53 switches the NS4150B amplifier. The speaker
+service takes samples at `/dev/speaker` and its settings under
+`/sys/audio/speaker`. The microphone and the speaker run together at
+16 kHz; the speaker alone runs at 8 to 48 kHz.
+
 The onboard ESP32-C6 carries Bluetooth LE HCI over ESP-Hosted SDIO. The P4
 claims slot 1 on GPIO14–19 and resets the C6 on GPIO54. The C6 announces
 its Bluetooth transport during enumeration. TikuKits handles pairing and

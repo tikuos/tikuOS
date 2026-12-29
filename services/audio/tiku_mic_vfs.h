@@ -17,8 +17,9 @@
 /** @brief /dev/mic: each POSIX read moves the oldest waiting samples out. */
 const tiku_vfs_node_t *tiku_mic_vfs_dev(void);
 
-/** @brief /sys/audio/mic: enable and gain (capability HW), state, rate,
- *         buffered, captured, dropped, faults and peak. */
-const tiku_vfs_node_t *tiku_mic_vfs_sys(void);
+/** @brief /sys/audio/mic's children: enable and gain (capability HW), state,
+ *         rate, buffered, captured, dropped, faults and peak. */
+#define TIKU_MIC_VFS_NODES 9u
+extern const tiku_vfs_node_t tiku_mic_vfs_nodes[TIKU_MIC_VFS_NODES];
 
 #endif

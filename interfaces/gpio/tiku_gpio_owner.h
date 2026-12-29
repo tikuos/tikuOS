@@ -31,6 +31,9 @@
  *         claim; the microphone driver alone configures them. */
 #define TIKU_GPIO_OWNER_MICROPHONE "microphone"
 
+/** @brief The label of a board's speaker pads, a reservation as above. */
+#define TIKU_GPIO_OWNER_SPEAKER "speaker"
+
 /**
  * @brief Claim a pin for a driver.
  *

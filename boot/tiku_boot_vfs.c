@@ -51,6 +51,12 @@
 #if TIKU_MIC_ENABLE
 #include <services/audio/tiku_mic_vfs.h>
 #endif
+#if TIKU_SPEAKER_ENABLE
+#include <services/audio/tiku_speaker_vfs.h>
+#endif
+#if TIKU_MIC_ENABLE || TIKU_SPEAKER_ENABLE
+#include <services/audio/tiku_audio_vfs.h>
+#endif
 #if (TIKU_NET_MGR_ENABLE + 0)
 #include <services/net/tiku_net_vfs.h>
 #endif
@@ -129,7 +135,12 @@ static int assemble(void)
 #endif
 #if TIKU_MIC_ENABLE
     nodes[config.node_count++] = (tiku_vfs_boot_node_t){"/dev", tiku_mic_vfs_dev()};
-    nodes[config.node_count++] = (tiku_vfs_boot_node_t){"/sys", tiku_mic_vfs_sys()};
+#endif
+#if TIKU_SPEAKER_ENABLE
+    nodes[config.node_count++] = (tiku_vfs_boot_node_t){"/dev", tiku_speaker_vfs_dev()};
+#endif
+#if TIKU_MIC_ENABLE || TIKU_SPEAKER_ENABLE
+    nodes[config.node_count++] = (tiku_vfs_boot_node_t){"/sys", tiku_audio_vfs_sys()};
 #endif
 #ifdef TIKU_APPLICATION_HEADER
     nodes[config.node_count++] = (tiku_vfs_boot_node_t){
