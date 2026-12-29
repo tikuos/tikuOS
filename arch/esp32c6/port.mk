@@ -186,7 +186,8 @@ C6_LDFLAGS += $(EXP_LDFLAGS)
 C6_LIBS += $(EXP_LIBS)
 # The crypto kit's hashes and AES are names for kernel/crypto.
 ifneq (,$(filter tikukits/crypto/%,$(C6_SRCS)))
-C6_SRCS += kernel/crypto/tiku_crypto.c $(wildcard kernel/crypto/sw/*.c)
+include kernel/crypto/crypto.mk
+C6_SRCS += $(KCRYPTO_SRCS)
 endif
 C6_OBJS := $(addprefix $(BUILD_DIR)/,$(C6_SRCS:.c=.o) $(C6_ASMS:.S=.o) $(C6_TEST_ASMS:.S=.o) $(C6_STORAGE_ASMS:.S=.o))
 .PHONY: all clean flash FORCE

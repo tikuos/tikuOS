@@ -18,6 +18,7 @@
 #include "tiku_device_select.h"
 #include <hal/tiku_cpu.h>                 /* tiku_atomic_enter(), _exit() */
 #include <kernel/cpu/tiku_watchdog.h>
+#include <kernel/crypto/sw/tiku_crypto_sw.h>   /* CMAC's last block, wipe */
 #include <string.h>
 #include "apollo510.h"
 
@@ -748,6 +749,48 @@ int tiku_crypto_arch_ccm(int decrypt, const uint8_t *key, size_t key_len,
         if (rc == 0) {
             memcpy(tag, block, sizeof block);
         }
+    }
+    return cc_end(rc, CC_DIRTY_AES);
+}
+
+int tiku_crypto_arch_cmac(const uint8_t *key, size_t key_len, const void *msg,
+                          size_t len, uint8_t tag[16])
+{
+    static const uint8_t zero[16];
+    const uint8_t *p = msg;
+    size_t whole = len == 0u ? 0u : (len - 1u) & ~(size_t)15u;
+    uint8_t last[16];
+    uint32_t w[4];
+    int rc = cc_begin();
+
+    if (rc == 0) {
+        CC_WR(AESCLKENABLE, 1u);
+        CC_WR(CRYPTOCTL, CC_FLOW_AES);
+        CC_WR(AESCONTROL, CC_AES_MODE0(CC_MODE_ECB) | CC_AES_SIZE0(key_len));
+        cc_aes_key0(key, key_len);
+        rc = cc_pass(zero, last, sizeof last);
+        CC_WAIT_CLEAR(AESBUSY, rc);
+        if (rc == 0) {
+            tiku_crypto_sw_cmac_last(last, len == 0u ? zero : p + whole,
+                                     len - whole);
+            CC_WR(AESCONTROL, CC_AES_MODE0(CC_MODE_CBC_MAC) |
+                                  CC_AES_SIZE0(key_len));
+            cc_aes_key0(key, key_len);
+            cc_aes_iv(zero);
+            rc = cc_pass(p, NULL, whole);
+        }
+        if (rc == 0) {
+            rc = cc_pass(last, NULL, sizeof last);
+        }
+        CC_WAIT_CLEAR(AESBUSY, rc);
+        if (rc == 0) {
+            w[0] = CC_RD(AESIV00);
+            w[1] = CC_RD(AESIV01);
+            w[2] = CC_RD(AESIV02);
+            w[3] = CC_RD(AESIV03);
+            memcpy(tag, w, sizeof w);
+        }
+        tiku_crypto_sw_wipe(last, sizeof last);
     }
     return cc_end(rc, CC_DIRTY_AES);
 }

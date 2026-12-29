@@ -34,18 +34,45 @@
 /* HASH                                                                      */
 /*---------------------------------------------------------------------------*/
 
+/**
+ * @brief 1 builds SHA-384 and SHA-512, which run in software.
+ *
+ * Their 128-byte blocks and 64-bit words add 96 bytes to every
+ * tiku_crypto_hash_t, so the MSP430 builds without them unless told.
+ */
+#ifndef TIKU_CRYPTO_SHA512_ENABLE
+#if defined(PLATFORM_MSP430)
+#define TIKU_CRYPTO_SHA512_ENABLE  0
+#else
+#define TIKU_CRYPTO_SHA512_ENABLE  1
+#endif
+#endif
+
 /** @brief Hash algorithms. */
 typedef enum {
     TIKU_CRYPTO_SHA1 = 0,            /**< 20-byte digest                    */
     TIKU_CRYPTO_SHA224,              /**< 28-byte digest                    */
-    TIKU_CRYPTO_SHA256               /**< 32-byte digest                    */
+    TIKU_CRYPTO_SHA256,              /**< 32-byte digest                    */
+    TIKU_CRYPTO_SHA384,              /**< 48-byte digest                    */
+    TIKU_CRYPTO_SHA512               /**< 64-byte digest                    */
 } tiku_crypto_hash_alg_t;
 
-/** @brief Longest digest, in bytes. */
-#define TIKU_CRYPTO_HASH_MAX    32u
+/* The longest digest and the longest block of the hashes built, in bytes. */
+#if TIKU_CRYPTO_SHA512_ENABLE
+#define TIKU_CRYPTO_HASH_MAX        64u
+#define TIKU_CRYPTO_HASH_BLOCK_MAX  128u
+#else
+#define TIKU_CRYPTO_HASH_MAX        32u
+#define TIKU_CRYPTO_HASH_BLOCK_MAX  64u
+#endif
 
-/** @brief Block length of every hash above, in bytes. */
-#define TIKU_CRYPTO_HASH_BLOCK  64u
+/** @brief A chaining value: SHA-384 and SHA-512 keep theirs in @c d. */
+typedef union {
+    uint32_t w[8];
+#if TIKU_CRYPTO_SHA512_ENABLE
+    uint64_t d[8];
+#endif
+} tiku_crypto_hash_state_t;
 
 /**
  * @brief A hash in progress.  Assigning it copies the hash, so one prefix
@@ -53,14 +80,18 @@ typedef enum {
  */
 typedef struct {
     uint64_t total;                  /**< message bytes so far              */
-    uint32_t state[8];               /**< chaining value                    */
-    uint8_t  block[TIKU_CRYPTO_HASH_BLOCK]; /**< bytes short of a block     */
+    tiku_crypto_hash_state_t state;
+    uint8_t  block[TIKU_CRYPTO_HASH_BLOCK_MAX]; /**< bytes short of a block */
     uint8_t  alg;                    /**< tiku_crypto_hash_alg_t            */
     uint8_t  open;                   /**< 1 from init to final              */
 } tiku_crypto_hash_t;
 
-/** @brief Digest length of @p alg in bytes; 0 for an unknown algorithm. */
+/** @brief Digest length of @p alg in bytes; 0 for an algorithm that is
+ *         unknown or not built. */
 size_t tiku_crypto_hash_size(tiku_crypto_hash_alg_t alg);
+
+/** @brief Block length of @p alg in bytes. */
+size_t tiku_crypto_hash_block(tiku_crypto_hash_alg_t alg);
 
 /**
  * @brief Hash one message.
@@ -90,6 +121,63 @@ int tiku_crypto_hash_update(tiku_crypto_hash_t *h, const void *msg,
  * @return TIKU_CRYPTO_OK or TIKU_CRYPTO_ERR_PARAM, with @p digest unchanged
  */
 int tiku_crypto_hash_final(tiku_crypto_hash_t *h, uint8_t *digest);
+
+/*---------------------------------------------------------------------------*/
+/* KEYED HASHES                                                              */
+/*---------------------------------------------------------------------------*/
+
+/**
+ * @brief An HMAC in progress (FIPS 198-1).  Assigning it copies it: one that
+ *        only had its key can start several messages.
+ */
+typedef struct {
+    tiku_crypto_hash_t hash;         /**< the inner hash                    */
+    tiku_crypto_hash_state_t outer;  /**< chaining value after the outer pad */
+} tiku_crypto_hmac_t;
+
+/**
+ * @brief Authenticate one message.
+ *
+ * @param key  Any length; one longer than the hash's block is hashed first
+ * @param mac  tiku_crypto_hash_size(@p alg) bytes
+ * @return TIKU_CRYPTO_OK or TIKU_CRYPTO_ERR_PARAM, with @p mac unchanged
+ */
+int tiku_crypto_hmac(tiku_crypto_hash_alg_t alg, const void *key,
+                     size_t key_len, const void *msg, size_t len,
+                     uint8_t *mac);
+
+/** @brief Start an HMAC.  @return TIKU_CRYPTO_OK or TIKU_CRYPTO_ERR_PARAM */
+int tiku_crypto_hmac_init(tiku_crypto_hmac_t *h, tiku_crypto_hash_alg_t alg,
+                          const void *key, size_t key_len);
+
+/** @brief Add @p len bytes.  @return as tiku_crypto_hash_update() */
+int tiku_crypto_hmac_update(tiku_crypto_hmac_t *h, const void *msg,
+                            size_t len);
+
+/** @brief End an HMAC and wipe @p h.  @return as tiku_crypto_hash_final() */
+int tiku_crypto_hmac_final(tiku_crypto_hmac_t *h, uint8_t *mac);
+
+/**
+ * @brief HKDF's first step (RFC 5869): a key from uneven key material.
+ *
+ * @param salt  May be NULL with @p salt_len 0
+ * @param prk   tiku_crypto_hash_size(@p alg) bytes
+ * @return TIKU_CRYPTO_OK or TIKU_CRYPTO_ERR_PARAM
+ */
+int tiku_crypto_hkdf_extract(tiku_crypto_hash_alg_t alg, const void *salt,
+                             size_t salt_len, const void *ikm, size_t ikm_len,
+                             uint8_t *prk);
+
+/**
+ * @brief HKDF's second step: @p len bytes for the purpose @p info names.
+ *
+ * @param prk  A key of @p prk_len bytes, the digest length or longer
+ * @param out  At most 255 digests; apart from @p prk and @p info
+ * @return TIKU_CRYPTO_OK or TIKU_CRYPTO_ERR_PARAM
+ */
+int tiku_crypto_hkdf_expand(tiku_crypto_hash_alg_t alg, const void *prk,
+                            size_t prk_len, const void *info, size_t info_len,
+                            void *out, size_t len);
 
 /*---------------------------------------------------------------------------*/
 /* RANDOM NUMBERS                                                            */
@@ -146,6 +234,16 @@ typedef enum {
 int tiku_crypto_cipher(tiku_crypto_cipher_alg_t alg, int decrypt,
                        const tiku_crypto_key_t *key, uint8_t *iv,
                        const void *in, void *out, size_t len);
+
+/**
+ * @brief The AES-CMAC of one message (SP 800-38B).
+ *
+ * @param key  16, 24 or 32 bytes
+ * @param tag  16 bytes
+ * @return TIKU_CRYPTO_OK or TIKU_CRYPTO_ERR_PARAM, with @p tag unchanged
+ */
+int tiku_crypto_cmac(const tiku_crypto_key_t *key, const void *msg, size_t len,
+                     uint8_t *tag);
 
 /** @brief Ciphers with a tag, each with a 16, 24 or 32-byte key. */
 typedef enum {

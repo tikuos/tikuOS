@@ -5,7 +5,7 @@
  *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
  *
- * tiku_crypto_sw_aes.c - AES (FIPS 197) with its modes, GCM and CCM.
+ * tiku_crypto_sw_aes.c - AES (FIPS 197) with its modes, GCM, CCM and CMAC.
  *
  * The state is four little-endian columns.  GHASH runs in the same time for
  * every key and message; the S-box lookups do not where a data cache holds
@@ -423,4 +423,49 @@ void tiku_crypto_sw_ccm(int decrypt, const uint8_t *key, size_t key_len,
     xor_in(x, b, sizeof x);
     memcpy(tag, x, sizeof x);
     tiku_crypto_sw_wipe(&aes, sizeof aes);
+}
+
+/*---------------------------------------------------------------------------*/
+/* CMAC (SP 800-38B)                                                         */
+/*---------------------------------------------------------------------------*/
+
+/** @brief Double @p x in GF(2^128), the leftmost bit the highest. */
+static void cmac_double(uint8_t x[16])
+{
+    uint8_t carry = (uint8_t)(0u - (x[0] >> 7)), i;
+
+    for (i = 0u; i < 15u; i++) {
+        x[i] = (uint8_t)(x[i] << 1 | x[i + 1u] >> 7);
+    }
+    x[15] = (uint8_t)(x[15] << 1 ^ (0x87u & carry));
+}
+
+void tiku_crypto_sw_cmac_last(uint8_t last[16], const uint8_t *tail,
+                              size_t len)
+{
+    cmac_double(last);                   /* K1 */
+    if (len != 16u) {
+        cmac_double(last);               /* K2 */
+        last[len] ^= 0x80u;
+    }
+    xor_in(last, tail, len);
+}
+
+void tiku_crypto_sw_cmac(const uint8_t *key, size_t key_len, const void *msg,
+                         size_t len, uint8_t tag[16])
+{
+    tiku_crypto_sw_aes_t aes;
+    const uint8_t *p = msg;
+    uint8_t x[16], last[16];
+    size_t whole = len == 0u ? 0u : (len - 1u) & ~(size_t)15u;
+
+    tiku_crypto_sw_aes_key(&aes, key, key_len);
+    memset(x, 0, sizeof x);
+    tiku_crypto_sw_aes_encrypt(&aes, x, last);
+    tiku_crypto_sw_cmac_last(last, len == 0u ? x : p + whole, len - whole);
+    cbc_mac(&aes, x, p, whole);
+    cbc_mac(&aes, x, last, sizeof last);
+    memcpy(tag, x, sizeof x);
+    tiku_crypto_sw_wipe(&aes, sizeof aes);
+    tiku_crypto_sw_wipe(last, sizeof last);
 }

@@ -2711,8 +2711,9 @@ SRCS += kernel/cpu/tiku_cpu_settings.c
 # with /sys/crypto, /dev/random and /dev/urandom.  It runs in software except
 # on apollo510, where the CryptoCell-312 is under it and it is on by default.
 TIKU_CRYPTO_ENABLE ?= $(if $(filter apollo510,$(MCU)),1,0)
+include kernel/crypto/crypto.mk
 ifeq ($(TIKU_CRYPTO_ENABLE),1)
-SRCS += kernel/crypto/tiku_crypto.c $(wildcard kernel/crypto/sw/*.c)
+SRCS += $(KCRYPTO_SRCS)
 SRCS += kernel/crypto/tiku_crypto_random.c
 SRCS += kernel/vfs/tree/tiku_vfs_tree_crypto.c
 SRCS += kernel/vfs/tree/tiku_vfs_tree_random.c   # /dev/random, /dev/urandom
@@ -4433,10 +4434,10 @@ SRCS += $(wildcard third_party/renesas-rsip/*.c)
 $(BUILD_DIR)/third_party/renesas-rsip/%.o: CFLAGS += -include arch/ra8p1/tiku_rsip_wait.h -mgeneral-regs-only
 $(BUILD_DIR)/arch/ra8p1/tiku_trng_arch.o: CFLAGS += -mgeneral-regs-only
 endif
-# The crypto kit's hashes, AES, GCM and CCM are names for kernel/crypto, so a
+# The crypto kit's hashes, MACs and AES are names for kernel/crypto, so a
 # build that lists one of them, a driver's build.mk included, needs it too.
-ifneq (,$(filter $(addprefix tikukits/crypto/,sha1/% sha256/% aes128/% gcm/% ccm/%),$(SRCS)))
-SRCS += kernel/crypto/tiku_crypto.c $(wildcard kernel/crypto/sw/*.c)
+ifneq (,$(filter $(addprefix tikukits/crypto/,sha1/% sha256/% sha384/% hmac/% hkdf/% aes128/% gcm/% ccm/%),$(SRCS)))
+SRCS += $(KCRYPTO_SRCS)
 endif
 
 # $(sort) also removes duplicates.  Some files are added by two blocks

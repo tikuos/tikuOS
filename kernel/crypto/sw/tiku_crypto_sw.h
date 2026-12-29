@@ -22,6 +22,11 @@
 void tiku_crypto_sw_hash_blocks(tiku_crypto_arch_hash_t alg, uint32_t state[8],
                                 const void *data, size_t blocks);
 
+/** @brief Compress @p blocks 128-byte blocks into a SHA-384 or SHA-512
+ *         chaining value. */
+void tiku_crypto_sw_sha512_blocks(uint64_t state[8], const void *data,
+                                  size_t blocks);
+
 /** @brief An expanded AES key. */
 typedef struct {
     uint8_t rk[240];                 /**< rounds + 1 blocks of 16 bytes     */
@@ -58,6 +63,18 @@ void tiku_crypto_sw_ccm(int decrypt, const uint8_t *key, size_t key_len,
                         const uint8_t *first, size_t first_len,
                         const void *aad, size_t aad_len, const void *in,
                         void *out, size_t len, uint8_t tag[16]);
+
+/** @brief tiku_crypto_arch_cmac() in software; @p len may be 0. */
+void tiku_crypto_sw_cmac(const uint8_t *key, size_t key_len, const void *msg,
+                         size_t len, uint8_t tag[16]);
+
+/**
+ * @brief Make CMAC's last block of the message's last @p len bytes.
+ * @param last  The zero block encrypted, replaced by the block
+ * @param tail  @p len bytes, 0 to 16
+ */
+void tiku_crypto_sw_cmac_last(uint8_t last[16], const uint8_t *tail,
+                              size_t len);
 
 /** @brief Zero @p len bytes with stores the compiler keeps. */
 void tiku_crypto_sw_wipe(void *p, size_t len);

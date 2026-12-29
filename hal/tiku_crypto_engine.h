@@ -116,4 +116,14 @@ int tiku_crypto_arch_ccm(int decrypt, const uint8_t *key, size_t key_len,
                          const void *aad, size_t aad_len, const void *in,
                          void *out, size_t len, uint8_t tag[16]);
 
+/**
+ * @brief AES-CMAC over one message (SP 800-38B).
+ *
+ * @param len  0 is a message too
+ * @param tag  All 16 bytes of the tag
+ * @return 0, or -1 on an engine error, with @p tag unchanged
+ */
+int tiku_crypto_arch_cmac(const uint8_t *key, size_t key_len, const void *msg,
+                          size_t len, uint8_t tag[16]);
+
 #endif /* TIKU_CRYPTO_ENGINE_H_ */

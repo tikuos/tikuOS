@@ -5,7 +5,7 @@
  *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
  *
- * tiku_crypto.c - hashes and AES: which provider runs each call, and counts.
+ * tiku_crypto.c - hashes and ciphers: the provider of each call, and counts.
  *
  * The chip's engine (hal/tiku_crypto_engine.h) and the software (sw/) take
  * the same blocks and formed counters; padding, nonces and tag checks are
@@ -15,6 +15,7 @@
  */
 
 #include "tiku_crypto.h"
+#include "tiku_crypto_internal.h"
 #include "sw/tiku_crypto_sw.h"
 #include <hal/tiku_crypto_hal.h>
 #include <string.h>
@@ -134,7 +135,20 @@ static const uint32_t iv_sha256[8] = {
     0x510e527fu, 0x9b05688cu, 0x1f83d9abu, 0x5be0cd19u
 };
 
-/** @brief The compression function under @p alg. */
+#if TIKU_CRYPTO_SHA512_ENABLE
+static const uint64_t iv_sha384[8] = {
+    0xcbbb9d5dc1059ed8ull, 0x629a292a367cd507ull, 0x9159015a3070dd17ull,
+    0x152fecd8f70e5939ull, 0x67332667ffc00b31ull, 0x8eb44a8768581511ull,
+    0xdb0c2e0d64f98fa7ull, 0x47b5481dbefa4fa4ull
+};
+static const uint64_t iv_sha512[8] = {
+    0x6a09e667f3bcc908ull, 0xbb67ae8584caa73bull, 0x3c6ef372fe94f82bull,
+    0xa54ff53a5f1d36f1ull, 0x510e527fade682d1ull, 0x9b05688c2b3e6c1full,
+    0x1f83d9abfb41bd6bull, 0x5be0cd19137e2179ull
+};
+#endif
+
+/** @brief The compression function under @p alg, one with 32-bit words. */
 static tiku_crypto_arch_hash_t compression(uint8_t alg)
 {
     return alg == TIKU_CRYPTO_SHA1 ? TIKU_CRYPTO_ARCH_SHA1
@@ -197,10 +211,10 @@ static int hash_check(void)
         0xba7816bfu, 0x8f01cfeau, 0x414140deu, 0x5dae2223u,
         0xb00361a3u, 0x96177a9cu, 0xb410ff61u, 0xf20015adu
     };
-    uint8_t block[TIKU_CRYPTO_HASH_BLOCK] = { 'a', 'b', 'c', 0x80u };
+    uint8_t block[TIKU_CRYPTO_ARCH_HASH_BLOCK] = { 'a', 'b', 'c', 0x80u };
     uint32_t s1[8], s2[8];
 
-    block[TIKU_CRYPTO_HASH_BLOCK - 1u] = 24u;          /* bits hashed */
+    block[TIKU_CRYPTO_ARCH_HASH_BLOCK - 1u] = 24u;     /* bits hashed */
     memcpy(s1, iv_sha1, sizeof s1);
     memcpy(s2, iv_sha256, sizeof s2);
     return tiku_crypto_arch_hash_blocks(TIKU_CRYPTO_ARCH_SHA1, s1, block,
@@ -361,13 +375,20 @@ static void hash_blocks(tiku_crypto_hash_t *h, const uint8_t *data,
 {
     tiku_crypto_arch_hash_t alg = compression(h->alg);
 
+#if TIKU_CRYPTO_SHA512_ENABLE
+    if (h->alg >= TIKU_CRYPTO_SHA384) {
+        tiku_crypto_sw_sha512_blocks(h->state.d, data, blocks);
+        count(&s_software_ops);
+        return;
+    }
+#endif
 #if TIKU_CRYPTO_ENGINE
-    if (engine_pays(blocks * TIKU_CRYPTO_HASH_BLOCK,
+    if (engine_pays(blocks * TIKU_CRYPTO_ARCH_HASH_BLOCK,
                     TIKU_CRYPTO_ARCH_HASH_MIN)) {
         int rc;
 
         ENGINE_LOCK();
-        rc = tiku_crypto_arch_hash_blocks(alg, h->state, data, blocks);
+        rc = tiku_crypto_arch_hash_blocks(alg, h->state.w, data, blocks);
         ENGINE_UNLOCK();
         if (engine_done(rc) == 0) {
             return;
@@ -375,7 +396,7 @@ static void hash_blocks(tiku_crypto_hash_t *h, const uint8_t *data,
         /* The state is as it was, and the software goes on from it. */
     }
 #endif
-    tiku_crypto_sw_hash_blocks(alg, h->state, data, blocks);
+    tiku_crypto_sw_hash_blocks(alg, h->state.w, data, blocks);
     count(&s_software_ops);
 }
 
@@ -385,8 +406,17 @@ size_t tiku_crypto_hash_size(tiku_crypto_hash_alg_t alg)
     case TIKU_CRYPTO_SHA1:   return 20u;
     case TIKU_CRYPTO_SHA224: return 28u;
     case TIKU_CRYPTO_SHA256: return 32u;
+#if TIKU_CRYPTO_SHA512_ENABLE
+    case TIKU_CRYPTO_SHA384: return 48u;
+    case TIKU_CRYPTO_SHA512: return 64u;
+#endif
     default:                 return 0u;
     }
+}
+
+size_t tiku_crypto_hash_block(tiku_crypto_hash_alg_t alg)
+{
+    return alg >= TIKU_CRYPTO_SHA384 ? 128u : 64u;
 }
 
 int tiku_crypto_hash_init(tiku_crypto_hash_t *h, tiku_crypto_hash_alg_t alg)
@@ -394,9 +424,17 @@ int tiku_crypto_hash_init(tiku_crypto_hash_t *h, tiku_crypto_hash_alg_t alg)
     if (h == NULL || tiku_crypto_hash_size(alg) == 0u) {
         return TIKU_CRYPTO_ERR_PARAM;
     }
-    memcpy(h->state, alg == TIKU_CRYPTO_SHA1 ? iv_sha1 :
-                     alg == TIKU_CRYPTO_SHA224 ? iv_sha224 : iv_sha256,
-           sizeof h->state);
+#if TIKU_CRYPTO_SHA512_ENABLE
+    if (alg >= TIKU_CRYPTO_SHA384) {
+        memcpy(h->state.d, alg == TIKU_CRYPTO_SHA384 ? iv_sha384 : iv_sha512,
+               sizeof h->state.d);
+    } else
+#endif
+    {
+        memcpy(h->state.w, alg == TIKU_CRYPTO_SHA1 ? iv_sha1 :
+                           alg == TIKU_CRYPTO_SHA224 ? iv_sha224 : iv_sha256,
+               sizeof h->state.w);
+    }
     h->total = 0u;
     h->alg = (uint8_t)alg;
     h->open = 1u;
@@ -406,29 +444,30 @@ int tiku_crypto_hash_init(tiku_crypto_hash_t *h, tiku_crypto_hash_alg_t alg)
 int tiku_crypto_hash_update(tiku_crypto_hash_t *h, const void *msg, size_t len)
 {
     const uint8_t *p = msg;
-    size_t have, n;
+    size_t have, n, block;
 
     if (h == NULL || (msg == NULL && len != 0u) || h->open != 1u) {
         return TIKU_CRYPTO_ERR_PARAM;
     }
-    have = (size_t)(h->total % TIKU_CRYPTO_HASH_BLOCK);
+    block = tiku_crypto_hash_block((tiku_crypto_hash_alg_t)h->alg);
+    have = (size_t)h->total & (block - 1u);
     h->total += len;
     if (have != 0u) {
-        n = TIKU_CRYPTO_HASH_BLOCK - have;
+        n = block - have;
         n = len < n ? len : n;
         memcpy(h->block + have, p, n);
         p += n;
         len -= n;
-        if (have + n < TIKU_CRYPTO_HASH_BLOCK) {
+        if (have + n < block) {
             return TIKU_CRYPTO_OK;
         }
         hash_blocks(h, h->block, 1u);
     }
-    n = len / TIKU_CRYPTO_HASH_BLOCK;
+    n = len / block;
     if (n != 0u) {
         hash_blocks(h, p, n);
-        p += n * TIKU_CRYPTO_HASH_BLOCK;
-        len -= n * TIKU_CRYPTO_HASH_BLOCK;
+        p += n * block;
+        len -= n * block;
     }
     if (len != 0u) {
         memcpy(h->block, p, len);
@@ -438,54 +477,71 @@ int tiku_crypto_hash_update(tiku_crypto_hash_t *h, const void *msg, size_t len)
 
 int tiku_crypto_hash_final(tiku_crypto_hash_t *h, uint8_t *digest)
 {
-    size_t have, i, size;
+    size_t have, i, size, block, wide;
 
     if (h == NULL || digest == NULL || h->open != 1u) {
         return TIKU_CRYPTO_ERR_PARAM;
     }
     /* The tail: 0x80, zeros, and the message length in bits, big-endian, in
-     * the last eight bytes of a block. */
-    have = (size_t)(h->total % TIKU_CRYPTO_HASH_BLOCK);
+     * the last eighth of a block. */
+    block = tiku_crypto_hash_block((tiku_crypto_hash_alg_t)h->alg);
+    wide = block / 8u;
+    have = (size_t)h->total & (block - 1u);
     h->block[have++] = 0x80u;
-    if (have > TIKU_CRYPTO_HASH_BLOCK - 8u) {
-        memset(h->block + have, 0, TIKU_CRYPTO_HASH_BLOCK - have);
+    if (have > block - wide) {
+        memset(h->block + have, 0, block - have);
         hash_blocks(h, h->block, 1u);
         have = 0u;
     }
-    memset(h->block + have, 0, TIKU_CRYPTO_HASH_BLOCK - 8u - have);
-    store_be(h->block + TIKU_CRYPTO_HASH_BLOCK - 8u, h->total * 8u, 8u);
+    memset(h->block + have, 0, block - 8u - have);
+    store_be(h->block + block - 8u, h->total * 8u, 8u);
     hash_blocks(h, h->block, 1u);
     size = tiku_crypto_hash_size((tiku_crypto_hash_alg_t)h->alg);
     for (i = 0u; i < size; i += 4u) {
-        store_be32(digest + i, h->state[i / 4u]);
+#if TIKU_CRYPTO_SHA512_ENABLE
+        if (wide == 16u) {
+            store_be32(digest + i, (uint32_t)(h->state.d[i / 8u] >>
+                                              (32u - 8u * (i % 8u))));
+            continue;
+        }
+#endif
+        store_be32(digest + i, h->state.w[i / 4u]);
     }
     tiku_crypto_sw_wipe(h, sizeof *h);
     return TIKU_CRYPTO_OK;
+}
+
+int tiku_crypto_hash_hold(tiku_crypto_hash_alg_t alg, size_t len)
+{
+#if TIKU_CRYPTO_ENGINE
+    return alg <= TIKU_CRYPTO_SHA256 &&
+           engine_pays(len, TIKU_CRYPTO_ARCH_HASH_MIN) &&
+           tiku_crypto_hold() == TIKU_CRYPTO_OK;
+#else
+    (void)alg;
+    (void)len;
+    return 0;
+#endif
 }
 
 int tiku_crypto_hash(tiku_crypto_hash_alg_t alg, const void *msg, size_t len,
                      uint8_t *digest)
 {
     tiku_crypto_hash_t h;
-    int rc;
+    int rc, held;
 
     if ((msg == NULL && len != 0u) || digest == NULL) {
         return TIKU_CRYPTO_ERR_PARAM;
     }
     rc = tiku_crypto_hash_init(&h, alg);
     if (rc == TIKU_CRYPTO_OK) {
-#if TIKU_CRYPTO_ENGINE
         /* One power-up for the message and its padding. */
-        int held = engine_pays(len, TIKU_CRYPTO_ARCH_HASH_MIN) &&
-                   tiku_crypto_hold() == TIKU_CRYPTO_OK;
-#endif
+        held = tiku_crypto_hash_hold(alg, len);
         (void)tiku_crypto_hash_update(&h, msg, len);
         rc = tiku_crypto_hash_final(&h, digest);
-#if TIKU_CRYPTO_ENGINE
         if (held) {
             tiku_crypto_release();
         }
-#endif
     }
     return rc;
 }
@@ -549,6 +605,29 @@ int tiku_crypto_cipher(tiku_crypto_cipher_alg_t alg, int decrypt,
 #endif
     tiku_crypto_sw_cipher((tiku_crypto_arch_cipher_t)mode[alg], decrypt,
                           key->bytes, key->len, iv, in, out, len);
+    count(&s_software_ops);
+    return TIKU_CRYPTO_OK;
+}
+
+int tiku_crypto_cmac(const tiku_crypto_key_t *key, const void *msg, size_t len,
+                     uint8_t *tag)
+{
+    if (!aes_key_ok(key) || (msg == NULL && len != 0u) || tag == NULL) {
+        return TIKU_CRYPTO_ERR_PARAM;
+    }
+#if TIKU_CRYPTO_ENGINE
+    if (engine_pays(len, TIKU_CRYPTO_ARCH_CMAC_MIN)) {
+        int rc;
+
+        ENGINE_LOCK();
+        rc = tiku_crypto_arch_cmac(key->bytes, key->len, msg, len, tag);
+        ENGINE_UNLOCK();
+        if (engine_done(rc) == 0) {
+            return TIKU_CRYPTO_OK;
+        }
+    }
+#endif
+    tiku_crypto_sw_cmac(key->bytes, key->len, msg, len, tag);
     count(&s_software_ops);
     return TIKU_CRYPTO_OK;
 }
