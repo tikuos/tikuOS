@@ -252,7 +252,8 @@ boot with the one before it.
 
 Select `TIKU_POSIX_MEDIA=1` in an application manifest to use
 `tiku_posix_media.h` on an SD volume mounted by `tiku_media_card_mount`.
-Names are relative to the volume and hold up to 63 bytes. The application
+Names are relative to the volume and hold up to `TIKU_POSIX_MEDIA_NAME` - 1
+bytes (63 unless the build sets it). The application
 binds its volume once in kernel context with `tiku_posix_media_connect`,
 a distinct nonzero media client ID, permission bits from
 `services/storage/tiku_media_store.h` and eight-byte-aligned queue storage
@@ -280,6 +281,31 @@ The group allocates no memory. TikuBench exercises the client with
 `make posix` and the `posix-media` mutations. Its S31 program in
 `tests/esp32s31/posix_media/` reads a populated card on a worker and
 checks the refusal in process context.
+
+### FAT32 volumes
+
+`tiku_posix_fat.c` answers the same requests from a FAT32 volume, read-only,
+through a function that reads sectors. An application binds
+`tiku_posix_fat_request` as the volume's request callback after
+`tiku_posix_fat_init`, which takes the memory for the client: a run of
+sectors read ahead for files, one for the tables and directories, and the
+sorted names of the directory last listed. A directory with more names than
+that memory holds returns `TIKU_POSIX_MEDIA_LIMIT`, `ENFILE` through the calls
+above. Names are UTF-8; one of 128 bytes or more has its 8.3 name, and one
+whose path does not fit a media name is not listed. At most
+`TIKU_POSIX_FAT_FILES` (16) files are open, and the operations that write
+return `EACCES`.
+
+The source's `generation()` numbers the volume present, zero for none. When
+the number changes, open readers return `ESTALE` and names are read again;
+without a volume the root is empty and the space is zero. The walk over
+directories and cluster chains runs in the calling thread, which gives one
+request at a time. `services/storage/tiku_sd_volume.h` is a source on the
+ESP32-P4: it takes the first FAT32 volume of the card in the slot, reads up
+to 8 sectors a call on the kernel thread, and looks for a card put in or
+taken out every `TIKU_SD_VOLUME_LOOK_MS` (3,000).
+
+Tests: TikuBench `make card-files`, with a list of planted faults.
 
 ## Calls from a worker
 

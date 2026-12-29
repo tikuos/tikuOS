@@ -870,6 +870,15 @@ mass-storage implementation exposes its RAM disk, not this card. FAT32
 files are limited to 4 GiB minus one byte. HFS+, exFAT and FAT12/16 volumes
 are identified by `sd probe` but rejected by the FAT32 file commands.
 
+Slot 0 (the card) and slot 1 (the C6) share the controller. Each driver
+writes its own slot's fields and leaves the other's, and a card operation
+runs to its end in one turn of the kernel thread. A driver can also keep a
+card between operations: `tiku_p4_sdcard_park()` leaves it powered, selected
+and clocked, and `tiku_p4_sdcard_resume()` takes the controller for the next
+read. `services/storage/tiku_sd_volume.h` reads a FAT32 volume so, for
+programs that read files while the radio runs. The board has no card-detect
+line: the service asks the card for its status, or looks for one, every 3 s.
+
 ```text
 fat mount
 fat ls /

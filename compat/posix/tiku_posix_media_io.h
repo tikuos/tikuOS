@@ -11,7 +11,11 @@
 #define TIKU_POSIX_MEDIA_IO_H
 #include <stddef.h>
 #include <stdint.h>
+/** @brief Bytes of a name with its directories and NUL; a build for FAT32
+ *  volumes alone may raise it. */
+#ifndef TIKU_POSIX_MEDIA_NAME
 #define TIKU_POSIX_MEDIA_NAME 64u
+#endif
 #define TIKU_POSIX_MEDIA_CHUNK 65536u
 
 /** @brief Caller reservation for the queued read and mutation bridge; aligned to eight bytes. */
