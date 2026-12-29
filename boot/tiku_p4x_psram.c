@@ -38,6 +38,11 @@
 #include <shell/tiku_shell.h>
 #include <shell/tiku_shell_io.h>
 #endif
+#if (TIKU_MCP_ENABLE + 0)
+#include <services/tinymcp/tiku_mcp.h>
+#include <services/tinymcp/tiku_mcp_vfs.h>
+#include <shell/tiku_shell_vfs.h>
+#endif
 #if TIKU_P4X_DURABLE
 #include <arch/esp32p4/tiku_nvm_arch.h>
 #endif
@@ -419,6 +424,14 @@ void tiku_p4x_psram_boot(void)
 #if TIKU_SHELL_ENABLE
     tiku_shell_io_set_backend(&tiku_shell_io_uart);
     tiku_shell_init();
+#endif
+#if (TIKU_MCP_ENABLE + 0)
+    /* The server on the console line, with the nodes an agent reads: its own
+     * state, the rules and the jobs. */
+    tiku_mcp_init();
+    if (tiku_vfs_mount("/sys", tiku_mcp_vfs_get()) ||
+        tiku_vfs_mount("/sys", tiku_shell_vfs_rules()) ||
+        tiku_vfs_mount("/sys", tiku_shell_vfs_jobs())) halt("P4X boot: MCP mounts\r\n");
 #endif
 #if TIKU_P4X_BLUETOOTH_HID || (TIKU_DRV_WIFI_HOSTED_ENABLE + 0)
     {
