@@ -8,8 +8,8 @@
  * tiku_trng_arch.c - Ambiq CryptoCell-312 TRNG driver.
  *
  * A ring oscillator is sampled until 192 whitened bits fill the EHR; a failed
- * health test re-arms.  A collection powers the CRYPTO domain, and on the
- * Apollo510 the read that collected powers it down before it returns.
+ * health test re-arms.  A read that collects holds the CryptoCell powered:
+ * through tiku_crypto_arch.c on the Apollo510, for good on the Apollo4.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -19,6 +19,7 @@
 
 #if defined(TIKU_DEVICE_APOLLO510) || defined(TIKU_DEVICE_APOLLO510B)
 #include "apollo510.h"
+#include "tiku_crypto_arch.h"           /* the CryptoCell's power holds */
 #else
 #include "apollo4l.h"          /* apollo4l / apollo4p: register-compatible */
 #endif
@@ -46,7 +47,6 @@
 #define TRNG_CACHE_WORDS     6u          /* EHR_DATA[0..5]                   */
 #define TRNG_SPIN_LIMIT      4000000ul   /* EHRVALID polls per re-arm        */
 #define TRNG_MAX_RETRIES     16u         /* health-test re-arm attempts      */
-#define TRNG_PWRDN_SPIN      20000ul     /* idle / ready polls at power-down */
 
 /* RNGISR bits this driver acts on. */
 #define RNG_ISR_EHR_VALID    (1ul << 0)
@@ -58,6 +58,22 @@
 
 static uint32_t trng_cache[TRNG_CACHE_WORDS]; /**< drained EHR words      */
 static uint8_t  trng_have;                    /**< words left in cache    */
+
+#if defined(TIKU_DEVICE_APOLLO510) || defined(TIKU_DEVICE_APOLLO510B)
+
+/* A failed hold still leaves the domain powered, and the generator runs
+ * without the engines tiku_crypto_arch_hold() waits for. */
+#define TRNG_POWER_UP()    ((void)tiku_crypto_arch_hold())
+#define TRNG_POWER_DOWN()  tiku_crypto_arch_release()
+
+void tiku_trng_arch_init(void)
+{
+}
+
+#else
+
+#define TRNG_POWER_UP()    tiku_trng_arch_init()
+#define TRNG_POWER_DOWN()  ((void)0)     /* the Apollo4 keeps the domain on */
 
 void tiku_trng_arch_init(void)
 {
@@ -73,6 +89,8 @@ void tiku_trng_arch_init(void)
         }
     }
 }
+
+#endif
 
 /** @brief Fill the cache with one 192-bit EHR block; OK or ERR_TIMEOUT. */
 static int trng_collect(void)
@@ -123,49 +141,20 @@ static int trng_collect(void)
     return TIKU_TRNG_ERR_TIMEOUT;
 }
 
-#if defined(TIKU_DEVICE_APOLLO510) || defined(TIKU_DEVICE_APOLLO510B)
-/**
- * @brief Power the CRYPTO domain down, in the AmbiqSuite order: wait for the
- *        CryptoCell to go idle, set HOSTPOWERDOWN, wait for
- *        CRYPTOPWRDOWREADY, then clear PWRENCRYPTO.
- *
- * A powered CryptoCell adds about 0.5 mA to the Apollo510's idle current.
- * When CRYPTOPWRDOWREADY does not rise within TRNG_PWRDN_SPIN polls the
- * domain stays on.
- */
-static void trng_power_down(void)
-{
-    volatile uint32_t spin = 0;
-
-    while (CRYPTO->HOSTCCISIDLE_b.HOSTCCISIDLE == 0u &&
-           ++spin < TRNG_PWRDN_SPIN) {
-    }
-    CRYPTO->HOSTPOWERDOWN_b.HOSTPOWERDOWN = 1u;
-    spin = 0;
-    while (MCUCTRL->MRAMCRYPTOPWRCTRL_b.CRYPTOPWRDOWREADY == 0u) {
-        if (++spin >= TRNG_PWRDN_SPIN) {
-            return;
-        }
-    }
-    PWRCTRL->DEVPWREN_b.PWRENCRYPTO = 0u;
-}
-#define TRNG_POWER_DOWN() trng_power_down()
-#else
-/* The Apollo4 keeps the domain on. */
-#define TRNG_POWER_DOWN() do { } while (0)
-#endif
-
 /**
  * @brief Take the next cached word into @p out, collecting first when the
- *        cache is empty; sets @p collected once a collection has run.
+ *        cache is empty; the first collection of a read powers the
+ *        CryptoCell and sets @p collected.
  */
 static int trng_word(uint32_t *out, uint8_t *collected)
 {
     if (trng_have == 0u) {
         int rc;
 
-        tiku_trng_arch_init();
-        *collected = 1u;
+        if (!*collected) {
+            TRNG_POWER_UP();
+            *collected = 1u;
+        }
         rc = trng_collect();
         if (rc != TIKU_TRNG_OK) {
             return rc;

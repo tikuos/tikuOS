@@ -27,11 +27,11 @@
 #define TIKU_TRNG_ERR_NOT_READY -3  /**< not returned: reads call init      */
 
 /**
- * @brief Power up the CRYPTO (CryptoCell-312) domain if it is off.
- *        Idempotent; the reads call it before each collection.
+ * @brief Power up the CRYPTO (CryptoCell-312) domain on the Apollo4 if it is
+ *        off, waiting a bounded number of polls; no status.
  *
- * Waits a bounded number of polls for the domain to report power and
- * returns without a status if it never does.
+ * Does nothing on the Apollo510.  A read that collects powers the domain on
+ * either part, so no caller needs this first.
  */
 void tiku_trng_arch_init(void);
 
@@ -40,7 +40,7 @@ void tiku_trng_arch_init(void);
  *
  * The fast path returns the next of the 6 cached words; the slow path spins on
  * EHR_VALID for a bounded budget, re-arming on a health-test failure, and on
- * the Apollo510 powers the CRYPTO domain down before it returns.
+ * the Apollo510 drops its hold on the CryptoCell before it returns.
  *
  * @param out  Where to store the random word. Must not be NULL.
  * @return TIKU_TRNG_OK; TIKU_TRNG_ERR_INVALID for a NULL @p out;

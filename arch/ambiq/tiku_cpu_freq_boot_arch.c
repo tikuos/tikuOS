@@ -75,7 +75,8 @@ static unsigned long tiku_ambiq_core_hz(void) {
  * Each user powers its block up itself:
  *   - OTP:    hp_trims_load() and tiku_cpu_freq_ambiq_hp_probe() raise
  *             PWRENOTP around their INFO1 reads and restore it after.
- *   - crypto: tiku_trng_arch_init() raises PWRENCRYPTO and waits PWRSTCRYPTO.
+ *   - crypto: tiku_crypto_arch_hold() raises PWRENCRYPTO, with PWRENOTP while
+ *             the CryptoCell starts.
  *   - trace:  every DWT user sets DEMCR.TRCENA before reading CYCCNT.
  *   - TPIU and ETB: no tikuOS code uses them.
  * The boot ROM and the upper MRAM bank stay powered: MRAM writes go through

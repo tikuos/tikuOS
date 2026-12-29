@@ -2285,6 +2285,8 @@ SRCS += arch/ambiq/tiku_mpu_arch.c
 SRCS += arch/ambiq/tiku_region_arch.c
 SRCS += arch/ambiq/tiku_nvm_region_apollo510.c
 SRCS += arch/ambiq/tiku_gpio_arch.c
+# The CryptoCell-312's power holds, which the TRNG takes, and its hash engine.
+SRCS += arch/ambiq/tiku_crypto_arch.c
 # Board-fitted parts.  Each driver below defines its TIKU_DRV_*_ENABLE as a
 # -D capability macro, so its shell command and VFS nodes gate on it whatever
 # the include order (shell/tiku_shell_config.h).  The capability
@@ -2705,6 +2707,18 @@ else
 SRCS += hal/tiku_cpu.c
 endif
 SRCS += kernel/cpu/tiku_cpu_settings.c
+# TIKU_CRYPTO_ENABLE=1 builds the crypto service, kernel/crypto with
+# /sys/crypto, over the chip's engine.  Default on for apollo510, whose
+# CryptoCell-312 is the one engine under the service; refused on other parts.
+TIKU_CRYPTO_ENABLE ?= $(if $(filter apollo510,$(MCU)),1,0)
+ifeq ($(TIKU_CRYPTO_ENABLE),1)
+ifneq ($(MCU),apollo510)
+$(error TIKU_CRYPTO_ENABLE=1 requires MCU=apollo510; currently MCU=$(MCU))
+endif
+SRCS += kernel/crypto/tiku_crypto.c
+SRCS += kernel/vfs/tree/tiku_vfs_tree_crypto.c
+CFLAGS += -DTIKU_CRYPTO_ENABLE=1
+endif
 # Portable u8 vector kernels: Helium (MVE) code when the -mcpu has it
 # (Cortex-M55, Cortex-M85), a bit-identical scalar path elsewhere.
 # --gc-sections drops the kernels nothing calls.

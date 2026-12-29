@@ -7,14 +7,23 @@
  *
  * tiku_crypto_hal.h - platform routing for the hardware crypto engines.
  *
- * Includes the port's tiku_crypto_arch.h and defines TIKU_CRYPTO_HW to 1 on
- * the builds that carry one: every Nordic port and the FireBeetle 2 ESP32-P4.
+ * TIKU_CRYPTO_ENGINE is 1 where kernel/crypto drives the engine: Apollo510.
+ * TIKU_CRYPTO_HW is 1 where the crypto kit calls the port's offload itself:
+ * every Nordic port and the FireBeetle 2 ESP32-P4.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
 
 #ifndef TIKU_CRYPTO_HAL_H_
 #define TIKU_CRYPTO_HAL_H_
+
+#if defined(TIKU_CRYPTO_ENABLE) && TIKU_CRYPTO_ENABLE && \
+    defined(TIKU_DEVICE_APOLLO510)
+#include <arch/ambiq/tiku_crypto_arch.h>
+#define TIKU_CRYPTO_ENGINE 1
+#else
+#define TIKU_CRYPTO_ENGINE 0
+#endif
 
 #if defined(PLATFORM_NORDIC)
 #include <arch/nordic/tiku_crypto_arch.h>
