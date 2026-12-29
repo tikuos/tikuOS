@@ -24,6 +24,7 @@
 #define STATUS REG(0x48)
 #define START (1u << 31)
 #define UPDATE (1u << 21)
+#define HOLD (1u << 29) /* data and commands change through the output hold register */
 #define ERRORS 0xbfc2u
 #define R1_ERRORS 0xfdffe008u
 #define MUX(p) (0x500e1004u + 4u * (p))
@@ -120,7 +121,7 @@ static int clock_update(void)
 static tiku_ipc_err_t transfer(uint8_t index, uint32_t argument, uint32_t response[4],
                                void *data, unsigned blocks)
 {
-    uint32_t flags = START | (1u << 13), raw = 0, dma = 0;
+    uint32_t flags = START | HOLD | (1u << 13), raw = 0, dma = 0;
     unsigned writing = index == 24 || index == 25, multi = index == 18 || index == 25;
     uint32_t bytes = index == 51 ? 8u : blocks * 512u;
     uint32_t done = 4u | (data ? 8u : 0) | (multi ? 1u << 14 : 0);
