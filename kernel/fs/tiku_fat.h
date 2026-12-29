@@ -23,7 +23,8 @@
 /** @brief Sector size this reader supports; 512 is what eMMC reports. */
 #define TIKU_FAT_SECTOR   512u
 
-/** @brief Longest name, including its NUL, this reader returns or resolves. */
+/** @brief Longest name, including its NUL, this reader returns or resolves;
+ *  UTF-8 bytes. */
 #define TIKU_FAT_NAME_MAX 128u
 
 /** @brief Longest full path, excluding its NUL, this reader resolves. */
@@ -76,7 +77,7 @@ typedef struct {
 
 /** @brief A directory entry, decoded. */
 typedef struct {
-    char     name[TIKU_FAT_NAME_MAX]; /**< long name if present, else 8.3   */
+    char     name[TIKU_FAT_NAME_MAX]; /**< long name in UTF-8, else 8.3     */
     uint32_t size;                    /**< bytes (0 for directories)        */
     uint32_t first_clus;
     uint8_t  is_dir;
@@ -130,8 +131,8 @@ tiku_fat_err_t tiku_fat_opendir(tiku_fat_t *fs, const char *path,
  * @brief Next entry, or ERR_NOENT at the end.
  *
  * Long names are assembled and their checksum checked against the 8.3 entry
- * they belong to; an orphaned, incomplete or mismatched sequence falls back to
- * the short name.
+ * they belong to; an orphaned, incomplete or mismatched sequence, and a name
+ * of TIKU_FAT_NAME_MAX bytes or more, fall back to the short name.
  */
 tiku_fat_err_t tiku_fat_readdir(tiku_fat_t *fs, tiku_fat_dir_t *dir,
                                 tiku_fat_dirent_t *out);
@@ -146,13 +147,25 @@ tiku_fat_err_t tiku_fat_open(tiku_fat_t *fs, const char *path,
                              tiku_fat_file_t *f);
 
 /**
+ * @brief Open a file from the first cluster and size tiku_fat_readdir() gave.
+ *
+ * Fails as tiku_fat_open() does for a first cluster outside the volume.
+ */
+tiku_fat_err_t tiku_fat_open_at(const tiku_fat_t *fs, uint32_t first_clus,
+                                uint32_t size, tiku_fat_file_t *f);
+
+/**
  * @brief Read up to @p n bytes at the current position.
  * @return bytes read (0 at EOF), or negative (-tiku_fat_err_t) on failure.
  */
 int32_t tiku_fat_read(tiku_fat_t *fs, tiku_fat_file_t *f, void *buf,
                       uint32_t n);
 
-/** @brief Seek to an absolute byte offset, at most the file size. */
+/**
+ * @brief Seek to an absolute byte offset, at most the file size.
+ * @note A seek ahead follows the chain from the current cluster, a seek back
+ *       from the first. A failed seek leaves the position as it was.
+ */
 tiku_fat_err_t tiku_fat_seek(tiku_fat_t *fs, tiku_fat_file_t *f,
                              uint32_t pos);
 

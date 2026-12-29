@@ -15,6 +15,7 @@
  */
 
 #include "tiku_fat.h"
+#include <string.h>
 
 /*---------------------------------------------------------------------------*/
 /* LITTLE-ENDIAN ACCESSORS                                                   */
@@ -256,17 +257,49 @@ static void sfn_render(const uint8_t *e, char *out)
     out[n] = '\0';
 }
 
-/** @brief Pull the 13 UTF-16 units out of one long-name entry. */
-static void lfn_chars(const uint8_t *e, char *dst)
+/** @brief Pull the 13 UTF-16 units out of one long-name entry; padding
+ *  after the name's end reads as 0. */
+static void lfn_units(const uint8_t *e, uint16_t *dst)
 {
     static const uint8_t off[13] = { 1,3,5,7,9, 14,16,18,20,22,24, 28,30 };
     unsigned i;
     for (i = 0u; i < 13u; i++) {
         uint16_t u = rd16(&e[off[i]]);
-        /* Non-ASCII renders as '?', which keeps the name's length. */
-        dst[i] = (u == 0u || u == 0xFFFFu) ? '\0'
-               : (u < 0x80u ? (char)u : '?');
+        dst[i] = (u == 0xFFFFu) ? 0u : u;
     }
+}
+
+/**
+ * @brief Render a 0-terminated UTF-16 name as UTF-8.
+ *
+ * A surrogate without its other half becomes U+FFFD.
+ *
+ * @return 1, or 0 for an empty name and for one longer than @p out holds
+ */
+static int lfn_render(const uint16_t *units, char out[TIKU_FAT_NAME_MAX])
+{
+    static const uint8_t lead[4] = { 0u, 0xC0u, 0xE0u, 0xF0u };
+    unsigned n = 0u;
+
+    while (*units != 0u) {
+        uint32_t c = *units++;
+        unsigned more;                          /* bytes after the first   */
+
+        if (c >= 0xD800u && c < 0xDC00u &&
+            *units >= 0xDC00u && *units < 0xE000u) {
+            c = 0x10000u + ((c - 0xD800u) << 10) + (*units++ - 0xDC00u);
+        } else if (c >= 0xD800u && c < 0xE000u) {
+            c = 0xFFFDu;
+        }
+        more = (c < 0x80u) ? 0u : (c < 0x800u) ? 1u : (c < 0x10000u) ? 2u : 3u;
+        if (n + more + 1u >= TIKU_FAT_NAME_MAX) { return 0; }
+        out[n++] = (char)(lead[more] | (c >> (6u * more)));
+        while (more-- != 0u) {
+            out[n++] = (char)(0x80u | ((c >> (6u * more)) & 0x3Fu));
+        }
+    }
+    out[n] = '\0';
+    return n != 0u;
 }
 
 /** @brief Point @p dir at the first entry of the directory at @p clus. */
@@ -286,13 +319,12 @@ tiku_fat_err_t tiku_fat_readdir(tiku_fat_t *fs, tiku_fat_dir_t *dir,
                                 tiku_fat_dirent_t *out)
 {
     uint8_t  sec[TIKU_FAT_SECTOR];
-    char     lfn[TIKU_FAT_NAME_MAX];
+    uint16_t lfn[TIKU_FAT_NAME_MAX];
     uint8_t  lfn_sum = 0u;
     int      lfn_have = 0;
     unsigned lfn_next = 0u;            /* ordinal the next piece must carry */
 
     if (fs == NULL || dir == NULL || out == NULL) { return TIKU_FAT_ERR_ARG; }
-    lfn[0] = '\0';
 
     while (!dir->done) {
         const uint8_t *e;
@@ -320,15 +352,15 @@ tiku_fat_err_t tiku_fat_readdir(tiku_fat_t *fs, tiku_fat_dir_t *dir,
             dir->ent_in_sec++;
 
             if (e[0] == 0x00u) { dir->done = 1u; return TIKU_FAT_ERR_NOENT; }
-            if (e[0] == 0xE5u) { lfn_have = 0; lfn[0] = '\0'; continue; }
+            if (e[0] == 0xE5u) { lfn_have = 0; continue; }
 
             if ((e[11] & ATTR_LFN) == ATTR_LFN) {
                 unsigned ord = e[0] & 0x1Fu;
-                char part[13];
+                uint16_t part[13];
                 unsigned k;
                 if (ord == 0u || ord > 20u) { lfn_have = 0; continue; }
                 if (e[0] & 0x40u) {            /* last piece: restart      */
-                    lfn[0] = '\0';
+                    memset(lfn, 0, sizeof lfn);
                     lfn_sum = e[13];
                     lfn_have = 1;
                     lfn_next = ord;
@@ -341,39 +373,29 @@ tiku_fat_err_t tiku_fat_readdir(tiku_fat_t *fs, tiku_fat_dir_t *dir,
                     continue;
                 }
                 lfn_next = ord - 1u;
-                lfn_chars(e, part);
-                /* Pieces arrive last first, so piece `ord` occupies
-                 * characters (ord-1)*13 onward. */
-                for (k = 0u; k < 13u; k++) {
+                lfn_units(e, part);
+                /* Pieces arrive last first, so piece `ord` occupies units
+                 * (ord-1)*13 onward. */
+                for (k = 0u; k < 13u && part[k] != 0u; k++) {
                     unsigned idx = ((ord - 1u) * 13u) + k;
-                    if (idx >= TIKU_FAT_NAME_MAX - 1u) { break; }
+                    if (idx >= TIKU_FAT_NAME_MAX - 1u) {
+                        lfn_have = 0;           /* longer than a name holds */
+                        break;
+                    }
                     lfn[idx] = part[k];
-                    if (part[k] == '\0') { break; }
-                }
-                if ((e[0] & 0x40u) && (ord * 13u) < TIKU_FAT_NAME_MAX) {
-                    /* A name that fills its last piece carries no NUL of
-                     * its own, so the end is marked here. */
-                    lfn[ord * 13u] = '\0';
                 }
                 continue;
             }
 
-            if (e[11] & ATTR_VOLID) { lfn_have = 0; lfn[0] = '\0'; continue; }
+            if (e[11] & ATTR_VOLID) { lfn_have = 0; continue; }
 
             /*
              * A short entry ends the run.  The long name is used only if it
-             * reached piece 1 and its checksum matches this entry; an orphaned,
-             * incomplete or mismatched sequence is discarded and the 8.3 name
-             * used instead.
+             * reached piece 1, its checksum matches this entry and it fits
+             * out->name; otherwise the 8.3 name is used.
              */
-            if (lfn_have && lfn_next == 0u && lfn_sum == sfn_checksum(e) &&
-                lfn[0] != '\0') {
-                unsigned k;
-                for (k = 0u; k < TIKU_FAT_NAME_MAX - 1u && lfn[k]; k++) {
-                    out->name[k] = lfn[k];
-                }
-                out->name[k] = '\0';
-            } else {
+            if (!(lfn_have && lfn_next == 0u && lfn_sum == sfn_checksum(e) &&
+                  lfn_render(lfn, out->name))) {
                 sfn_render(e, out->name);
             }
             out->is_dir     = (e[11] & ATTR_DIR) ? 1u : 0u;
@@ -484,15 +506,22 @@ tiku_fat_err_t tiku_fat_open(tiku_fat_t *fs, const char *path,
     rc = path_walk(fs, path, &e);
     if (rc != TIKU_FAT_OK) { return rc; }
     if (e.is_dir)          { return TIKU_FAT_ERR_NOTDIR; }
+    return tiku_fat_open_at(fs, e.first_clus, e.size, f);
+}
+
+tiku_fat_err_t tiku_fat_open_at(const tiku_fat_t *fs, uint32_t first_clus,
+                                uint32_t size, tiku_fat_file_t *f)
+{
+    if (fs == NULL || f == NULL) { return TIKU_FAT_ERR_ARG; }
     /* An empty file has no cluster, and its entry says 0. */
-    if (e.size != 0u && !clus_ok(fs, e.first_clus)) {
+    if (size != 0u && !clus_ok(fs, first_clus)) {
         return TIKU_FAT_ERR_CORRUPT;
     }
 
-    f->first_clus = e.first_clus;
-    f->size       = e.size;
+    f->first_clus = first_clus;
+    f->size       = size;
     f->pos        = 0u;
-    f->clus       = e.first_clus;
+    f->clus       = first_clus;
     return TIKU_FAT_OK;
 }
 
@@ -502,7 +531,7 @@ tiku_fat_err_t tiku_fat_open(tiku_fat_t *fs, const char *path,
 
 tiku_fat_err_t tiku_fat_seek(tiku_fat_t *fs, tiku_fat_file_t *f, uint32_t pos)
 {
-    uint32_t bytes_per_clus, want, i;
+    uint32_t bytes_per_clus, want, at, clus;
 
     if (fs == NULL || f == NULL) { return TIKU_FAT_ERR_ARG; }
     if (pos > f->size)           { return TIKU_FAT_ERR_ARG; }
@@ -512,18 +541,24 @@ tiku_fat_err_t tiku_fat_seek(tiku_fat_t *fs, tiku_fat_file_t *f, uint32_t pos)
      * sequential read: the next read follows the link, and a seek to the end
      * of a file that ends on a boundary needs no cluster past its last. */
     want = (pos == 0u) ? 0u : (pos - 1u) / bytes_per_clus;
+    at   = (f->pos == 0u) ? 0u : (f->pos - 1u) / bytes_per_clus;
+    clus = f->clus;
 
-    /* Each seek walks the chain from the first cluster, one FAT read per
-     * cluster; tiku_fat_read() does not seek. */
-    f->clus = f->first_clus;
-    for (i = 0u; i < want; i++) {
+    /* The chain links forward only: a seek back walks from the first cluster,
+     * one FAT read per cluster. */
+    if (want < at) {
+        at   = 0u;
+        clus = f->first_clus;
+    }
+    for (; at < want; at++) {
         uint32_t next;
-        tiku_fat_err_t rc = fat_next(fs, f->clus, &next);
+        tiku_fat_err_t rc = fat_next(fs, clus, &next);
         if (rc != TIKU_FAT_OK) { return rc; }
         if (next == 0u)        { return TIKU_FAT_ERR_CORRUPT; }
-        f->clus = next;
+        clus = next;
     }
-    f->pos = pos;
+    f->clus = clus;
+    f->pos  = pos;
     return TIKU_FAT_OK;
 }
 
