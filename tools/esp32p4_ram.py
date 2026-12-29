@@ -144,6 +144,8 @@ def validate_elf(data, image):
             required = {b"rv32i", b"m", b"a", b"f", b"c", b"zicsr", b"zifencei"}
             allowed = required | {b"zmmul", b"zaamo", b"zalrsc", b"zca",
                                   b"zcf"}
+            if start == P4X_RAM_START:      # revision 3: bit, loop and vector units
+                allowed |= {b"b", b"zba", b"zbb", b"zbs", b"xesploop", b"xespv"}
             parts = isa[0].split(b"_") if len(isa) == 1 else []
             names = {re.sub(rb"[0-9]+p[0-9]+$", b"", p) for p in parts}
             attributes = required <= names <= allowed and all(

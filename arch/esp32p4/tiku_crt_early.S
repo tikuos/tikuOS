@@ -176,8 +176,9 @@ tiku_esp32p4_diagnostic_trap:
     lw t1, 16(t0)
     li t2, 2
     bgeu t1, t2, .Lpark
-    andi t2, sp, 15
-    bnez t2, .Lbad_sp
+    /* Assembly may leave SP between 16-byte steps: the frame starts at the
+     * step below, and the return puts the interrupted SP back. */
+    andi sp, sp, -16
 #if defined(TIKU_BOARD_ESP32_P4X_FUNCTION_EV_BOARD) && TIKU_THREADS_ENABLE
     /* A foreground worker may run on a stack leased from external RAM. */
     bnez t1, .Linternal_sp
@@ -237,8 +238,8 @@ tiku_esp32p4_diagnostic_trap:
     sw t1, 24(sp)
     lw t1, 8(t0)
     sw t1, 28(sp)
-    addi t0, sp, TIKU_P4_FRAME_SIZE
-    sw t0, 8(sp)
+    lw t1, 12(t0)
+    sw t1, 8(sp)
     csrr t0, mepc
     sw t0, TIKU_P4_FRAME_PC(sp)
     csrr t0, mstatus
