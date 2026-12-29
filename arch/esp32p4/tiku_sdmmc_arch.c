@@ -7,7 +7,9 @@
  *
  * tiku_sdmmc_arch.c - P4 slot1 commands, clocking and one-burst IDMAC ownership.
  *
- * Registers follow ESP-IDF 4d59230 hw_ver1 sdmmc and clock definitions.
+ * Holds the controller both slots share: it runs while slot1 is open or a
+ * card is held in slot0. Registers follow ESP-IDF 4d59230 hw_ver1 sdmmc and
+ * clock definitions.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -49,6 +51,12 @@
 #define BIT(n) (1u << ((n) % 32u))
 #define SPINS 200000u
 #define COMMAND_US 3000u
+#define CLOCK_GATE REG(0x10)
+#define CARD_WIDTH REG(0x18)
+#define SLOT1_GATE ((1u << 1) | (1u << 17))  /* enable and low-power bits */
+#define SLOT1_WIDTH ((1u << 1) | (1u << 17)) /* four-bit and eight-bit bits */
+#define USER_SLOT1 1u
+#define USER_CARD 2u
 
 static const unsigned pins[6] = {14, 15, 16, 17, 18, 19};
 static const unsigned signals[6] = {2, 3, 4, 5, 0, 1};
@@ -66,6 +74,7 @@ static struct {
 
 static tiku_p4_sdmmc_status_t state;
 static uint8_t card_claimed;
+static uint8_t users; /* slots that keep the controller running */
 static void *stage;
 static uint16_t stage_capacity, stage_length;
 static uint8_t stage_write;
@@ -194,9 +203,66 @@ static void pads_close(void)
 /* CONTROLLER LEASE AND COMMANDS                                             */
 /*---------------------------------------------------------------------------*/
 
+/**
+ * @brief Add @p user, turning the controller on for the first one.
+ * @return OK; BUSY when another driver has it on; TIMEOUT from its reset
+ */
+static tiku_ipc_err_t controller_on(uint8_t user)
+{
+    if (users) {
+        users |= user;
+        return TIKU_IPC_OK;
+    }
+    saved_clock[0] = TIKU_P4_REG_READ(SYS_CLOCK);
+    saved_clock[1] = TIKU_P4_REG_READ(CORE_CLOCK);
+    saved_clock[2] = TIKU_P4_REG_READ(PHASE_CLOCK);
+    saved_clock[3] = TIKU_P4_REG_READ(RESET);
+    /* An enabled controller may belong to a different slot owner. */
+    if (saved_clock[0] & SYS_BIT) {
+        return TIKU_IPC_BUSY;
+    }
+    users = user;
+    bits(SYS_CLOCK, SYS_BIT, SYS_BIT);
+    bits(CORE_CLOCK, CORE_BITS, 1u << 24);
+    /* 160 MHz / 4 = 40 MHz CIU; drive phase 180 degrees, sample phase zero. */
+    bits(PHASE_CLOCK, PHASE_BITS,
+         (3u << 9) | (1u << 13) | (3u << 17) | (1u << 23) | (7u << 27));
+    bits(PHASE_CLOCK, 1u << 8, 1u << 8);
+    bits(PHASE_CLOCK, 1u << 8, 0);
+    bits(RESET, RESET_BIT, RESET_BIT);
+    bits(RESET, RESET_BIT, 0);
+    TIKU_P4_REG_WRITE(CTRL, 7);
+    TIKU_P4_REG_WRITE(BMOD, 1);
+    if (!clear_wait(CTRL, 7) || !clear_wait(BMOD, 1)) {
+        return TIKU_IPC_TIMEOUT;
+    }
+    TIKU_P4_REG_WRITE(REG(0x24), 0);
+    TIKU_P4_REG_WRITE(REG(0x90), 0x337u);
+    TIKU_P4_REG_WRITE(REG(0x14), UINT32_MAX);
+    TIKU_P4_REG_WRITE(REG(0x4c), (3u << 28) | (63u << 16) | 64u);
+    TIKU_P4_REG_WRITE(CARD_WIDTH, 0);
+    return TIKU_IPC_OK;
+}
+
+/** @brief Remove @p user; the last one restores the controller's clocks. */
+static void controller_off(uint8_t user)
+{
+    if (!(users & user)) {
+        return;
+    }
+    users &= (uint8_t)~user;
+    if (users) {
+        return;
+    }
+    bits(RESET, RESET_BIT, saved_clock[3]);
+    bits(PHASE_CLOCK, PHASE_BITS, saved_clock[2]);
+    bits(CORE_CLOCK, CORE_BITS, saved_clock[1]);
+    bits(SYS_CLOCK, SYS_BIT, saved_clock[0]);
+}
+
 tiku_ipc_err_t tiku_p4_sdmmc_boot_quiesce(void)
 {
-    if (state.opened) {
+    if (users) {
         return TIKU_IPC_BUSY;
     }
     if (!(TIKU_P4_REG_READ(SYS_CLOCK) & SYS_BIT)) {
@@ -218,39 +284,22 @@ tiku_ipc_err_t tiku_p4_sdmmc_boot_quiesce(void)
 
 tiku_ipc_err_t tiku_p4_sdmmc_open(void)
 {
-    if (state.opened) {
+    tiku_ipc_err_t result;
+
+    if (state.opened || card_claimed) {
         return TIKU_IPC_BUSY;
     }
-    saved_clock[0] = TIKU_P4_REG_READ(SYS_CLOCK);
-    saved_clock[1] = TIKU_P4_REG_READ(CORE_CLOCK);
-    saved_clock[2] = TIKU_P4_REG_READ(PHASE_CLOCK);
-    saved_clock[3] = TIKU_P4_REG_READ(RESET);
-    /* An enabled controller may belong to a different slot owner. */
-    if (saved_clock[0] & SYS_BIT) {
-        return TIKU_IPC_BUSY;
+    result = controller_on(USER_SLOT1);
+    if (result == TIKU_IPC_BUSY) {
+        return result;
     }
     state = (tiku_p4_sdmmc_status_t){.opened = 1, .width = 1};
     pads_open();
-    bits(SYS_CLOCK, SYS_BIT, SYS_BIT);
-    bits(CORE_CLOCK, CORE_BITS, 1u << 24);
-    /* 160 MHz / 4 = 40 MHz CIU; drive phase 180 degrees, sample phase zero. */
-    bits(PHASE_CLOCK, PHASE_BITS,
-         (3u << 9) | (1u << 13) | (3u << 17) | (1u << 23) | (7u << 27));
-    bits(PHASE_CLOCK, 1u << 8, 1u << 8);
-    bits(PHASE_CLOCK, 1u << 8, 0);
-    bits(RESET, RESET_BIT, RESET_BIT);
-    bits(RESET, RESET_BIT, 0);
-    TIKU_P4_REG_WRITE(CTRL, 7);
-    TIKU_P4_REG_WRITE(BMOD, 1);
-    if (!clear_wait(CTRL, 7) || !clear_wait(BMOD, 1)) {
+    if (result != TIKU_IPC_OK) {
         state.errors++;
-        return TIKU_IPC_TIMEOUT;
+        return result;
     }
-    TIKU_P4_REG_WRITE(REG(0x24), 0);
-    TIKU_P4_REG_WRITE(REG(0x90), 0x337u);
-    TIKU_P4_REG_WRITE(REG(0x14), UINT32_MAX);
-    TIKU_P4_REG_WRITE(REG(0x4c), (3u << 28) | (63u << 16) | 64u);
-    TIKU_P4_REG_WRITE(REG(0x18), 0);
+    bits(CARD_WIDTH, SLOT1_WIDTH, 0);
     return tiku_p4_sdmmc_clock(400000);
 }
 
@@ -265,16 +314,17 @@ tiku_ipc_err_t tiku_p4_sdmmc_clock(uint32_t hz)
         return TIKU_IPC_INVALID;
     }
     divider = (40000000u + 2u * hz - 1u) / (2u * hz);
-    TIKU_P4_REG_WRITE(REG(0x10), 0);
+    bits(CLOCK_GATE, SLOT1_GATE, 0);
     if (update_clock() != TIKU_IPC_OK) {
         return TIKU_IPC_TIMEOUT;
     }
-    TIKU_P4_REG_WRITE(REG(0x0c), 4u);
-    TIKU_P4_REG_WRITE(REG(0x08), divider << 8);
+    /* Slot1 runs from divider 1, slot0 from divider 0. */
+    bits(REG(0x0c), 3u << 2, 1u << 2);
+    bits(REG(0x08), 255u << 8, divider << 8);
     if (update_clock() != TIKU_IPC_OK) {
         return TIKU_IPC_TIMEOUT;
     }
-    TIKU_P4_REG_WRITE(REG(0x10), 2u);
+    bits(CLOCK_GATE, SLOT1_GATE, 1u << 1);
     if (update_clock() != TIKU_IPC_OK) {
         return TIKU_IPC_TIMEOUT;
     }
@@ -356,7 +406,7 @@ tiku_ipc_err_t tiku_p4_sdmmc_width(uint8_t width)
     if (!state.opened || state.active || (width != 1 && width != 4)) {
         return TIKU_IPC_INVALID;
     }
-    TIKU_P4_REG_WRITE(REG(0x18), width == 4 ? 2u : 0);
+    bits(CARD_WIDTH, SLOT1_WIDTH, width == 4 ? 1u << 1 : 0);
     state.width = width;
     return TIKU_IPC_OK;
 }
@@ -547,13 +597,10 @@ tiku_ipc_err_t tiku_p4_sdmmc_close(void)
     if (!tiku_p4_sdmmc_abort()) {
         return TIKU_IPC_BUSY;
     }
-    TIKU_P4_REG_WRITE(REG(0x10), 0);
+    bits(CLOCK_GATE, SLOT1_GATE, 0);
     (void)update_clock();
     pads_close();
-    bits(RESET, RESET_BIT, saved_clock[3]);
-    bits(PHASE_CLOCK, PHASE_BITS, saved_clock[2]);
-    bits(CORE_CLOCK, CORE_BITS, saved_clock[1]);
-    bits(SYS_CLOCK, SYS_BIT, saved_clock[0]);
+    controller_off(USER_SLOT1);
     state.opened = 0;
     return TIKU_IPC_OK;
 }
@@ -567,18 +614,30 @@ void tiku_p4_sdmmc_status(tiku_p4_sdmmc_status_t *out)
 
 tiku_ipc_err_t tiku_p4_sdmmc_card_claim(void)
 {
-    if (!state.opened) {
-        return TIKU_IPC_INVALID;
-    }
-    if (card_claimed || state.active || (TIKU_P4_REG_READ(CMD) & START) ||
-        (TIKU_P4_REG_READ(REG(0x48)) & (1u << 10))) {
+    if (card_claimed || state.active) {
         return TIKU_IPC_BUSY;
+    }
+    if (users && ((TIKU_P4_REG_READ(CMD) & START) ||
+                  (TIKU_P4_REG_READ(REG(0x48)) & (1u << 10)))) {
+        return TIKU_IPC_BUSY;
+    }
+    if (!(users & USER_CARD)) {
+        tiku_ipc_err_t result = controller_on(USER_CARD);
+        if (result != TIKU_IPC_OK) {
+            if (result != TIKU_IPC_BUSY) {
+                controller_off(USER_CARD);
+            }
+            return result;
+        }
     }
     card_claimed = 1;
     return TIKU_IPC_OK;
 }
 
-void tiku_p4_sdmmc_card_release(void)
+void tiku_p4_sdmmc_card_release(uint8_t keep)
 {
     card_claimed = 0;
+    if (!keep) {
+        controller_off(USER_CARD);
+    }
 }

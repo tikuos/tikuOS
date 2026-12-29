@@ -33,6 +33,8 @@
 #define INPUT(s) (0x500e0158u + 4u * (s))
 #define LDO 0x501151d8u
 #define LDO_ANA 0x501151dcu
+#define FIFO REG(0x4c)
+#define CARD_FIFO ((3u << 28) | (15u << 16) | 16u) /* burst length and watermarks */
 
 static const uint8_t offsets[] = {0, 8, 12, 16, 20, 24, 28, 32, 36, 76, 128, 136, 144};
 static uint32_t saved_regs[sizeof offsets], saved_ldo[2], saved_inputs[2];
@@ -47,7 +49,7 @@ static struct {
 
 static uint8_t card_stage[4096] __attribute__((section(".p4.ipc"), aligned(64)));
 static tiku_p4_sdcard_t *owner;
-static uint8_t claimed, configured, selected, writable;
+static uint8_t claimed, configured, selected, writable, parked;
 static uint64_t write_first, write_end;
 
 /*---------------------------------------------------------------------------*/
@@ -339,7 +341,7 @@ static int configure(void)
     TIKU_P4_REG_WRITE(REG(0x24), 0);
     TIKU_P4_REG_WRITE(REG(0x90), 0x337u);
     TIKU_P4_REG_WRITE(REG(0x14), (40000u << 8) | 255u);
-    TIKU_P4_REG_WRITE(REG(0x4c), (3u << 28) | (15u << 16) | 16u);
+    TIKU_P4_REG_WRITE(FIFO, CARD_FIFO);
     field(REG(0x18), (1u << 16) | 1u, 0);
     field(REG(0x10), 0x10001u, 0);
     if (clock_update()) {
@@ -362,7 +364,7 @@ tiku_ipc_err_t tiku_p4_sdcard_open(tiku_p4_sdcard_t *card)
     if (!card) {
         return TIKU_IPC_INVALID;
     }
-    if (claimed) {
+    if (claimed || parked) {
         return TIKU_IPC_BUSY;
     }
     memset(card, 0, sizeof *card);
@@ -471,8 +473,44 @@ int tiku_p4_sdcard_read(uint32_t lba, void *buffer, void *context)
     return result;
 }
 
+tiku_ipc_err_t tiku_p4_sdcard_park(void)
+{
+    if (!claimed || !selected) {
+        return TIKU_IPC_INVALID;
+    }
+    /* Slot1 finds the watermarks its own driver set. */
+    TIKU_P4_REG_WRITE(FIFO, saved_regs[9]);
+    claimed = writable = 0;
+    parked = 1;
+    tiku_p4_sdmmc_card_release(1);
+    return TIKU_IPC_OK;
+}
+
+tiku_ipc_err_t tiku_p4_sdcard_resume(tiku_p4_sdcard_t *card)
+{
+    tiku_ipc_err_t result;
+
+    if (!parked || !card || card != owner) {
+        return TIKU_IPC_INVALID;
+    }
+    result = tiku_p4_sdmmc_card_claim();
+    if (result) {
+        return result;
+    }
+    parked = 0;
+    claimed = 1;
+    TIKU_P4_REG_WRITE(FIFO, CARD_FIFO);
+    return TIKU_IPC_OK;
+}
+
 tiku_ipc_err_t tiku_p4_sdcard_close(void)
 {
+    if (parked) {
+        tiku_ipc_err_t result = tiku_p4_sdcard_resume(owner);
+        if (result) {
+            return result;
+        }
+    }
     if (!claimed) {
         return TIKU_IPC_OK;
     }
@@ -495,18 +533,20 @@ tiku_ipc_err_t tiku_p4_sdcard_close(void)
         if (clock_update()) {
             return TIKU_IPC_BUSY;
         }
-        TIKU_P4_REG_WRITE(REG(8), saved_regs[1]);
-        TIKU_P4_REG_WRITE(REG(12), saved_regs[2]);
+        /* Slot1's own fields of these registers can have changed since. */
+        field(REG(8), 255u, saved_regs[1]);
+        field(REG(12), 3u, saved_regs[2]);
         if (clock_update()) {
             return TIKU_IPC_BUSY;
         }
-        TIKU_P4_REG_WRITE(REG(16), saved_regs[3]);
+        field(REG(16), 0x10001u, saved_regs[3]);
         if (clock_update()) {
             return TIKU_IPC_BUSY;
         }
+        field(REG(24), 0x10001u, saved_regs[5]);
         for (unsigned n = 0; n < sizeof offsets; n++) {
             if (offsets[n] != 0 && offsets[n] != 8 && offsets[n] != 12 &&
-                offsets[n] != 16 && offsets[n] != 128) {
+                offsets[n] != 16 && offsets[n] != 24 && offsets[n] != 128) {
                 TIKU_P4_REG_WRITE(REG(offsets[n]), saved_regs[n]);
             }
         }
@@ -532,7 +572,7 @@ tiku_ipc_err_t tiku_p4_sdcard_close(void)
     }
     claimed = configured = selected = 0;
     owner = NULL;
-    tiku_p4_sdmmc_card_release();
+    tiku_p4_sdmmc_card_release(0);
     return TIKU_IPC_OK;
 }
 
