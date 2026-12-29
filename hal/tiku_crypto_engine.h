@@ -8,7 +8,7 @@
  * tiku_crypto_engine.h - contract between kernel/crypto and a port's engine.
  *
  * A port implements these in arch/<port>/tiku_crypto_arch.c.  kernel/crypto
- * makes the calls from process or worker context, one hash at a time.
+ * makes the calls from process or worker context, one operation at a time.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -62,5 +62,58 @@ uint32_t tiku_crypto_arch_power_ups(void);
 int tiku_crypto_arch_hash_blocks(tiku_crypto_arch_hash_t alg,
                                  uint32_t state[8], const void *data,
                                  size_t blocks);
+
+/** @brief AES modes an engine runs over plain data. */
+typedef enum {
+    TIKU_CRYPTO_ARCH_ECB = 0,
+    TIKU_CRYPTO_ARCH_CBC,
+    TIKU_CRYPTO_ARCH_CTR             /**< 128-bit big-endian counter       */
+} tiku_crypto_arch_cipher_t;
+
+/**
+ * @brief Encrypt or decrypt with AES.
+ *
+ * @param key_len  16, 24 or 32
+ * @param iv       CBC's chaining block or CTR's counter, advanced past the
+ *                 data; NULL for ECB
+ * @param out      @p len bytes; may be @p in
+ * @param len      A multiple of 16; any length for CTR
+ * @return 0, or -1 on an engine error, with @p out undefined
+ */
+int tiku_crypto_arch_cipher(tiku_crypto_arch_cipher_t alg, int decrypt,
+                            const uint8_t *key, size_t key_len,
+                            uint8_t iv[16], const void *in, void *out,
+                            size_t len);
+
+/**
+ * @brief AES-GCM over one message.
+ *
+ * @param j0       The first counter block, which ends in 0, 0, 0, 1
+ * @param lengths  The bit lengths of @p aad and @p in, 64 bits each,
+ *                 big-endian
+ * @param out      @p len bytes; may be @p in
+ * @param tag      The tag over @p aad and the ciphertext, in both directions
+ * @return 0, or -1 on an engine error, with @p out and @p tag undefined
+ */
+int tiku_crypto_arch_gcm(int decrypt, const uint8_t *key, size_t key_len,
+                         const uint8_t j0[16], const uint8_t lengths[16],
+                         const void *aad, size_t aad_len, const void *in,
+                         void *out, size_t len, uint8_t tag[16]);
+
+/**
+ * @brief AES-CCM over one message (SP 800-38C).
+ *
+ * @param b0     The first MAC block
+ * @param a0     The counter block for the tag; its counter is 0
+ * @param first  The encoded length of @p aad, @p first_len bytes
+ * @param out    @p len bytes; may be @p in
+ * @param tag    All 16 bytes of the tag, in both directions
+ * @return 0, or -1 on an engine error, with @p out and @p tag undefined
+ */
+int tiku_crypto_arch_ccm(int decrypt, const uint8_t *key, size_t key_len,
+                         const uint8_t b0[16], const uint8_t a0[16],
+                         const uint8_t *first, size_t first_len,
+                         const void *aad, size_t aad_len, const void *in,
+                         void *out, size_t len, uint8_t tag[16]);
 
 #endif /* TIKU_CRYPTO_ENGINE_H_ */

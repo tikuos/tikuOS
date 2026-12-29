@@ -27,6 +27,7 @@
 #define TIKU_CRYPTO_ERR_PARAM       -1  /**< bad argument                    */
 #define TIKU_CRYPTO_ERR_UNSUPPORTED -2  /**< no engine runs this operation   */
 #define TIKU_CRYPTO_ERR_ENGINE      -3  /**< the engine failed; no result    */
+#define TIKU_CRYPTO_ERR_AUTH        -4  /**< the tag does not match          */
 
 /*---------------------------------------------------------------------------*/
 /* HASH                                                                      */
@@ -88,6 +89,87 @@ int tiku_crypto_hash_update(tiku_crypto_hash_t *h, const void *msg,
  * @return TIKU_CRYPTO_OK; else the hash's first error, @p digest unchanged
  */
 int tiku_crypto_hash_final(tiku_crypto_hash_t *h, uint8_t *digest);
+
+/*---------------------------------------------------------------------------*/
+/* KEYS                                                                      */
+/*---------------------------------------------------------------------------*/
+
+/** @brief Names a key.  The bytes stay the caller's, unchanged while a call
+ *         uses them. */
+typedef struct {
+    const uint8_t *bytes;
+    size_t         len;              /**< bytes                             */
+} tiku_crypto_key_t;
+
+/*---------------------------------------------------------------------------*/
+/* CIPHERS                                                                   */
+/*---------------------------------------------------------------------------*/
+
+/** @brief Ciphers without a tag, each with a 16, 24 or 32-byte key. */
+typedef enum {
+    TIKU_CRYPTO_AES_ECB = 0,         /**< whole blocks; no IV               */
+    TIKU_CRYPTO_AES_CBC,             /**< whole blocks                      */
+    TIKU_CRYPTO_AES_CTR              /**< any length; 128-bit counter       */
+} tiku_crypto_cipher_alg_t;
+
+/** @brief Block, IV and counter length of the ciphers above, in bytes. */
+#define TIKU_CRYPTO_AES_BLOCK  16u
+
+/**
+ * @brief Encrypt or decrypt @p len bytes.
+ *
+ * A message may span calls that each pass whole blocks: @p iv comes back as
+ * the next call needs it.
+ *
+ * @param iv   CBC's initialisation vector or CTR's first counter block;
+ *             NULL for ECB
+ * @param out  @p len bytes; @p in itself, or memory apart from it
+ * @return TIKU_CRYPTO_OK or an error; after TIKU_CRYPTO_ERR_ENGINE @p out is
+ *         zeroed and @p iv unchanged
+ */
+int tiku_crypto_cipher(tiku_crypto_cipher_alg_t alg, int decrypt,
+                       const tiku_crypto_key_t *key, uint8_t *iv,
+                       const void *in, void *out, size_t len);
+
+/** @brief Ciphers with a tag, each with a 16, 24 or 32-byte key. */
+typedef enum {
+    TIKU_CRYPTO_AES_GCM = 0,         /**< 12-byte nonce; tag of 12 to 16    */
+    TIKU_CRYPTO_AES_CCM              /**< nonce of 7 to 13; tag of 4, 6 .. 16 */
+} tiku_crypto_aead_alg_t;
+
+/** @brief Longest tag, in bytes. */
+#define TIKU_CRYPTO_TAG_MAX    16u
+
+/** @brief One message for tiku_crypto_aead_seal() or _open(). */
+typedef struct {
+    const uint8_t *nonce;            /**< never twice under one key         */
+    size_t         nonce_len;
+    const void    *aad;              /**< authenticated, not encrypted      */
+    size_t         aad_len;
+    const void    *in;
+    void          *out;              /**< len bytes; in itself, or apart    */
+    size_t         len;
+} tiku_crypto_msg_t;
+
+/**
+ * @brief Encrypt a message and make its tag.
+ * @return TIKU_CRYPTO_OK or an error, with the output and the tag zeroed
+ *         after TIKU_CRYPTO_ERR_ENGINE
+ */
+int tiku_crypto_aead_seal(tiku_crypto_aead_alg_t alg,
+                          const tiku_crypto_key_t *key,
+                          const tiku_crypto_msg_t *m, uint8_t *tag,
+                          size_t tag_len);
+
+/**
+ * @brief Check a message's tag and decrypt it.
+ * @return TIKU_CRYPTO_OK; TIKU_CRYPTO_ERR_AUTH or _ENGINE with the output
+ *         zeroed; another error
+ */
+int tiku_crypto_aead_open(tiku_crypto_aead_alg_t alg,
+                          const tiku_crypto_key_t *key,
+                          const tiku_crypto_msg_t *m, const uint8_t *tag,
+                          size_t tag_len);
 
 /*---------------------------------------------------------------------------*/
 /* POWER                                                                     */

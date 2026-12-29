@@ -5,11 +5,11 @@
  *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
  *
- * tiku_crypto.c - hashes on the chip's engine, provider choice and counts.
+ * tiku_crypto.c - hashes and AES on the chip's engine, choice and counts.
  *
- * The engine compresses whole blocks (hal/tiku_crypto_engine.h); buffering,
- * padding and byte order are here.  A known answer is checked before the
- * engine's first use, and an engine that fails it stays unused.
+ * The engine takes blocks and formed counters (hal/tiku_crypto_engine.h);
+ * padding, nonces and tag checks are here.  Known answers are checked before
+ * the engine's first use, and an engine that fails one stays unused.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -111,7 +111,7 @@ static tiku_crypto_arch_hash_t arch_hash(tiku_crypto_hash_alg_t alg)
 }
 
 /** @brief 1 when the engine hashes "abc" to the FIPS 180-4 digests. */
-static int engine_check(void)
+static int hash_check(void)
 {
     static const uint32_t sha1_abc[5] = {
         0xa9993e36u, 0x4706816au, 0xba3e2571u, 0x7850c26cu, 0x9cd0d89du
@@ -134,7 +134,52 @@ static int engine_check(void)
            memcmp(s2, sha256_abc, sizeof sha256_abc) == 0;
 }
 
-/** @brief 1 when the mode allows the engine and it passed its check, which
+static int aead_run(tiku_crypto_aead_alg_t alg, int decrypt,
+                    const tiku_crypto_key_t *key, const tiku_crypto_msg_t *m,
+                    size_t tag_len, uint8_t full[16]);
+
+/** @brief 1 when the engine seals GCM's second test case (128-bit key) and
+ *         SP 800-38C's first example. */
+static int aead_check(void)
+{
+    static const uint8_t gcm_out[32] = {
+        0x03, 0x88, 0xda, 0xce, 0x60, 0xb6, 0xa3, 0x92,
+        0xf3, 0x28, 0xc2, 0xb9, 0x71, 0xb2, 0xfe, 0x78,
+        0xab, 0x6e, 0x47, 0xd4, 0x2c, 0xec, 0x13, 0xbd,
+        0xf5, 0x3a, 0x67, 0xb2, 0x12, 0x57, 0xbd, 0xdf
+    };
+    static const uint8_t ccm_out[8] = {
+        0x71, 0x62, 0x01, 0x5b, 0x4d, 0xac, 0x25, 0x5d
+    };
+    uint8_t bytes[16], nonce[12], aad[8], text[16], full[16];
+    tiku_crypto_key_t key = { bytes, sizeof bytes };
+    tiku_crypto_msg_t m = { nonce, 12u, NULL, 0u, text, text, 16u };
+    uint8_t i;
+
+    memset(bytes, 0, sizeof bytes);
+    memset(nonce, 0, sizeof nonce);
+    memset(text, 0, sizeof text);
+    if (aead_run(TIKU_CRYPTO_AES_GCM, 0, &key, &m, 16u, full) != 0 ||
+        memcmp(text, gcm_out, 16u) != 0 ||
+        memcmp(full, gcm_out + 16, 16u) != 0) {
+        return 0;
+    }
+    for (i = 0u; i < 16u; i++) {
+        bytes[i] = (uint8_t)(0x40u + i);
+        text[i] = (uint8_t)(0x20u + i);
+        nonce[i % 12u] = (uint8_t)(0x10u + i % 12u);
+        aad[i % 8u] = (uint8_t)(i % 8u);
+    }
+    m.nonce_len = 7u;
+    m.aad = aad;
+    m.aad_len = sizeof aad;
+    m.len = 4u;
+    return aead_run(TIKU_CRYPTO_AES_CCM, 0, &key, &m, 4u, full) == 0 &&
+           memcmp(text, ccm_out, 4u) == 0 &&
+           memcmp(full, ccm_out + 4, 4u) == 0;
+}
+
+/** @brief 1 when the mode allows the engine and it passed its checks, which
  *         the first call runs. */
 static int engine_usable(void)
 {
@@ -145,7 +190,7 @@ static int engine_usable(void)
         ENGINE_LOCK();
         if (s_health == ENGINE_UNTRIED) {
             (void)tiku_crypto_arch_hold();
-            if (engine_check()) {
+            if (hash_check() && aead_check()) {
                 s_health = ENGINE_GOOD;
             } else {
                 s_health = ENGINE_BAD;
@@ -158,6 +203,13 @@ static int engine_usable(void)
     return s_health == ENGINE_GOOD;
 }
 
+/** @brief Count an operation the engine ran.  @return its result code */
+static int engine_done(int rc)
+{
+    count(rc == 0 ? &s_engine_ops : &s_errors);
+    return rc == 0 ? TIKU_CRYPTO_OK : TIKU_CRYPTO_ERR_ENGINE;
+}
+
 /** @brief Compress @p blocks blocks on the engine and count the call. */
 static int engine_blocks(tiku_crypto_hash_alg_t alg, uint32_t state[8],
                          const void *data, size_t blocks)
@@ -167,8 +219,7 @@ static int engine_blocks(tiku_crypto_hash_alg_t alg, uint32_t state[8],
     ENGINE_LOCK();
     rc = tiku_crypto_arch_hash_blocks(arch_hash(alg), state, data, blocks);
     ENGINE_UNLOCK();
-    count(rc == 0 ? &s_engine_ops : &s_errors);
-    return rc == 0 ? TIKU_CRYPTO_OK : TIKU_CRYPTO_ERR_ENGINE;
+    return engine_done(rc);
 }
 
 int tiku_crypto_hold(void)
@@ -327,5 +378,196 @@ int tiku_crypto_hash(tiku_crypto_hash_alg_t alg, const void *msg, size_t len,
     (void)tiku_crypto_hash_update(&h, msg, len);
     rc = tiku_crypto_hash_final(&h, digest);
     tiku_crypto_arch_release();
+    return rc;
+}
+
+/*---------------------------------------------------------------------------*/
+/* CIPHERS                                                                   */
+/*---------------------------------------------------------------------------*/
+
+/** @brief 1 for a key AES takes. */
+static int aes_key_ok(const tiku_crypto_key_t *key)
+{
+    return key != NULL && key->bytes != NULL &&
+           (key->len == 16u || key->len == 24u || key->len == 32u);
+}
+
+/** @brief 1 when @p len bytes can go from @p in to @p out: both given, and
+ *         the same memory or none in common. */
+static int buffers_ok(const void *in, const void *out, size_t len)
+{
+    uintptr_t a = (uintptr_t)in, b = (uintptr_t)out;
+
+    return len == 0u ||
+           (in != NULL && out != NULL &&
+            (a == b || (a < b ? b - a : a - b) >= len));
+}
+
+int tiku_crypto_cipher(tiku_crypto_cipher_alg_t alg, int decrypt,
+                       const tiku_crypto_key_t *key, uint8_t *iv,
+                       const void *in, void *out, size_t len)
+{
+    static const uint8_t arch[] = {
+        [TIKU_CRYPTO_AES_ECB] = TIKU_CRYPTO_ARCH_ECB,
+        [TIKU_CRYPTO_AES_CBC] = TIKU_CRYPTO_ARCH_CBC,
+        [TIKU_CRYPTO_AES_CTR] = TIKU_CRYPTO_ARCH_CTR
+    };
+    int rc;
+
+    if ((unsigned)alg >= sizeof arch || !aes_key_ok(key) ||
+        !buffers_ok(in, out, len) ||
+        (iv == NULL && alg != TIKU_CRYPTO_AES_ECB) ||
+        (alg != TIKU_CRYPTO_AES_CTR && len % TIKU_CRYPTO_AES_BLOCK != 0u)) {
+        return TIKU_CRYPTO_ERR_PARAM;
+    }
+    if (!engine_usable()) {
+        return TIKU_CRYPTO_ERR_UNSUPPORTED;
+    }
+    ENGINE_LOCK();
+    rc = tiku_crypto_arch_cipher((tiku_crypto_arch_cipher_t)arch[alg], decrypt,
+                                 key->bytes, key->len, iv, in, out, len);
+    ENGINE_UNLOCK();
+    if (rc != 0) {
+        wipe(out, len);
+    }
+    return engine_done(rc);
+}
+
+/** @brief Store @p v big-endian in the @p n bytes at @p p. */
+static void store_be(uint8_t *p, uint64_t v, size_t n)
+{
+    while (n-- != 0u) {
+        p[n] = (uint8_t)v;
+        v >>= 8;
+    }
+}
+
+/**
+ * @brief Run one message through the engine; @p full gets the tag it makes.
+ *
+ * GCM: J0 is the nonce and a 32-bit 1.  CCM: B0 is the flags, the nonce and
+ * the length in the q bytes left; A0 is the flags of q alone, the nonce and
+ * a zero counter; additional data starts with its encoded length.
+ *
+ * @return 0, or -1 on an engine error
+ */
+static int aead_run(tiku_crypto_aead_alg_t alg, int decrypt,
+                    const tiku_crypto_key_t *key, const tiku_crypto_msg_t *m,
+                    size_t tag_len, uint8_t full[16])
+{
+    uint8_t first[16], ctr[16], enc[6];
+    size_t q, enc_len;
+    int rc;
+
+    memset(first, 0, sizeof first);
+    memset(ctr, 0, sizeof ctr);
+    if (alg == TIKU_CRYPTO_AES_GCM) {
+        memcpy(ctr, m->nonce, m->nonce_len);
+        ctr[15] = 1u;
+        store_be(first, (uint64_t)m->aad_len * 8u, 8u);
+        store_be(first + 8, (uint64_t)m->len * 8u, 8u);
+        ENGINE_LOCK();
+        rc = tiku_crypto_arch_gcm(decrypt, key->bytes, key->len, ctr, first,
+                                  m->aad, m->aad_len, m->in, m->out, m->len,
+                                  full);
+        ENGINE_UNLOCK();
+        return rc;
+    }
+    q = 15u - m->nonce_len;
+    ctr[0] = (uint8_t)(q - 1u);
+    memcpy(ctr + 1, m->nonce, m->nonce_len);
+    memcpy(first, ctr, sizeof first);
+    first[0] |= (uint8_t)(((tag_len - 2u) / 2u) << 3 |
+                          (m->aad_len != 0u ? 0x40u : 0u));
+    store_be(first + 16u - q, m->len, q);
+    if (m->aad_len < 0xFF00u) {
+        store_be(enc, m->aad_len, 2u);
+        enc_len = 2u;
+    } else {
+        enc[0] = 0xFFu;
+        enc[1] = 0xFEu;
+        store_be(enc + 2, m->aad_len, 4u);
+        enc_len = 6u;
+    }
+    ENGINE_LOCK();
+    rc = tiku_crypto_arch_ccm(decrypt, key->bytes, key->len, first, ctr, enc,
+                              enc_len, m->aad, m->aad_len, m->in, m->out,
+                              m->len, full);
+    ENGINE_UNLOCK();
+    return rc;
+}
+
+/** @brief 1 when @p alg takes the lengths of @p m and of its tag. */
+static int aead_ok(tiku_crypto_aead_alg_t alg, const tiku_crypto_key_t *key,
+                   const tiku_crypto_msg_t *m, const uint8_t *tag,
+                   size_t tag_len)
+{
+    if (!aes_key_ok(key) || m == NULL || m->nonce == NULL || tag == NULL ||
+        (m->aad == NULL && m->aad_len != 0u) ||
+        !buffers_ok(m->in, m->out, m->len)) {
+        return 0;
+    }
+    if (alg == TIKU_CRYPTO_AES_GCM) {
+        return m->nonce_len == 12u && tag_len >= 12u && tag_len <= 16u;
+    }
+    return alg == TIKU_CRYPTO_AES_CCM && m->nonce_len >= 7u &&
+           m->nonce_len <= 13u && tag_len >= 4u && tag_len <= 16u &&
+           tag_len % 2u == 0u &&
+           /* The length must fit the q bytes B0 has for it. */
+           (15u - m->nonce_len >= sizeof(size_t) ||
+            m->len >> (8u * (15u - m->nonce_len)) == 0u);
+}
+
+int tiku_crypto_aead_seal(tiku_crypto_aead_alg_t alg,
+                          const tiku_crypto_key_t *key,
+                          const tiku_crypto_msg_t *m, uint8_t *tag,
+                          size_t tag_len)
+{
+    uint8_t full[16];
+    int rc;
+
+    if (!aead_ok(alg, key, m, tag, tag_len)) {
+        return TIKU_CRYPTO_ERR_PARAM;
+    }
+    if (!engine_usable()) {
+        return TIKU_CRYPTO_ERR_UNSUPPORTED;
+    }
+    rc = engine_done(aead_run(alg, 0, key, m, tag_len, full));
+    if (rc == TIKU_CRYPTO_OK) {
+        memcpy(tag, full, tag_len);
+    } else {
+        wipe(m->out, m->len);
+        wipe(tag, tag_len);
+    }
+    return rc;
+}
+
+int tiku_crypto_aead_open(tiku_crypto_aead_alg_t alg,
+                          const tiku_crypto_key_t *key,
+                          const tiku_crypto_msg_t *m, const uint8_t *tag,
+                          size_t tag_len)
+{
+    uint8_t full[16], differ = 0u;
+    size_t i;
+    int rc;
+
+    if (!aead_ok(alg, key, m, tag, tag_len)) {
+        return TIKU_CRYPTO_ERR_PARAM;
+    }
+    if (!engine_usable()) {
+        return TIKU_CRYPTO_ERR_UNSUPPORTED;
+    }
+    rc = engine_done(aead_run(alg, 1, key, m, tag_len, full));
+    if (rc == TIKU_CRYPTO_OK) {
+        /* Every byte is compared, so the time says nothing of the tag. */
+        for (i = 0u; i < tag_len; i++) {
+            differ |= (uint8_t)(full[i] ^ tag[i]);
+        }
+        rc = differ == 0u ? TIKU_CRYPTO_OK : TIKU_CRYPTO_ERR_AUTH;
+    }
+    if (rc != TIKU_CRYPTO_OK) {
+        wipe(m->out, m->len);
+    }
+    wipe(full, sizeof full);
     return rc;
 }
