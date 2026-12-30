@@ -101,10 +101,9 @@ static const tiku_fram_t *fram_spi_awake;
 static void
 fram_put_addr(uint8_t *out, uint32_t addr, uint8_t n)
 {
-    uint8_t i;
-
-    for (i = 0; i < n; i++) {
-        out[i] = (uint8_t)(addr >> (8u * (uint8_t)(n - 1u - i)));
+    while (n != 0u) {
+        out[--n] = (uint8_t)addr;
+        addr >>= 8;
     }
 }
 
@@ -147,8 +146,8 @@ fram_spi_cmd(const tiku_fram_t *f, const uint8_t *hdr, uint16_t hdr_len,
 }
 
 /**
- * @brief Open the SPI bus if it is closed or in a mode the FM25V lacks, drive
- *        the chip select high as an output, and wake a part not known awake.
+ * @brief Open the SPI bus if it is closed or in a mode the FM25V lacks; for a
+ *        part not known awake, drive its select high as an output and wake it.
  *
  * The part may be asleep after a start or a tiku_fram_sleep() on either side
  * of a shared bus.  A status read drops its select, which starts the wake;
@@ -172,15 +171,15 @@ fram_spi_begin(const tiku_fram_t *f)
             return TIKU_FRAM_ERR_BUS;
         }
     }
-    /* High before it turns output, so the select does not glitch low. */
-    if (tiku_gpio_set(f->cs_port, f->cs_pin) != 0 ||
-        tiku_gpio_dir_out(f->cs_port, f->cs_pin) != 0) {
-        return TIKU_FRAM_ERR_BUS;
-    }
     if (fram_spi_awake != f) {
         static const uint8_t op = FRAM_OP_RDSR;
         uint8_t status;
 
+        /* High before it turns output, so the select does not glitch low. */
+        if (tiku_gpio_set(f->cs_port, f->cs_pin) != 0 ||
+            tiku_gpio_dir_out(f->cs_port, f->cs_pin) != 0) {
+            return TIKU_FRAM_ERR_BUS;
+        }
         if (fram_spi_cmd(f, &op, 1u, (const uint8_t *)0, &status, 1u) !=
             TIKU_FRAM_OK) {
             return TIKU_FRAM_ERR_BUS;

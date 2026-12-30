@@ -38,6 +38,7 @@
 #define TIKU_SPI_CTLW0   UCA1CTLW0
 #define TIKU_SPI_BRW     UCA1BRW
 #define TIKU_SPI_IFG     UCA1IFG
+#define TIKU_SPI_STATW   UCA1STATW
 #define TIKU_SPI_RXBUF   UCA1RXBUF
 #define TIKU_SPI_TXBUF   UCA1TXBUF
 #elif TIKU_BOARD_SPI_MODULE == 1
@@ -46,6 +47,7 @@
 #define TIKU_SPI_CTLW0   UCB1CTLW0
 #define TIKU_SPI_BRW     UCB1BRW
 #define TIKU_SPI_IFG     UCB1IFG
+#define TIKU_SPI_STATW   UCB1STATW
 #define TIKU_SPI_RXBUF   UCB1RXBUF
 #define TIKU_SPI_TXBUF   UCB1TXBUF
 #else
@@ -89,31 +91,25 @@ spi_mode_to_bits(uint8_t mode)
 }
 
 /**
- * @brief Perform one full-duplex byte exchange on the SPI module.
+ * @brief Send one byte and wait for the one that comes back.
  *
- * @param tx  Byte to transmit
- * @return Received byte, or 0 on timeout
+ * No other byte is on the way when this is called, so the transmit buffer
+ * is empty.
+ *
+ * @return The byte received, or -1 on timeout
  */
-static uint8_t
+static inline int
 spi_xfer_byte(uint8_t tx)
 {
-    uint16_t timeout;
+    uint16_t timeout = SPI_TIMEOUT;
 
-    timeout = SPI_TIMEOUT;
-    while (!(TIKU_SPI_IFG & UCTXIFG)) {
-        if (--timeout == 0) {
-            return 0;
-        }
-    }
     TIKU_SPI_TXBUF = tx;
-
-    timeout = SPI_TIMEOUT;
     while (!(TIKU_SPI_IFG & UCRXIFG)) {
         if (--timeout == 0) {
-            return 0;
+            return -1;
         }
     }
-    return (uint8_t)TIKU_SPI_RXBUF;
+    return (uint8_t)TIKU_SPI_RXBUF;          /* reading it clears UCRXIFG */
 }
 
 /*---------------------------------------------------------------------------*/
@@ -164,60 +160,75 @@ tiku_spi_arch_close(void)
 uint8_t
 tiku_spi_arch_transfer(uint8_t tx_byte)
 {
-    return spi_xfer_byte(tx_byte);
+    int rx = spi_xfer_byte(tx_byte);
+
+    return (rx < 0) ? 0u : (uint8_t)rx;
 }
+
+/*
+ * The two loops below are in assembly to keep up with the wire, 16 cycles a
+ * byte at the fastest clock.  They need no time limit: a master out of reset
+ * makes its own clock, so its flags always come.
+ */
 
 int
 tiku_spi_arch_write(const uint8_t *buf, uint16_t len)
 {
-    uint16_t i;
-    uint16_t timeout;
-
-    for (i = 0; i < len; i++) {
-        timeout = SPI_TIMEOUT;
-        while (!(TIKU_SPI_IFG & UCTXIFG)) {
-            if (--timeout == 0) {
-                return TIKU_SPI_ERR_TIMEOUT;
-            }
-        }
-        TIKU_SPI_TXBUF = buf[i];
-
-        timeout = SPI_TIMEOUT;
-        while (!(TIKU_SPI_IFG & UCRXIFG)) {
-            if (--timeout == 0) {
-                return TIKU_SPI_ERR_TIMEOUT;
-            }
-        }
-        (void)TIKU_SPI_RXBUF;   /* read to clear UCRXIFG */
+    if (len == 0u) {
+        return TIKU_SPI_OK;
     }
-
+    if ((TIKU_SPI_CTLW0 & UCSWRST) != 0u) {
+        return TIKU_SPI_ERR_TIMEOUT;
+    }
+    __asm__ volatile (
+        "1: bit.w  %[txifg], 0(%[ifg])\n\t"
+        "   jz     1b\n\t"
+        "   mov.b  @%[buf]+, 0(%[txbuf])\n\t"
+        "   dec.w  %[len]\n\t"
+        "   jnz    1b"
+        : [buf] "+r" (buf), [len] "+r" (len)
+        : [ifg] "r" (&TIKU_SPI_IFG), [txbuf] "r" (&TIKU_SPI_TXBUF),
+          [txifg] "i" (UCTXIFG)
+        : "cc", "memory");
+    while ((TIKU_SPI_STATW & UCBUSY) != 0u) {
+    }
+    /* What came in meanwhile: reading it clears UCRXIFG and the overrun. */
+    (void)TIKU_SPI_RXBUF;
     return TIKU_SPI_OK;
 }
 
 int
 tiku_spi_arch_read(uint8_t *buf, uint16_t len)
 {
-    uint16_t i;
-    uint16_t timeout;
+    uint16_t more = (uint16_t)(len - 1u);
 
-    for (i = 0; i < len; i++) {
-        timeout = SPI_TIMEOUT;
-        while (!(TIKU_SPI_IFG & UCTXIFG)) {
-            if (--timeout == 0) {
-                return TIKU_SPI_ERR_TIMEOUT;
-            }
-        }
-        TIKU_SPI_TXBUF = SPI_DUMMY_BYTE;
-
-        timeout = SPI_TIMEOUT;
-        while (!(TIKU_SPI_IFG & UCRXIFG)) {
-            if (--timeout == 0) {
-                return TIKU_SPI_ERR_TIMEOUT;
-            }
-        }
-        buf[i] = (uint8_t)TIKU_SPI_RXBUF;
+    if (len == 0u) {
+        return TIKU_SPI_OK;
     }
-
+    if ((TIKU_SPI_CTLW0 & UCSWRST) != 0u) {
+        return TIKU_SPI_ERR_TIMEOUT;
+    }
+    /* A byte is taken before the next one is asked for, so an interrupt
+     * can come anywhere; the counting is done while the wire is busy. */
+    TIKU_SPI_TXBUF = SPI_DUMMY_BYTE;
+    __asm__ volatile (
+        "   tst.w  %[more]\n\t"
+        "   jz     2f\n\t"
+        "1: bit.w  %[rxifg], 0(%[ifg])\n\t"
+        "   jz     1b\n\t"
+        "   mov.b  @%[rxbuf], 0(%[buf])\n\t"
+        "   mov.w  %[dummy], 0(%[txbuf])\n\t"
+        "   adda   #1, %[buf]\n\t"
+        "   dec.w  %[more]\n\t"
+        "   jnz    1b\n\t"
+        "2: bit.w  %[rxifg], 0(%[ifg])\n\t"
+        "   jz     2b\n\t"
+        "   mov.b  @%[rxbuf], 0(%[buf])"
+        : [buf] "+r" (buf), [more] "+r" (more)
+        : [ifg] "r" (&TIKU_SPI_IFG), [rxbuf] "r" (&TIKU_SPI_RXBUF),
+          [txbuf] "r" (&TIKU_SPI_TXBUF), [dummy] "r" (SPI_DUMMY_BYTE),
+          [rxifg] "i" (UCRXIFG)
+        : "cc", "memory");
     return TIKU_SPI_OK;
 }
 
@@ -225,26 +236,13 @@ int
 tiku_spi_arch_write_read(const uint8_t *tx_buf, uint8_t *rx_buf,
                           uint16_t len)
 {
-    uint16_t i;
-    uint16_t timeout;
+    int rx;
 
-    for (i = 0; i < len; i++) {
-        timeout = SPI_TIMEOUT;
-        while (!(TIKU_SPI_IFG & UCTXIFG)) {
-            if (--timeout == 0) {
-                return TIKU_SPI_ERR_TIMEOUT;
-            }
+    for (; len != 0u; len--) {
+        if ((rx = spi_xfer_byte(*tx_buf++)) < 0) {
+            return TIKU_SPI_ERR_TIMEOUT;
         }
-        TIKU_SPI_TXBUF = tx_buf[i];
-
-        timeout = SPI_TIMEOUT;
-        while (!(TIKU_SPI_IFG & UCRXIFG)) {
-            if (--timeout == 0) {
-                return TIKU_SPI_ERR_TIMEOUT;
-            }
-        }
-        rx_buf[i] = (uint8_t)TIKU_SPI_RXBUF;
+        *rx_buf++ = (uint8_t)rx;
     }
-
     return TIKU_SPI_OK;
 }

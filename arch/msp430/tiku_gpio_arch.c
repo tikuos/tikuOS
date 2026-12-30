@@ -102,6 +102,11 @@ gpio_get_port(uint8_t port)
     return &ports[port];
 }
 
+/** @brief Each pin's bit: the CPU shifts by a variable count in a loop. */
+static const uint8_t gpio_bit[8] = {
+    0x01u, 0x02u, 0x04u, 0x08u, 0x10u, 0x20u, 0x40u, 0x80u
+};
+
 /**
  * @brief Validate port and pin, return port descriptor.
  */
@@ -125,7 +130,7 @@ tiku_gpio_arch_set_output(uint8_t port, uint8_t pin)
     if (p == (const gpio_port_t *)0) {
         return -1;
     }
-    *p->dir |= (1 << pin);
+    *p->dir |= gpio_bit[pin];
     return 0;
 }
 
@@ -136,9 +141,9 @@ tiku_gpio_arch_set_input(uint8_t port, uint8_t pin)
     if (p == (const gpio_port_t *)0) {
         return -1;
     }
-    *p->dir &= ~(1 << pin);
-    *p->ren |= (1 << pin);       /* Enable pull resistor */
-    *p->out |= (1 << pin);       /* OUT = 1 selects the pull-up */
+    *p->dir &= (uint8_t)~gpio_bit[pin];
+    *p->ren |= gpio_bit[pin];       /* Enable pull resistor */
+    *p->out |= gpio_bit[pin];       /* OUT = 1 selects the pull-up */
     return 0;
 }
 
@@ -149,11 +154,11 @@ tiku_gpio_arch_write(uint8_t port, uint8_t pin, uint8_t val)
     if (p == (const gpio_port_t *)0) {
         return -1;
     }
-    *p->dir |= (1 << pin);       /* Ensure output */
+    *p->dir |= gpio_bit[pin];       /* Ensure output */
     if (val) {
-        *p->out |= (1 << pin);
+        *p->out |= gpio_bit[pin];
     } else {
-        *p->out &= ~(1 << pin);
+        *p->out &= (uint8_t)~gpio_bit[pin];
     }
     return 0;
 }
@@ -165,8 +170,8 @@ tiku_gpio_arch_toggle(uint8_t port, uint8_t pin)
     if (p == (const gpio_port_t *)0) {
         return -1;
     }
-    *p->dir |= (1 << pin);       /* Ensure output */
-    *p->out ^= (1 << pin);
+    *p->dir |= gpio_bit[pin];       /* Ensure output */
+    *p->out ^= gpio_bit[pin];
     return 0;
 }
 
