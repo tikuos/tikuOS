@@ -2705,6 +2705,12 @@ ifeq ($(TIKU_CRYPTO_AES_UNIT),1)
 SRCS += arch/msp430/tiku_crypto_arch.c
 CFLAGS += -DTIKU_CRYPTO_AES_UNIT=1
 endif
+# CRC-32 runs on the chip's CRC32 module, which the FR5969 lacks.
+TIKU_CRC32_UNIT ?= $(if $(filter msp430fr5969,$(MCU)),0,1)
+ifeq ($(TIKU_CRC32_UNIT),1)
+SRCS += arch/msp430/tiku_crc_arch.c
+CFLAGS += -DTIKU_CRC32_UNIT=1
+endif
 # SHA-256's block in assembly: the compiler's 32-bit rotations are loops.
 ASM_SRCS += arch/msp430/tiku_sha256_arch.S
 CFLAGS += -DTIKU_CRYPTO_SHA256_BLOCK=1

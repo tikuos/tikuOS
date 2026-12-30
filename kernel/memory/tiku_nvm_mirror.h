@@ -19,6 +19,7 @@
 
 #include <stdint.h>
 #include <stddef.h>
+#include <hal/tiku_crc_hal.h>
 
 /** V1 mirror magic ('NVMT'): image at word 1, no CRC.  The Ambiq and RP2350
  *  boot restores accept it and the next flush writes V2; nothing writes V1. */
@@ -66,12 +67,15 @@ typedef enum {
  * @brief Continue a CRC-32 over the next bytes of a stream.
  *
  * Takes and returns the running state: start it at 0xFFFFFFFF and finish it
- * with the same mask, as tiku_nvm_crc32() does.  A payload programmed in
- * chunks can be checksummed as the chunks pass.
+ * with the same mask, as tiku_nvm_crc32() does.  The chip's unit does it where
+ * TIKU_CRC32_UNIT is 1, and a table of 16 words elsewhere.
  */
 static inline uint32_t tiku_nvm_crc32_update(uint32_t crc, const void *data,
                                              size_t len)
 {
+#if TIKU_CRC32_UNIT
+    return tiku_crc32_arch_update(crc, data, len);
+#else
     static const uint32_t nib[16] = {
         0x00000000U, 0x1DB71064U, 0x3B6E20C8U, 0x26D930ACU,
         0x76DC4190U, 0x6B6B51F4U, 0x4DB26158U, 0x5005713CU,
@@ -87,13 +91,11 @@ static inline uint32_t tiku_nvm_crc32_update(uint32_t crc, const void *data,
         crc = (crc >> 4) ^ nib[crc & 0x0FU];
     }
     return crc;
+#endif
 }
 
 /**
  * @brief CRC-32 (reflected, poly 0xEDB88320, init/final 0xFFFFFFFF).
- *
- * A nibble-table implementation: 64 bytes of table and two lookups per byte,
- * small enough to inline in every mirror backend.
  */
 static inline uint32_t tiku_nvm_crc32(const void *data, size_t len)
 {
