@@ -16,6 +16,10 @@
 #include "tiku_systimer_arch.h"
 #include <string.h>
 #include <hal/tiku_cpu.h>
+#if (TIKU_THREADS_ENABLE + 0)
+#include "tiku_irq_arch.h"
+#include <kernel/threads/tiku_thread.h>
+#endif
 
 #define REG(n) (0x50083000u + (n))
 #define CTRL REG(0)
@@ -35,6 +39,13 @@
 #define LDO_ANA 0x501151dcu
 #define FIFO REG(0x4c)
 #define CARD_FIFO ((3u << 28) | (15u << 16) | 16u) /* burst length and watermarks */
+#define INTMASK REG(0x24)       /* the RINT events that reach the interrupt line */
+#define IDINTEN REG(0x90)       /* the DMA's status sources and summaries */
+#define DMA_SOURCES 0x37u       /* IDINTEN: the sources IDSTS latches */
+#define DMA_SUMMARIES 0x300u    /* IDINTEN: their two interrupts */
+#define INT_ENABLE (1u << 4)    /* CTRL: the controller's interrupt output */
+#define CARD_IRQ_LINE 15u
+#define CARD_IRQ_SOURCE 23u     /* SDIO_HOST */
 
 static const uint8_t offsets[] = {0, 8, 12, 16, 20, 24, 28, 32, 36, 76, 128, 136, 144};
 static uint32_t saved_regs[sizeof offsets], saved_ldo[2], saved_inputs[2];
@@ -50,6 +61,10 @@ static struct {
 static uint8_t card_stage[4096] __attribute__((section(".p4.ipc"), aligned(64)));
 static tiku_p4_sdcard_t *owner;
 static uint8_t claimed, configured, selected, writable, parked;
+#if (TIKU_THREADS_ENABLE + 0)
+static tiku_waitq_t card_wait;  /* the kernel thread, in a block read */
+static uint8_t card_irq;        /* the interrupt line is attached */
+#endif
 static uint64_t write_first, write_end;
 
 /*---------------------------------------------------------------------------*/
@@ -104,6 +119,51 @@ static int delay(uint32_t us)
     return -1;
 }
 
+#if (TIKU_THREADS_ENABLE + 0)
+/** @brief The controller's interrupt: silence its line and wake the read. */
+static void card_isr(void)
+{
+    (void)tiku_p4_irq_enable(CARD_IRQ_LINE, 0);
+    tiku_thread_wake_all(&card_wait);
+}
+
+/**
+ * @brief Leave the processor to the workers until the controller raises one
+ *        of @p events, for two ticks at most.
+ * @note Returns at once in a worker, in an interrupt and with interrupts
+ *       masked.  The caller reads the status after every return.
+ */
+static void wait_events(uint32_t events)
+{
+    uint32_t state = TIKU_P4_IRQ_SAVE();
+
+    TIKU_P4_IRQ_RESTORE(state);
+    if (!(state & 8u) || tiku_p4_in_isr() || !tiku_thread_in_kernel()) {
+        return;
+    }
+    if (!card_irq) {
+        if (tiku_p4_irq_attach(CARD_IRQ_LINE, CARD_IRQ_SOURCE, 1u, card_isr) != 0) {
+            return;
+        }
+        card_irq = 1;
+    }
+    tiku_atomic_enter();
+    /* The line carries @p events and neither of the DMA's interrupts. */
+    TIKU_P4_REG_WRITE(INTMASK, events);
+    TIKU_P4_REG_WRITE(IDINTEN, DMA_SOURCES);
+    field(CTRL, INT_ENABLE, INT_ENABLE);
+    (void)tiku_p4_irq_enable(CARD_IRQ_LINE, 1);
+    if (!(TIKU_P4_REG_READ(RINT) & events)) {
+        (void)tiku_thread_wait(&card_wait, 2u);
+    }
+    (void)tiku_p4_irq_enable(CARD_IRQ_LINE, 0);
+    field(CTRL, INT_ENABLE, 0);
+    TIKU_P4_REG_WRITE(INTMASK, 0);
+    TIKU_P4_REG_WRITE(IDINTEN, DMA_SOURCES | DMA_SUMMARIES);
+    tiku_atomic_exit();
+}
+#endif
+
 /** @brief Latch the slot0 clock fields without resetting the controller. */
 static int clock_update(void)
 {
@@ -119,6 +179,8 @@ static int clock_update(void)
 /**
  * @brief Execute an allowed command with up to eight sectors in an owned SRAM
  *        stage.
+ * @note With worker threads a block read by the kernel thread leaves the
+ *       processor to the workers until the controller's interrupt.
  */
 static tiku_ipc_err_t transfer(uint8_t index, uint32_t argument, uint32_t response[4],
                                void *data, unsigned blocks)
@@ -252,6 +314,12 @@ static tiku_ipc_err_t transfer(uint8_t index, uint32_t argument, uint32_t respon
             ((now - begin) & TIKU_P4_SYSTIMER_MASK) > 16000000u) {
             break;
         }
+#if (TIKU_THREADS_ENABLE + 0)
+        /* A block read ends with its data, or with the stop after them. */
+        if ((index == 17 || index == 18) && !(raw & (multi ? 1u << 14 : 8u))) {
+            wait_events(ERRORS | (multi ? 1u << 14 : 8u));
+        }
+#endif
     }
     for (unsigned n = 0; n < 4; n++) {
         response[n] = TIKU_P4_REG_READ(REG(0x30 + 4 * n));
@@ -338,8 +406,8 @@ static int configure(void)
     TIKU_P4_REG_WRITE(INPUT(130), (1u << 7) | 0x3cu);
     field(CTRL, (1u << 25) | (1u << 5), 0);
     field(REG(0x80), 1u << 7, 0);
-    TIKU_P4_REG_WRITE(REG(0x24), 0);
-    TIKU_P4_REG_WRITE(REG(0x90), 0x337u);
+    TIKU_P4_REG_WRITE(INTMASK, 0);
+    TIKU_P4_REG_WRITE(IDINTEN, DMA_SOURCES | DMA_SUMMARIES);
     TIKU_P4_REG_WRITE(REG(0x14), (40000u << 8) | 255u);
     TIKU_P4_REG_WRITE(FIFO, CARD_FIFO);
     field(REG(0x18), (1u << 16) | 1u, 0);

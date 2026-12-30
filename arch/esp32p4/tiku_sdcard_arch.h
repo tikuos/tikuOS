@@ -40,7 +40,11 @@ tiku_ipc_err_t tiku_p4_sdcard_park(void);
 tiku_ipc_err_t tiku_p4_sdcard_resume(tiku_p4_sdcard_t *card);
 /** @brief Authorize writes inside one explicit extent for the current lease. */
 int tiku_p4_sdcard_write_enable(tiku_p4_sdcard_t *, uint64_t first, uint64_t sectors);
-/** @brief Transfer one to eight sectors; writes wait for card-ready status. */
+/**
+ * @brief Transfer one to eight sectors; writes wait for card-ready status.
+ * @note With worker threads a read by the kernel thread, interrupts enabled,
+ *       runs ready workers until the controller's interrupt.
+ */
 int tiku_p4_sdcard_blocks(tiku_p4_sdcard_t *, uint8_t write, uint32_t lba,
                          uint32_t count, void *data);
 /** @brief Wait for programming completion and check CMD13; optional cache stays disabled. */
