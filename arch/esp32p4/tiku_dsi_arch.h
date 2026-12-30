@@ -29,20 +29,24 @@ int tiku_p4_dsi_pattern(void);
 int tiku_p4_dsi_valid_frame(const uint16_t *pixels);
 /** @brief Start continuous RGB565 scanout. CPU0 owns the display channel. */
 int tiku_p4_dsi_start(const uint16_t *pixels);
-/** @brief Queue a cache-clean, disjoint frame: the channel reads it from
- *         the first ring item it loads after the call. */
+/** @brief Queue a cache-clean, disjoint frame: the channel reads it from the
+ *         next frame start, or the one after while the last two of a frame's
+ *         eight blocks run. */
 int tiku_p4_dsi_queue(const uint16_t *pixels);
 /** @brief Return the bridge's latched FIFO underrun indication. */
 int tiku_p4_dsi_underrun(void);
 /** @brief Return one once the channel reads the frame, zero while it reads
  *         another, negative on fault. */
 int tiku_p4_dsi_showing(const uint16_t *pixels);
+/** @brief Have @p shown called from the display channel's interrupt when it
+ *         finds that the channel reads the queued frame; NULL ends the calls. */
+void tiku_p4_dsi_notify(void (*shown)(void));
 /** @brief Disable DPI and abort the display channel. */
 void tiku_p4_dsi_stop(void);
 
 /** @brief Report bridge or host payload underrun (bit 0) and bridge VSYNC (bit 1).
- * @note Foreground observer with exclusive access. Returns cumulative DMA
- * completions and the latched channel error in the supplied outputs.
+ * @note Foreground observer with exclusive access. Returns the frames the
+ * channel has read to their end and its latched error in the supplied outputs.
  */
 uint32_t tiku_p4_dsi_events(uint32_t *transfers, int *error);
 #endif

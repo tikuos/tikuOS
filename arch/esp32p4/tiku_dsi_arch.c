@@ -172,7 +172,13 @@ int tiku_p4_dsi_pattern(void)
 
 #define FRAME_BYTES (1024u * 600u * 2u)
 #define DISPLAY_DMA_CHANNEL 2u
-#define SCAN_RING_LEN 32u
+/* The channel reads a frame in SCAN_PARTS blocks, so that the block it holds
+ * ahead of the running one is a part of a frame. The ring holds
+ * SCAN_RING_LEN / SCAN_PARTS frames: the channel runs that many refreshes
+ * without its interrupt and then waits for it. */
+#define SCAN_PARTS 8u
+#define PART_BYTES (FRAME_BYTES / SCAN_PARTS)
+#define SCAN_RING_LEN 64u
 #define SCAN_RING_MASK (SCAN_RING_LEN - 1u)
 /* At 40 MHz one pixel occupies 45/16 lane-byte clocks. The complete
  * line must end on the same clock edge in the host and the DPI bridge. */
@@ -180,10 +186,12 @@ enum { SCAN_HSYNC = 10, SCAN_HBACK = 160, SCAN_HLINE = 1392 };
 #define LANE_CYCLES(pixels) (((pixels) * 45u + 8u) / 16u)
 _Static_assert(SCAN_HLINE * 45u % 16u == 0, "DSI line duration");
 _Static_assert((SCAN_RING_LEN & SCAN_RING_MASK) == 0u, "DSI ring power of two");
+_Static_assert(SCAN_RING_LEN % SCAN_PARTS == 0u && SCAN_PARTS <= 15u &&
+               FRAME_BYTES % (SCAN_PARTS * 2048u) == 0u, "DSI frame parts");
 
 static struct tiku_p4_dwgdma_block scan_block = {
     .dst = (void *)(uintptr_t)TIKU_P4_DWGDMA_DSI_FIFO,
-    .beats = FRAME_BYTES / 8u, .dst_fixed = 1, .src_msize = 8, .dst_msize = 7,
+    .beats = PART_BYTES / 8u, .dst_fixed = 1, .src_msize = 8, .dst_msize = 7,
     .flow = TIKU_P4_DWGDMA_FLOW_M2P_DMA, .dst_periph = TIKU_P4_DWGDMA_PERIPH_DSI,
     .src_outstanding = 5, .dst_outstanding = 2, .axi_len = 15
 };
@@ -193,6 +201,7 @@ static uint32_t scan_ctl1_valid;
 static unsigned scan_head;
 static const uint16_t *volatile front;
 static const uint16_t *volatile queued;
+static void (*scan_shown)(void);
 static volatile uint32_t completions;
 static volatile int scan_error;
 
@@ -202,13 +211,19 @@ int tiku_p4_dsi_valid_frame(const uint16_t *pixels)
            tiku_p4_dwgdma_reachable(pixels, FRAME_BYTES);
 }
 
+/** @brief Where ring item @p index reads in the frame at @p pixels. */
+static const void *part_of(const uint16_t *pixels, unsigned index)
+{
+    return (const uint8_t *)pixels + (index % SCAN_PARTS) * PART_BYTES;
+}
+
 /**
  * @brief Take the queued buffer as the one on show once the channel reads it.
- * @note The channel loads a ring item one block before it runs it, so an
- * item patched by tiku_p4_dsi_queue() can run a refresh after the item
- * before it completes. The channel's source address says which buffer it
- * reads. The first byte of the queued buffer does not count: it is also the
- * address after the last byte of a buffer that lies below it.
+ * @note tiku_p4_dsi_queue() changes ring items the channel loads later, so
+ * the frame in progress ends in the buffer on show. The channel's source
+ * address says which buffer it reads. The first byte of the queued buffer
+ * does not count: it is also the address after the last byte of a buffer
+ * that lies below it.
  */
 static void scan_switch(void)
 {
@@ -233,7 +248,7 @@ static void scan_reap(void)
             break;
         }
         ++completions;
-        lli->sar0 = (uint32_t)(uintptr_t)target;
+        lli->sar0 = (uint32_t)(uintptr_t)part_of(target, scan_head);
         lli->status0 = 0u;
         lli->status1 = 0u;
         lli->ctl1 = scan_ctl1_valid;
@@ -250,7 +265,9 @@ static void scan_done(unsigned channel, uint32_t status, void *ctx)
         scan_error = -4;
         return;
     }
+    const uint16_t *waiting = queued;
     scan_reap();
+    if (waiting && !queued && scan_shown) scan_shown();
     if (status & TIKU_P4_DWGDMA_ST_LLI_INVALID) {
         tiku_p4_dwgdma_chan_resume(channel);
     } else if (status & TIKU_P4_DWGDMA_ST_DONE) {
@@ -272,7 +289,10 @@ int tiku_p4_dsi_start(const uint16_t *pixels)
     WRITE(HOST(0x83c), (SCAN_HSYNC << 16) | SCAN_HBACK);
     WRITE(HOST(0x80c), (1u << 31) | (FRAME_BYTES / 8u));
     WRITE(HOST(0x818), 2u); /* RGB565 input, RGB888 on the lanes. */
-    WRITE(HOST(0x888), 1u << 4);
+    /* The channel paces the transfer; a frame arrives in SCAN_PARTS blocks. */
+    WRITE(HOST(0x888), SCAN_PARTS << 4);
+    WRITE(HOST(0x868), (1u << 31) | (PART_BYTES / 8u));
+    WRITE(HOST(0x86c), READ(HOST(0x86c)) | (1u << 28));
     WRITE(HOST(0x808), 256u);
     WRITE(HOST(0x88c), 768u);
     WRITE(BRIDGE_ENABLE, 1);
@@ -283,16 +303,17 @@ int tiku_p4_dsi_start(const uint16_t *pixels)
     completions = 0;
     scan_error = 0;
     scan_head = 0;
-    scan_block.src = pixels;
     for (unsigned i = 0; i < SCAN_RING_LEN; ++i) {
         const struct tiku_p4_dwgdma_lli *next =
             &scan_ring[(i + 1u) & SCAN_RING_MASK];
+        scan_block.src = part_of(pixels, i);
         if (tiku_p4_dwgdma_lli_fill(&scan_ring[i], &scan_block, next,
                                     TIKU_P4_DWGDMA_LLI_IOC |
                                     TIKU_P4_DWGDMA_LLI_VALID) != 0) {
             return -2;
         }
     }
+    scan_block.src = pixels;
     scan_ctl1_valid = scan_ring[0].ctl1;
     tiku_cpu_dcache_invalidate(scan_ring, sizeof scan_ring);
     front = pixels;
@@ -317,13 +338,15 @@ int tiku_p4_dsi_queue(const uint16_t *pixels)
         uintptr_t a = (uintptr_t)pixels, b = (uintptr_t)front;
         if ((a >= b ? a - b : b - a) >= FRAME_BYTES) {
             scan_reap();
-            uint32_t sar = (uint32_t)(uintptr_t)pixels;
-            /* The item at scan_head runs and the channel may hold the
-             * one after it. Each item reads the new buffer from the next
-             * time the channel loads it. */
-            for (unsigned j = 1u; j < SCAN_RING_LEN; ++j) {
-                unsigned idx = (scan_head + j) & SCAN_RING_MASK;
-                scan_ring[idx].sar0 = sar;
+            /* The item at scan_head runs, the channel holds the one after
+             * it and may be loading the next. The first item after those
+             * that begins a frame, and every later one, reads the new
+             * buffer. */
+            unsigned first = scan_head + 3u;
+            first += (SCAN_PARTS - first % SCAN_PARTS) % SCAN_PARTS;
+            for (unsigned j = first; j != scan_head + SCAN_RING_LEN; ++j) {
+                unsigned idx = j & SCAN_RING_MASK;
+                scan_ring[idx].sar0 = (uint32_t)(uintptr_t)part_of(pixels, idx);
                 tiku_cpu_dcache_invalidate(&scan_ring[idx],
                                            sizeof scan_ring[idx]);
             }
@@ -333,6 +356,13 @@ int tiku_p4_dsi_queue(const uint16_t *pixels)
     }
     TIKU_P4_IRQ_RESTORE(irq);
     return rc;
+}
+
+void tiku_p4_dsi_notify(void (*shown)(void))
+{
+    uint32_t irq = TIKU_P4_IRQ_SAVE();
+    scan_shown = shown;
+    TIKU_P4_IRQ_RESTORE(irq);
 }
 
 int tiku_p4_dsi_underrun(void)
@@ -367,7 +397,7 @@ uint32_t tiku_p4_dsi_events(uint32_t *transfers, int *error)
     uint32_t events = READ(HOST(0x858)) & 3u;
     if (events) WRITE(HOST(0x854), events);
     if (READ(HOST_ERRORS) & DPI_PAYLOAD_UNDER) events |= 1u;
-    *transfers = completions;
+    *transfers = completions / SCAN_PARTS;
     *error = scan_error;
     return events;
 }
