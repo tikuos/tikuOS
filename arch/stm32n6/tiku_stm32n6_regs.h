@@ -348,6 +348,8 @@
 
 /* Cache maintenance. DMA moves data behind the caches, so a buffer must be
  * cleaned before the controller reads it and invalidated after it writes. */
+#define STM32N6_SCB_CPACR           0xE000ED88UL
+#define STM32N6_SCB_CPACR_FPU       (0xFUL << 20)  /* CP10, CP11 full access */
 #define STM32N6_SCB_CCR             0xE000ED14UL
 #define STM32N6_SCB_CCR_DC          (1UL << 16)
 #define STM32N6_SCB_CCR_IC          (1UL << 17)

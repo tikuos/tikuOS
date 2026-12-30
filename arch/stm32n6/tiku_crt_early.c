@@ -117,6 +117,9 @@ void tiku_stm32n6_startup(void) {
 
     extern const stm32n6_isr_t tiku_stm32n6_vectors[];
     *(volatile uint32_t *)0xE000ED08UL = (uint32_t)(uintptr_t)tiku_stm32n6_vectors;
+    /* Grant CP10/CP11 access before the first floating-point or Helium
+     * instruction, which faults without it. */
+    TIKU_REG32(STM32N6_SCB_CPACR) |= STM32N6_SCB_CPACR_FPU;
     __asm__ volatile ("dsb\n\tisb" ::: "memory");
 
     /* The whole image is loaded into SRAM, so .data usually needs no copy;
