@@ -9,7 +9,7 @@ above `kernel/`: `kernel/`, `hal/` and `arch/` include nothing from it, and
 `make lint` (`tools/check_kernel_dependencies.py`) refuses an include that
 does.
 
-The time, read, threads, heap, store and media groups are implemented. The other calls are in TikuSurface's
+The time, random, read, threads, heap, store and media groups are implemented. The other calls are in TikuSurface's
 `desktop/posix.c`, over a tree in the desktop's heap, and move here a group
 at a time with their backing changed to the kernel's services. The rules
 below hold for each group as it lands.
@@ -69,6 +69,21 @@ Tests: TikuBench `tests/host/kernel/test_posix_time.c` and
 `test_rtc_state.c` (`make posix rtc-state`, mutation list
 `mutations/posix.py`), and the S31 `posix-test` profile through
 `make ram-load` (`tools/esp32s31_ram.py --posix-test`).
+
+## The random group
+
+`tiku_posix_random.c`.  A process and a worker thread may make these calls;
+the bytes are drawn on the kernel thread.
+
+| Call | newlib hook | Kernel operation | Supports | Errors |
+| --- | --- | --- | --- | --- |
+| `getentropy` | `_getentropy` | `tiku_crypto_random()` in a build with `TIKU_CRYPTO_ENABLE=1`, else the port's entropy source (`hal/tiku_trng_hal.h`) | up to 256 bytes | `EINVAL` above 256 bytes, `EFAULT` for a NULL buffer, `EIO` when the source fails, with the buffer zeroed |
+
+`arc4random()` and its companions are newlib's own, seeded through this
+hook.  A port with neither the service nor a source stops the build.
+
+Tests: TikuBench `tests/host/kernel/test_posix_random.c` (`make posix`,
+mutation list `mutations/posix.py`).
 
 ## The read group
 

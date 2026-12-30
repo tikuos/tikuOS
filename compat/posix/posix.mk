@@ -25,7 +25,7 @@ TIKU_POSIX_STORE ?= 0
 TIKU_POSIX_MEDIA ?= 0
 POSIX_SRCS := compat/posix/tiku_posix_time.c compat/posix/tiku_posix_vfs.c \
     compat/posix/tiku_posix_thread.c compat/posix/tiku_posix_pthread.c \
-    compat/posix/tiku_posix_lock.c
+    compat/posix/tiku_posix_lock.c compat/posix/tiku_posix_random.c
 ifeq ($(TIKU_POSIX_FILE_HOOKS),1)
 POSIX_SRCS += compat/posix/tiku_posix_hooks.c
 endif
