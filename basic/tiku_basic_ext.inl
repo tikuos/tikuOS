@@ -26,9 +26,9 @@ static const char *const basic_ext_builtin_names[] = {
     "EXP", "FETCH", "FREAD$", "FWRITE", "HELP", "HMAC$", "HTTPGET$",
     "HTTPHEADER", "HTTPPOST$", "HTTPSTATUS", "I2CREAD", "I2CWRITE", "IMPORT",
     "IPADDR$", "JSON$", "LCASE$", "LINE$", "LIST", "LOAD", "LOG", "LTRIM$",
-    "MODACT", "MODLOAD", "MQTTPUB", "MQTTWAIT$", "NETUP", "NEW", "NOW", "POW",
-    "QUIT", "REBOOT", "RENUM", "REPLACE$", "RTRIM$", "RUN", "SAVE", "SETTIME",
-    "SHA256$", "SPACE$", "SPC", "STRING$", "STRIP$", "TAB", "UCASE$",
+    "MODACT", "MODLOAD", "MQTTPUB", "MQTTWAIT$", "NETUP", "NEW", "NOW",
+    "OPEN$", "POW", "QUIT", "RANDOM$", "REBOOT", "RENUM", "REPLACE$",
+    "RTRIM$", "RUN", "SAVE", "SEAL$", "SETTIME", "SHA256$", "SPACE$", "SPC", "STRING$", "STRIP$", "TAB", "UCASE$",
     "UDPSEND", "VFSREAD$", "VFSWRITE$", "WORD$",
 };
 

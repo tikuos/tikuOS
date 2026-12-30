@@ -317,6 +317,13 @@
 #  endif
 #endif
 
+/** RANDOM$, SEAL$ and OPEN$: with the words above, where the build has the
+ *  crypto service (TIKU_CRYPTO_ENABLE). */
+#ifndef TIKU_BASIC_SEAL_ENABLE
+#define TIKU_BASIC_SEAL_ENABLE \
+    (TIKU_BASIC_CRYPTO_ENABLE && (TIKU_CRYPTO_ENABLE + 0))
+#endif
+
 /* Error categories, returned by ERR() inside an ON ERROR handler; ERL()
  * returns the line.  NET marks a failure a handler may retry; SYNTAX, TYPE,
  * RANGE and DIVZERO mark an error in the program.  An error raised without a

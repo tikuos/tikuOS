@@ -72,6 +72,9 @@
 #include <tikukits/crypto/sha256/tiku_kits_crypto_sha256.h>  /* SHA256$ */
 #include <tikukits/crypto/hmac/tiku_kits_crypto_hmac.h>      /* HMAC$   */
 #endif
+#if TIKU_BASIC_SEAL_ENABLE
+#include <kernel/crypto/tiku_crypto.h>             /* RANDOM$, SEAL$, OPEN$ */
+#endif
 #if TIKU_BASIC_NET_ENABLE
 #include <tikukits/net/ipv4/tiku_kits_net_udp.h>   /* UDPSEND */
 #include <tikukits/net/ipv4/tiku_kits_net_ipv4.h>  /* IPADDR$ / NETUP */

@@ -389,6 +389,94 @@ basic_hex_encode(const uint8_t *src, size_t n, char *out)
 }
 #endif
 
+#if TIKU_BASIC_SEAL_ENABLE
+#define SEAL_NONCE     12u
+#define SEAL_TAG       16u
+
+/**
+ * @brief SEAL$ and OPEN$, from the "(" on.
+ *
+ * A sealed text is the Base64 of a random nonce, the text in AES-256-GCM and
+ * the tag.  The AES key is HMAC-SHA256 of "TikuBASIC SEAL$" under key$, so
+ * any computer that has key$ can read it.
+ */
+static int
+basic_seal(const char **p, char *out, size_t cap, int open)
+{
+    uint8_t  raw[TIKU_BASIC_STR_BUF_CAP], aes[32];
+    uint8_t *text = raw + SEAL_NONCE;
+    tiku_crypto_key_t key = { aes, sizeof aes };
+    tiku_crypto_msg_t m = { raw, SEAL_NONCE, NULL, 0u, text, text, 0u };
+    uint16_t n = 0u;
+    int rc;
+
+    out[0] = '\0';
+    skip_ws(p);
+    if (cur_peek(p) != '(') goto paren;
+    cur_advance(p);
+    if (parse_strexpr(p, (char *)raw, sizeof raw) != 0) return -1;
+    if (raw[0] == 0u) {
+        basic_throw(TIKU_BASIC_ERR_GENERAL, "empty key");
+        return -1;
+    }
+    (void)tiku_crypto_hmac(TIKU_CRYPTO_SHA256, raw, strlen((char *)raw),
+                           "TikuBASIC SEAL$", 15u, aes);
+    skip_ws(p);
+    if (cur_peek(p) != ',') {
+        basic_throw(TIKU_BASIC_ERR_SYNTAX, "',' expected");
+        return -1;
+    }
+    cur_advance(p);
+    if (open) {
+        if (parse_strexpr(p, out, cap) != 0) return -1;
+    } else if (parse_strexpr(p, (char *)text,
+                             sizeof raw - SEAL_NONCE - SEAL_TAG) != 0) {
+        return -1;
+    }
+    skip_ws(p);
+    if (cur_peek(p) != ')') goto paren;
+    cur_advance(p);
+
+    if (!open) {
+        m.len = strlen((char *)text);
+        rc = tiku_crypto_random(raw, SEAL_NONCE);
+        if (rc == TIKU_CRYPTO_OK) {
+            rc = tiku_crypto_aead_seal(TIKU_CRYPTO_AES_GCM, &key, &m,
+                                       text + m.len, SEAL_TAG);
+        }
+        if (rc != TIKU_CRYPTO_OK) {
+            basic_throw(TIKU_BASIC_ERR_IO, "no random numbers");
+            return -1;
+        }
+        if (tiku_kits_crypto_base64_encode(raw,
+                (uint16_t)(SEAL_NONCE + m.len + SEAL_TAG), out,
+                (uint16_t)cap, NULL) != TIKU_KITS_CRYPTO_OK) {
+            basic_throw(TIKU_BASIC_ERR_GENERAL, "string too long");
+            return -1;
+        }
+        return 0;
+    }
+    rc = tiku_kits_crypto_base64_decode(out, (uint16_t)strlen(out), raw,
+                                        sizeof raw, &n);
+    out[0] = '\0';
+    m.len = (size_t)n - SEAL_NONCE - SEAL_TAG;
+    if (rc != TIKU_KITS_CRYPTO_OK || n < SEAL_NONCE + SEAL_TAG ||
+        m.len >= cap ||
+        tiku_crypto_aead_open(TIKU_CRYPTO_AES_GCM, &key, &m, text + m.len,
+                              SEAL_TAG) != TIKU_CRYPTO_OK) {
+        basic_throw(TIKU_BASIC_ERR_GENERAL, "not sealed with this key");
+        return -1;
+    }
+    memcpy(out, text, m.len);
+    out[m.len] = '\0';
+    return 0;
+
+paren:
+    basic_throw(TIKU_BASIC_ERR_SYNTAX, "'(' or ')' expected");
+    return -1;
+}
+#endif /* TIKU_BASIC_SEAL_ENABLE */
+
 /**
  * @brief Parse one string atom: a literal, a variable or a string function.
  *
@@ -1456,6 +1544,36 @@ parse_strprim(const char **p, char *out, size_t cap)
         basic_hex_encode(mac, sizeof(mac), out);
         return 0;
     }
+#endif
+
+#if TIKU_BASIC_SEAL_ENABLE
+    /* RANDOM$(n) -- n random bytes fit for a key, as 2n hex digits. */
+    if (match_kw(p, "RANDOM$")) {
+        uint8_t rnd[(TIKU_BASIC_STR_BUF_CAP - 1u) / 2u];
+        long n;
+        skip_ws(p);
+        if (cur_peek(p) != '(') goto fn_paren_err;
+        cur_advance(p);
+        n = parse_expr(p);
+        if (basic_error) return -1;
+        skip_ws(p);
+        if (cur_peek(p) != ')') goto fn_paren_err;
+        cur_advance(p);
+        if (n < 1 || (size_t)n > sizeof rnd || 2u * (size_t)n >= cap) {
+            basic_throw(TIKU_BASIC_ERR_RANGE, "bytes out of range");
+            return -1;
+        }
+        if (tiku_crypto_random(rnd, (size_t)n) != TIKU_CRYPTO_OK) {
+            basic_throw(TIKU_BASIC_ERR_IO, "no random numbers");
+            return -1;
+        }
+        basic_hex_encode(rnd, (size_t)n, out);
+        return 0;
+    }
+    /* SEAL$(key$, s$) encrypts s$; OPEN$(key$, sealed$) gives it back, or an
+     * error for a text changed on the way or sealed with another key. */
+    if (match_kw(p, "SEAL$")) return basic_seal(p, out, cap, 0);
+    if (match_kw(p, "OPEN$")) return basic_seal(p, out, cap, 1);
 #endif
 
 #if TIKU_BASIC_EXT_MAX > 0
