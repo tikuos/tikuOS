@@ -34,7 +34,10 @@ which port has what:
   Apollo510's CryptoCell-312).
 - `TIKU_CRYPTO_AES_UNIT`: the port runs single AES blocks, under the modes
   of `sw/tiku_crypto_sw_aes.c` (`arch/msp430/tiku_crypto_arch.c`).
-- Neither: software.  The Nordic and ESP32-P4 engines are reached from the
+- `TIKU_CRYPTO_SHA256_BLOCK`: the port has SHA-256's block function in
+  assembly, which the software provider calls
+  (`arch/msp430/tiku_sha256_arch.S`).
+- None: software.  The Nordic and ESP32-P4 engines are reached from the
   crypto kit (`TIKU_CRYPTO_HW`) and not from here.
 
 An engine takes a message from the length at which it costs less energy than

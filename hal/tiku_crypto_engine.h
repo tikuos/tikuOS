@@ -160,6 +160,15 @@ void tiku_crypto_arch_aes_block(const uint8_t in[16], uint8_t out[16]);
 void tiku_crypto_arch_aes_clear(void);
 
 /*---------------------------------------------------------------------------*/
+/* SHA-256 IN THE PORT'S CODE                                                */
+/*---------------------------------------------------------------------------*/
+
+/** @brief Compress one 64-byte block, at any address, into a SHA-256 state.
+ *         A port with TIKU_CRYPTO_SHA256_BLOCK has it for the software
+ *         provider. */
+void tiku_crypto_arch_sha256_block(uint32_t state[8], const uint8_t *block);
+
+/*---------------------------------------------------------------------------*/
 /* MODULAR ARITHMETIC                                                        */
 /*---------------------------------------------------------------------------*/
 

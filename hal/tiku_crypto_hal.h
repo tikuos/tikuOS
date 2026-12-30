@@ -8,7 +8,7 @@
  * tiku_crypto_hal.h - platform routing for the hardware crypto engines.
  *
  * TIKU_CRYPTO_ENGINE: kernel/crypto drives the engine (Apollo510).
- * TIKU_CRYPTO_AES_UNIT: the chip's unit runs the AES blocks (MSP430).
+ * TIKU_CRYPTO_AES_UNIT, _SHA256_BLOCK: the port runs one block (MSP430).
  * TIKU_CRYPTO_HW: the crypto kit calls the port itself (Nordic, ESP32-P4).
  *
  * SPDX-License-Identifier: Apache-2.0
@@ -29,6 +29,10 @@
 #define TIKU_CRYPTO_AES_UNIT 0
 #elif TIKU_CRYPTO_AES_UNIT
 #define TIKU_CRYPTO_ARCH_NAME "aes256"
+#endif
+
+#ifndef TIKU_CRYPTO_SHA256_BLOCK
+#define TIKU_CRYPTO_SHA256_BLOCK 0
 #endif
 
 #if defined(PLATFORM_NORDIC)

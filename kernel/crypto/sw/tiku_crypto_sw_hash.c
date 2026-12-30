@@ -14,7 +14,11 @@
 #include "tiku_crypto_sw.h"
 
 #define ROTL(x, n)  ((x) << (n) | (x) >> (32 - (n)))
+#if TIKU_CRYPTO_SHA256_BLOCK
+#define sha256_block  tiku_crypto_arch_sha256_block
+#else
 #define ROTR(x, n)  ((x) >> (n) | (x) << (32 - (n)))
+#endif
 
 /** @brief The big-endian word at @p p. */
 static uint32_t load_be(const uint8_t *p)
@@ -71,6 +75,7 @@ static void sha1_block(uint32_t state[8], const uint8_t *block)
     state[4] += e;
 }
 
+#if !TIKU_CRYPTO_SHA256_BLOCK
 /** @brief One block into the SHA-256 state (6.2.2). */
 static void sha256_block(uint32_t state[8], const uint8_t *block)
 {
@@ -137,6 +142,7 @@ static void sha256_block(uint32_t state[8], const uint8_t *block)
     state[6] += g;
     state[7] += h;
 }
+#endif /* !TIKU_CRYPTO_SHA256_BLOCK */
 
 void tiku_crypto_sw_hash_blocks(tiku_crypto_arch_hash_t alg, uint32_t state[8],
                                 const void *data, size_t blocks)

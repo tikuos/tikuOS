@@ -2704,6 +2704,9 @@ ifeq ($(TIKU_CRYPTO_AES_UNIT),1)
 SRCS += arch/msp430/tiku_crypto_arch.c
 CFLAGS += -DTIKU_CRYPTO_AES_UNIT=1
 endif
+# SHA-256's block in assembly: the compiler's 32-bit rotations are loops.
+ASM_SRCS += arch/msp430/tiku_sha256_arch.S
+CFLAGS += -DTIKU_CRYPTO_SHA256_BLOCK=1
 SRCS += arch/msp430/tiku_nvm_region_msp430.c
 
 endif
