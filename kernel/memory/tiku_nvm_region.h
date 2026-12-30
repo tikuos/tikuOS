@@ -38,12 +38,13 @@
  * backend reports (tiku_nvm_backend_get()->size), which `df` prints.  Keep
  * them in step with the device scripts.
  *
- * On these parts the code window is 0x60000 (384 KB) and bounds the image, so
- * model weights and radio firmware go in store files, not .rodata.  Where a
- * part has a loadable-module slot, it is the window's top 32 KB in loader
- * builds, so it appears in none of the arithmetic here.
+ * On these parts the code window is 0x60000 (384 KB), and 0x80000 (512 KB) on
+ * the Apollo510.  It bounds the image, so model weights and radio firmware go
+ * in store files, not .rodata.  Where a part has a loadable-module slot, it is
+ * the window's top 32 KB in loader builds, so it appears in none of the
+ * arithmetic here.
  *
- *   apollo510  0x800000 - 0x470000 - 0x4000 = 0x38C000  3632 KB
+ *   apollo510  0x800000 - 0x490000 - 0x4000 = 0x36C000  3504 KB
  *   apollo4l/p 0x200000 - 0x078000 - 0x4000 = 0x184000  1552 KB
  *   rp2350     0x400000 - 0x060000 - 0x01000 = 0x39F000  3708 KB
  *   lm20       0x1FD000 - 0x060000 - 0x04000 = 0x199000  1636 KB
@@ -57,7 +58,7 @@
  */
 /** @brief Expected carved-region size (documentation); 0 where not listed. */
 #if defined(AM_PART_APOLLO510)
-#define TIKU_NVM_REGION_BYTES  (3632u * 1024u)
+#define TIKU_NVM_REGION_BYTES  (3504u * 1024u)
 #elif defined(PLATFORM_AMBIQ)
 #define TIKU_NVM_REGION_BYTES  (1552u * 1024u)
 #elif defined(PLATFORM_RP2350)

@@ -36,11 +36,11 @@ ENTRY(tiku_ambiq_reset_handler)
 
 MEMORY
 {
-    /* Code window: 384 KB for code and rodata.  Everything from its end to
+    /* Code window: 512 KB for code and rodata.  Everything from its end to
      * the 16 KB persist mirror is the carved NVM region, which the NVM tier
      * and /data share, so changing LENGTH moves the region and /data with
      * it. */
-    MRAM  (rx)  : ORIGIN = 0x00410000, LENGTH = 0x60000   /* code window */
+    MRAM  (rx)  : ORIGIN = 0x00410000, LENGTH = 0x80000   /* code window */
     TCM   (rwx) : ORIGIN = 0x20000000, LENGTH = 512K      /* DTCM */
     SSRAM (rwx) : ORIGIN = 0x20080000, LENGTH = 3M        /* shared SRAM */
 }
@@ -59,7 +59,7 @@ __tiku_layout_persist_size = 0x4000;                       /* 16 KB mirror */
 INCLUDE arch/common/tiku_nvm_layout.ld
 
 /* Carved NVM region (__tiku_nvmfs_base/__tiku_nvmfs_size, from the shared
- * derivation): all MRAM from the end of the code window (0x470000) to the
+ * derivation): all MRAM from the end of the code window (0x490000) to the
  * persist mirror, holding the NVM tier and /data.  Code reads it in place
  * through the MPU's default map (PRIVDEFENA) and writes it through the boot
  * ROM (kernel/memory/tiku_nvm_region).  The store records its own geometry,

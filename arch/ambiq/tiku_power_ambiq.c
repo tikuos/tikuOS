@@ -342,11 +342,11 @@ uint32_t tiku_ambiq_spin_probe(uint32_t ms)
 
 /*
  * The L1 D-cache is 64 KB with 32-byte lines (CCSIDR).  The hot MRAM set is
- * 4 KB and stays resident.  The cold set is 128 KB, twice the D-cache; a larger
- * one does not fit the 384 KB code window and the 512 KB TCM beside the rest
- * of the image.  A cyclic walk over a set larger than an LRU cache evicts each
- * line before its reuse, but with a 2x margin the hot and cold throughput
- * should be compared before the cold figure is read as all misses.
+ * 4 KB and stays resident.  The cold set is 128 KB, twice the D-cache, and
+ * s_sram takes as much of the 512 KB TCM.  A cyclic walk over a set larger
+ * than an LRU cache evicts each line before its reuse, but with a 2x margin
+ * the hot and cold throughput should be compared before the cold figure is
+ * read as all misses.
  *
  * s_sram is in DTCM (0x20000000), which bypasses the L1, so the SRAM kinds
  * measure uncached TCM and the cache setting does not affect them.
