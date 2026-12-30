@@ -74,7 +74,11 @@ tiku_compute_provider_t tiku_compute_provider(tiku_compute_op_t op)
     case TIKU_COMPUTE_DOT_S16:
     case TIKU_COMPUTE_ADD_S32:
     case TIKU_COMPUTE_MATVEC_S8:
-        return (tiku_compute_provider_t)TIKU_COMPUTE_BACKEND;
+#ifdef TIKU_COMPUTE_VECTOR
+        return TIKU_COMPUTE_VECTOR;
+#else
+        return TIKU_COMPUTE_PROVIDER_REFERENCE;
+#endif
     default:
         return TIKU_COMPUTE_PROVIDER_UNKNOWN;
     }

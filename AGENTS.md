@@ -138,7 +138,7 @@ per-platform semantics and the NVM region layout.
 
 | Working on | Read |
 |------------|------|
-| shared arithmetic and compute providers | `hal/compute/README.md` |
+| shared arithmetic and its vector providers | `kernel/compute/AGENTS.md` |
 | the VFS, nodes, watch, rules, persist cells | `kernel/vfs/AGENTS.md` |
 | memory tiers, NVM region, `/data`, layout knobs, the medium descriptor | `kernel/memory/AGENTS.md` |
 | worker threads, the worker contract, a second core and its pause | `kernel/threads/AGENTS.md` |

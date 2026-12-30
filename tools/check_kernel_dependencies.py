@@ -21,7 +21,7 @@ OPTIONAL = re.compile(
     r'(?:^|/)(?:shell|basic|services|applications|console|link|usb|init|compat)/'
     r'|(?:^|/)tiku_(?:shell|basic|init|gui|draw|link|console|usbd)(?:_|\.)')
 # Portable consumers and shared compute code exclude project arch headers.
-PORTABLE = ("interfaces/radio", "hal/compute", "tikukits/ml/operators",
+PORTABLE = ("interfaces/radio", "kernel/compute", "tikukits/ml/operators",
             "tikukits/ml/inference")
 PLATFORM = re.compile(r'(?:^|/)arch/')
 SYMBOL = re.compile(
@@ -122,7 +122,7 @@ def main():
                 if not args.kits_only or d.startswith("tikukits/")
                 for p in (args.root / d).rglob("*")
                 if p.suffix in (".c", ".h", ".inl")]
-    compute_roots = [args.root / "hal/compute"] + list((args.root / "arch").glob("*/compute"))
+    compute_roots = [args.root / "kernel/compute"] + list((args.root / "arch").glob("*/compute"))
     compute = [p for d in compute_roots for p in d.rglob("*")
                if p.suffix in (".c", ".h", ".inl", ".S") and not args.kits_only]
     below = [p for d in BELOW_COMPAT for p in (args.root / d).rglob("*")
@@ -130,7 +130,7 @@ def main():
     formatted = [p for d in FORMATTED for p in (args.root / d).rglob("*")
                  if p.suffix in (".c", ".h", ".inl") and not args.kits_only]
     failures = 0
-    for path in sorted(files):
+    for path in sorted(set(files) - set(compute)):
         for line, message in inspect(path):
             print(f"{path.relative_to(args.root)}:{line}: {message}")
             failures += 1

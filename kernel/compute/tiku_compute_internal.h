@@ -21,8 +21,13 @@ int64_t tiku_compute_ref_dot_s16(const int16_t *a, const int16_t *b, uint32_t n)
 void tiku_compute_ref_add_s32(const int32_t *a, const int32_t *b,
                              int32_t *dst, uint32_t n);
 
-#ifndef TIKU_COMPUTE_BACKEND
-#define TIKU_COMPUTE_BACKEND 0
+/* The vector provider this build has; undefined when reference C is the only
+ * one.  A silicon revision names the ESP32-P4's, the compiler's target
+ * Helium. */
+#if TIKU_COMPUTE_P4_REV
+#define TIKU_COMPUTE_VECTOR TIKU_COMPUTE_PROVIDER_P4
+#elif defined(__ARM_FEATURE_MVE) && (__ARM_FEATURE_MVE & 1)
+#define TIKU_COMPUTE_VECTOR TIKU_COMPUTE_PROVIDER_MVE
 #endif
 
 #if TIKU_COMPUTE_TRACE
@@ -32,7 +37,7 @@ void tiku_compute_note(tiku_compute_op_t op, uint32_t vector, uint32_t scalar);
 #define tiku_compute_note(op, vector, scalar) ((void)(op))
 #endif
 
-#if TIKU_COMPUTE_BACKEND
+#ifdef TIKU_COMPUTE_VECTOR
 /** @brief Reduce validated byte operands using the selected ISA provider. */
 int64_t tiku_compute_impl_dot_s8(const int8_t *a, const int8_t *b, uint32_t n,
                                 tiku_compute_op_t op);

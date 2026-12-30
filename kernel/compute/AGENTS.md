@@ -1,27 +1,46 @@
-# Shared compute
+# kernel/compute/
 
-The compute HAL provides signed dot products, saturating vector addition
-and signed matrix-vector multiplication. Kernel and library callers use
-the same contracts. The implementation requires standard C headers and
-has no dependency on TikuKits or TikuOS initialization.
+The compute service: signed dot products, saturating vector addition and
+signed matrix-vector multiplication. Kernel and library callers use the
+same contracts. The implementation requires standard C headers and has no
+dependency on TikuKits or TikuOS initialization.
+
+## Layout
+
+```
+tiku_compute.h           status and provider types; which provider is built
+tiku_compute_dot.h       int8 and int16 dot products
+tiku_compute_vector.h    saturating int32 addition
+tiku_compute_matrix.h    int8 matrix times vector
+tiku_compute.c           the calls: argument checks, then the provider
+tiku_compute_ref.c       reference C for every operation
+tiku_compute_internal.h  what a provider implements; programs do not include it
+sources.mk               the source list, for firmware and host builds
+arch/common/compute/     the Helium provider, for Cortex-M55 and Cortex-M85
+arch/esp32p4/compute/    the ESP32-P4 provider
+```
 
 ## Build and provider
 
-Pass `TIKU_COMPUTE_ENABLE=1` to the firmware build to include the sources
-listed in `hal/compute/sources.mk`. `MINIMAL=1` excludes compute sources.
-The linker removes unreferenced functions. Host builds can compile
-`tiku_compute.c` and `tiku_compute_ref.c` with a C11 compiler.
+`TIKU_COMPUTE_ENABLE=1` includes the sources listed in `sources.mk`. It is
+the default on the Apollo510, Apollo510B, STM32N6 and RA8P1. `MINIMAL=1`
+excludes compute sources. The linker removes unreferenced functions. Host
+builds can compile `tiku_compute.c` and `tiku_compute_ref.c` with a C11
+compiler.
 
-`TIKU_COMPUTE_BACKEND` selects `reference` (default), `p4` or `mve`.
-`tiku_compute_provider(op)` reports the selected provider for the four
-defined operations and `TIKU_COMPUTE_PROVIDER_UNKNOWN` for an unknown
-operation. The selected provider can execute scalar tails or fallbacks.
+The build picks the provider; no option names one.
+`tiku_compute_provider(op)` reports it for the four defined operations and
+`TIKU_COMPUTE_PROVIDER_UNKNOWN` for an unknown operation. A vector
+provider can execute scalar tails or fallbacks.
 
-| Provider | Selection and implementation |
+| Provider | Built when |
 |---|---|
-| `reference` | Standard integer C arithmetic. |
-| `p4` | Requires the ESP32-P4 firmware platform and `TIKU_COMPUTE_P4_REV=1`. Uses v1.x PIE instruction encodings. |
-| `mve` | Requires compiler integer MVE support, as on Cortex-M55 and Cortex-M85. Uses Arm intrinsics. |
+| MVE (Helium) | The compiler's target has integer MVE (`__ARM_FEATURE_MVE`), as on Cortex-M55 and Cortex-M85. Uses Arm intrinsics. |
+| P4 | `TIKU_COMPUTE_P4_REV=1` on the ESP32-P4 firmware platform. Uses v1.x PIE instruction encodings. |
+| Reference | Neither of the above. Standard integer C arithmetic. |
+
+An MVE instruction faults until CPACR grants access to CP10 and CP11, so
+the start-up code of each port with MVE grants it.
 
 The P4 provider checks the complete operands against the PIE-accessible
 0x40000000–0x4fffffff window. Operands outside it, including LP SRAM,

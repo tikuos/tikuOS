@@ -9,7 +9,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  */
-#include <hal/compute/tiku_compute_internal.h>
+#include <kernel/compute/tiku_compute_internal.h>
 #include <arch/esp32p4/tiku_pie_arch.h>
 #include <arch/esp32p4/compute/tiku_compute_p4_state.h>
 

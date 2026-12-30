@@ -7,12 +7,12 @@
  *
  * tiku_compute_mve.c - signed reductions and saturating addition on MVE.
  *
+ * Empty when the compiler's target has no integer MVE.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
-#include "tiku_compute_internal.h"
-#if !defined(__ARM_FEATURE_MVE) || !(__ARM_FEATURE_MVE & 1)
-#error "The MVE compute provider requires integer MVE instructions"
-#endif
+#include <kernel/compute/tiku_compute_internal.h>
+#if defined(__ARM_FEATURE_MVE) && (__ARM_FEATURE_MVE & 1)
 #include <arm_mve.h>
 
 int64_t tiku_compute_impl_dot_s8(const int8_t *a, const int8_t *b, uint32_t n,
@@ -67,3 +67,4 @@ void tiku_compute_impl_add_s32(const int32_t *a, const int32_t *b,
         tiku_compute_ref_add_s32(a + count, b + count, out + count, n - count);
     }
 }
+#endif

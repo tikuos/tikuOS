@@ -451,7 +451,7 @@ ESP_P4_AS=/path/to/bin/riscv32-esp-elf-as-xespv2p1 \
 python3 TikuBench/tests/host/nonkernel/test_hwloop_encoding.py
 ```
 
-The [shared compute HAL](../../hal/compute/README.md) exposes these
+The [compute service](../../kernel/compute/AGENTS.md) exposes these
 operations through validated buffers and int64 reductions:
 
 | Operation | Provider and qualification |
@@ -463,9 +463,10 @@ operations through validated buffers and int64 reductions:
 | Static quantized models | Optional TikuKits dense, Conv2D, pooling and reshape runtime; generated and TensorFlow Lite imported model fixtures pass. |
 | ESP-NN dense adapter | Optional pinned v1.4.2 kernel, bounded arithmetic and caller-owned CFG/loop snapshots; numerical and concurrent-call tests pass. |
 
-Select `TIKU_COMPUTE_ENABLE=1 TIKU_COMPUTE_BACKEND=p4
-TIKU_COMPUTE_P4_REV=1` for v1.x silicon. General arithmetic resides in
-TikuOS; ML metadata, quantization and vendor adapters reside in TikuKits.
+Build with `TIKU_COMPUTE_ENABLE=1 TIKU_COMPUTE_P4_REV=1` for v1.x silicon;
+without the revision the service runs reference C. General arithmetic
+resides in TikuOS; ML metadata, quantization and vendor adapters reside in
+TikuKits.
 The existing TNN classifier retains its own arithmetic.
 
 `tiku_memcpy_arch.S` replaces newlib-nano's `memcpy`, `memset` and
