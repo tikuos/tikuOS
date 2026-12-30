@@ -17,6 +17,9 @@ msp430-elf-gcc 9.3.1 can put a step of a spilled pointer there, such as
 no diagnostic.  Seen at -O1 and -Os where a sum read a term through a pointer
 that had no register left.  A smaller function, or an index in place of the
 pointer, makes the compiler give other code.
+
+objdump shows the 128 bytes below each 64 KB as interrupt vectors, whatever
+is there.  Those, and what follows them up to the next label, go unexamined.
 """
 import re
 import subprocess
@@ -41,10 +44,12 @@ CODE = re.compile(r'^\s*([0-9a-f]+):\t(?:[0-9a-f]{2} )+\s*\t'
 def lost_carries(listing):
     """Yield (function, address, instruction, the one that set its carry)."""
     function = carry = None
+    vectors = False
     for line in listing.splitlines():
         label = LABEL.match(line)
         if label:
             carry = None
+            vectors = False
             if not label.group(1).startswith('.L'):
                 function = label.group(1)
             continue
@@ -52,6 +57,9 @@ def lost_carries(listing):
         if not code:
             continue
         address, name = code.group(1), code.group(2)
+        vectors = vectors or name == 'interrupt'
+        if vectors:
+            continue
         text = ' '.join((name + ' ' + code.group(3)).split())
         if TAKES.match(name) and carry and not GIVES.match(carry.split()[0]):
             yield function, address, text, carry
