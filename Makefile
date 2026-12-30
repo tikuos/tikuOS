@@ -688,6 +688,7 @@ TOOLCHAIN_DIR ?= $(shell \
 
 CC            = $(TOOLCHAIN_DIR)/bin/msp430-elf-gcc
 OBJCOPY       = $(TOOLCHAIN_DIR)/bin/msp430-elf-objcopy
+OBJDUMP       = $(TOOLCHAIN_DIR)/bin/msp430-elf-objdump
 SIZE          = $(TOOLCHAIN_DIR)/bin/msp430-elf-size
 GDB           = $(TOOLCHAIN_DIR)/bin/msp430-elf-gdb
 
@@ -4698,8 +4699,10 @@ endif
 
 # An application manifest may add objects its own rules build
 # (APPL_EXTRA_OBJS) and a command run on the linked ELF (APPL_CHECK_ELF).
+# An MSP430 image in which the compiler lost the carry of a sum is removed.
 $(TARGET): $(OBJS) $(APPL_EXTRA_OBJS) $(PLATFORM_STAMP) $(NOSYS_FIXED) $(TIKU_LDSCRIPTS) $(APPL_LINK_DEPS)
 	$(CC) $(LDFLAGS) $(EXTRA_LDFLAGS) -o $@ $(OBJS) $(APPL_EXTRA_OBJS) $(APPL_LIBS) $(LDLIBS)
+	$(if $(filter msp430,$(TIKU_PLATFORM)),@python3 tools/check_msp430_carry.py $(OBJDUMP) $@ || { rm -f $@; exit 1; })
 	$(APPL_CHECK_ELF)
 
 $(BUILD_DIR)/%.o: %.c
