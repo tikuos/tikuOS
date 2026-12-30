@@ -71,7 +71,9 @@ A name is 1 to 23 printable characters without a space, `keep/` counted;
 run of free blocks: 118,272 bytes on an empty 128 KB part.  A sequence
 number is one more than any in the table, so it orders writes across both
 processors.  A slot's mark is cleared before a new entry goes into the
-slot.
+slot.  A walk of the table ends at the first slot never used, whose CRC
+word is all ones; a write that finds more than four free slots after the
+last file makes them so again.
 
 What holds when an operation is cut at any byte, by a power loss or a bus
 moved without the guard below:
@@ -146,7 +148,10 @@ the nRF's place: it holds the bus by default, raises pad 81 (to the
 MSP430's P3.6) around each operation and reads the MSP430's request on pad 7
 (from P3.7).  Measured on the board (2026-12-15): 6000 64-byte copies on the
 Apollo510 and 1000 32-byte copies on the MSP430 at the same time all read
-back whole, about 19 ms a copy on the Apollo510.
+back whole, about 19 ms a copy on the Apollo510.  Since 2026-12-30: 6 ms a
+copy on the Apollo510 and 19 on the MSP430 with both at it, 14 ms on the
+MSP430 alone at 8 MHz.  One write of 64 bytes takes the MSP430 7 ms, and a
+read 4 ms, when the table is short.
 
 ## Notices
 

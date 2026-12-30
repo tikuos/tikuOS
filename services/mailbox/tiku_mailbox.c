@@ -40,6 +40,7 @@
 #define MB_TABLE        64u
 #define MB_ENTRY        48u
 #define MB_CHUNK        32u              /* bytes moved at a time */
+#define MB_TAIL         4                /* a longer tail of free slots goes */
 
 /* Entry fields: a CRC of bytes 4..47 that is never 0 or all ones (0 marks
  * a deleted entry, all ones one never used), the sequence number, one more
@@ -198,14 +199,21 @@ slot_read(const tiku_mailbox_medium_t *m, uint8_t s, entry_t *e)
     uint8_t b[MB_ENTRY];
     uint32_t c;
 
-    if (rd(m, slot_addr(s), b, MB_ENTRY) != 0) {
+    /* The CRC word alone tells a free slot, and most slots are free. */
+    if (rd(m, slot_addr(s) + E_CRC, b + E_CRC, 4u) != 0) {
         return TIKU_VFS_EIO;
     }
     c = get32(b + E_CRC);
     if (c == 0xFFFFFFFFUL) {
         return SLOT_NEVER;
     }
-    if (c == 0UL || c != entry_crc(b)) {
+    if (c == 0UL) {
+        return SLOT_FREE;
+    }
+    if (rd(m, slot_addr(s) + 4u, b + 4, MB_ENTRY - 4u) != 0) {
+        return TIKU_VFS_EIO;
+    }
+    if (c != entry_crc(b)) {
         return SLOT_FREE;
     }
     e->seq = get32(b + E_SEQ);
@@ -242,6 +250,20 @@ slot_clear(const tiku_mailbox_medium_t *m, uint8_t s)
     static const uint8_t zero[4] = { 0u, 0u, 0u, 0u };
 
     return wr(m, slot_addr(s) + E_CRC, zero, 4u);
+}
+
+/** @brief Mark the free slots @p from to @p end - 1, with no file in a slot
+ *         after them, as never used, so that a walk ends before them. */
+static int
+slots_trim(const tiku_mailbox_medium_t *m, int from, int end)
+{
+    static const uint8_t never[4] = { 0xFFu, 0xFFu, 0xFFu, 0xFFu };
+    int rc = 0;
+
+    for (; rc == 0 && from < end; from++) {
+        rc = wr(m, slot_addr((uint8_t)from) + E_CRC, never, 4u);
+    }
+    return rc;
 }
 
 /** @brief Read slot @p s's mark into @p v. */
@@ -307,6 +329,9 @@ bits_put(const tiku_mailbox_medium_t *m, const geo_t *g, uint32_t start,
 /**
  * @brief Walk the bitmap: find the first run of @p need clear bits, count
  *        the clear bits and the longest clear run.
+ *
+ * With neither count asked for, the walk ends at the run.
+ *
  * @return 0 and *at set when a run was found, TIKU_VFS_E2BIG when none,
  *         TIKU_VFS_EIO
  */
@@ -316,36 +341,45 @@ bits_scan(const tiku_mailbox_medium_t *m, const geo_t *g, uint32_t need,
 {
     uint8_t buf[MB_CHUNK];
     uint32_t b, run = 0UL, run_at = 0UL, found = 0UL, cl = 0UL, lg = 0UL;
-    uint8_t have = 0u;
+    uint32_t a = g->bitmap;
+    uint8_t have = 0u, i = MB_CHUNK, v, n, bits, step;
+    int counts = clear != (uint32_t *)0 || longest != (uint32_t *)0;
 
-    memset(buf, 0, sizeof(buf));
+    for (b = 0UL; b < g->blocks && (counts || (need != 0UL && !have));
+         b += 8UL) {
+        uint32_t left = g->blocks - b;
 
-    for (b = 0UL; b < g->blocks; b++) {
-        uint32_t i = (b / 8UL) % MB_CHUNK;
+        if (i == MB_CHUNK) {
+            uint32_t bytes = (left + 7UL) / 8UL;
+            int rc = rd(m, a, buf, bytes < MB_CHUNK ? bytes : MB_CHUNK);
 
-        if (b % (8UL * MB_CHUNK) == 0UL) {
-            uint32_t left = (g->blocks - b + 7UL) / 8UL;
-            int rc = rd(m, g->bitmap + b / 8UL, buf,
-                        left < MB_CHUNK ? left : MB_CHUNK);
             if (rc != 0) {
                 return rc;
             }
+            a += MB_CHUNK;
+            i = 0u;
         }
-        if ((buf[i] & (uint8_t)(1u << (b % 8UL))) != 0u) {
-            run = 0UL;
-            continue;
-        }
-        if (run == 0UL) {
-            run_at = b;
-        }
-        run++;
-        cl++;
-        if (run > lg) {
-            lg = run;
-        }
-        if (!have && need != 0UL && run == need) {
-            found = run_at;
-            have = 1u;
+        v = buf[i++];
+        bits = (left < 8UL) ? (uint8_t)left : 8u;
+        /* Eight blocks alike are one step. */
+        step = (bits == 8u && (v == 0u || v == 0xFFu)) ? 8u : 1u;
+        for (n = 0u; n < bits; n = (uint8_t)(n + step), v >>= 1) {
+            if ((v & 1u) != 0u) {
+                run = 0UL;
+                continue;
+            }
+            if (run == 0UL) {
+                run_at = b + n;
+            }
+            run += step;
+            cl += step;
+            if (run > lg) {
+                lg = run;
+            }
+            if (!have && need != 0UL && run >= need) {
+                found = run_at;
+                have = 1u;
+            }
         }
     }
     if (clear != (uint32_t *)0) {
@@ -550,12 +584,14 @@ op_end(const tiku_mailbox_medium_t *m, int rc)
  * @param slot  Out: the file's slot, -1 when there is none
  * @param room  Out: a free or never-used slot, -1 when the table is full
  * @param top   Out, optional: the highest sequence number, 0 for none
+ *
+ * With @p top, which a write asks for, a long tail of free slots is trimmed.
  */
 static int
 find(const tiku_mailbox_medium_t *m, const char *name, int *slot,
      entry_t *e, int *room, uint32_t *top)
 {
-    int s, rc;
+    int s, rc, used = 0;
     entry_t t;
 
     *slot = -1;
@@ -577,6 +613,7 @@ find(const tiku_mailbox_medium_t *m, const char *name, int *slot,
             }
             continue;
         }
+        used = s + 1;
         if (top != (uint32_t *)0 && t.seq > *top) {
             *top = t.seq;
         }
@@ -584,6 +621,9 @@ find(const tiku_mailbox_medium_t *m, const char *name, int *slot,
             *slot = s;
             *e = t;
         }
+    }
+    if (top != (uint32_t *)0 && s - used > MB_TAIL) {
+        return slots_trim(m, used, s);
     }
     return 0;
 }
@@ -692,7 +732,7 @@ tiku_mailbox_write(const tiku_mailbox_medium_t *m, const char *name,
     geo_t g;
     entry_t old, e;
     int slot, room, rc, rebuilt = 0, reclaims = 0;
-    uint32_t need = blocks_for(len), at = 0UL, done, freed, top;
+    uint32_t need = blocks_for(len), at = 0UL, freed, top;
 
     if (!name_ok(name)) {
         return TIKU_VFS_EINVAL;
@@ -749,13 +789,9 @@ tiku_mailbox_write(const tiku_mailbox_medium_t *m, const char *name,
     if ((rc = bits_put(m, &g, at, need, 1u)) != 0) {
         return op_end(m, rc);
     }
-    for (done = 0UL; done < len; done += MB_CHUNK) {
-        uint32_t n = (len - done < MB_CHUNK) ? len - done : MB_CHUNK;
-
-        rc = wr(m, g.data + at * TIKU_MAILBOX_BLOCK + done, data + done, n);
-        if (rc != 0) {
-            return op_end(m, rc);
-        }
+    if (len != 0UL &&
+        (rc = wr(m, g.data + at * TIKU_MAILBOX_BLOCK, data, len)) != 0) {
+        return op_end(m, rc);
     }
     memset(&e, 0, sizeof(e));
     e.seq = top + 1UL;
