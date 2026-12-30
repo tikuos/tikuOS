@@ -178,6 +178,13 @@ int                    tiku_clock_arch_fine_max(void);
  */
 uint32_t tiku_ambiq_stimer_reclock(int use_lfrc);
 
+/**
+ * @brief End the next tickless stretches at STIMER count @p count when no
+ *        timer is due before it: a driver that can power down then asks for
+ *        the wake.  Another call replaces it; past its count it is forgotten.
+ */
+void tiku_ambiq_tickless_until(uint32_t count);
+
 /** @brief Current STIMER timebase rate in Hz (32768 on XTAL). */
 uint32_t tiku_ambiq_stimer_rate_hz(void);
 

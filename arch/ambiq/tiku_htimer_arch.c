@@ -93,6 +93,10 @@ static uint32_t s_tick_anchor;
 /** @brief Non-zero while a tickless stretch window is open. */
 static volatile uint8_t s_stretched;
 
+/** @brief The count a driver asked to be awake at, and 1 while it is ahead. */
+static volatile uint32_t s_until;
+static volatile uint8_t  s_until_set;
+
 /** @brief STIMER timebase rate in Hz: 32768 on XTAL, measured on LFRC. */
 static uint32_t s_stimer_hz = 32768u;
 
@@ -615,8 +619,13 @@ uint32_t tiku_ambiq_stimer_rate_hz(void) {
 /* TICKLESS IDLE                                                             */
 /*---------------------------------------------------------------------------*/
 
+void tiku_ambiq_tickless_until(uint32_t count) {
+    s_until = count;
+    s_until_set = 1u;
+}
+
 int tiku_clock_tickless_begin(tiku_clock_time_t ticks_ahead) {
-    uint32_t into, span, delta;
+    uint32_t now, into, span, delta;
 
     /* On a stopped timebase the far compare never fires and a stretched
      * sleep has no alarm; the crystal can stop under SLEEPDEEP.  So no
@@ -635,9 +644,19 @@ int tiku_clock_tickless_begin(tiku_clock_time_t ticks_ahead) {
      * boundary has passed, its compare-B interrupt is already pending
      * (interrupts are masked in the scheduler's idle section), the WFI
      * returns at once, and tiku_clock_tickless_end() credits it. */
-    into  = stimer_counter() - s_tick_anchor;
+    now   = stimer_counter();
+    into  = now - s_tick_anchor;
     span  = (uint32_t)ticks_ahead * s_tick_period;
     delta = (span > into) ? (span - into) : 1u;        /* to the target */
+    if (s_until_set != 0u) {
+        uint32_t left = s_until - now;
+
+        if (left == 0u || left > 0x7FFFFFFFu) {
+            s_until_set = 0u;
+        } else if (left < delta) {
+            delta = left;
+        }
+    }
 
     s_stretched = 1u;
     stimer_arm(&STIMER->SCMPR1, delta);

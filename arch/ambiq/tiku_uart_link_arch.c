@@ -21,6 +21,7 @@
 #if (TIKU_BOARD_LINK_REST + 0)
 #include <hal/tiku_cpu.h>              /* tiku_atomic_enter()        */
 #include "tiku_cpu_freq_boot_arch.h"   /* tiku_ambiq_deep_rest_add() */
+#include "tiku_timer_arch.h"           /* tiku_ambiq_tickless_until() */
 #endif
 
 #if defined(TIKU_BOARD_LINK_UART)
@@ -102,9 +103,10 @@
 #ifndef TIKU_BOARD_LINK_REST_BAUD
 #define TIKU_BOARD_LINK_REST_BAUD  9600UL
 #endif
-/** @brief STIMER counts with no byte in or out before the link rests: 50 ms
- *         at 32,768 Hz. */
+/** @brief STIMER counts from the last byte in to a rest: 50 ms at 32,768 Hz,
+ *         and 2 ms when that byte ended a frame. */
 #define LINK_REST_HOLD   1638u
+#define LINK_REST_GAP    66u
 /** @} */
 
 /** @brief The STIMER's count, triple-read and voted as the timer driver
@@ -117,6 +119,13 @@ link_now(void)
     uint32_t v2 = STIMER->STTMR;
 
     return (v0 == v1) ? v0 : v2;
+}
+
+/** @brief 1 when count @p a is after count @p b. */
+static int
+link_after(uint32_t a, uint32_t b)
+{
+    return (int32_t)(a - b) > 0;
 }
 #endif
 
@@ -193,7 +202,9 @@ static volatile uint16_t link_errors;
 static uint8_t           link_open;
 #if (TIKU_BOARD_LINK_REST + 0)
 static volatile uint8_t  link_awake;          /* the UART powered          */
-static volatile uint32_t link_seen;           /* STIMER at the last byte   */
+static volatile uint32_t link_rx_over;        /* STIMER when no more bytes */
+static volatile uint32_t link_tx_over;        /* are waited for, or go out */
+static uint32_t link_counts(uint32_t quarters);
 #endif
 static void            (*volatile link_hook)(void);
 static uint8_t           link_end;
@@ -271,18 +282,63 @@ rx_put(uint8_t byte)
     }
 }
 
+#if (TIKU_BOARD_LINK_REST + 0)
+/** @brief Have the core awake when the link may rest, whichever way its last
+ *         byte goes. */
+static void
+link_rest_due(void)
+{
+    if (link_baud <= TIKU_BOARD_LINK_REST_BAUD) {
+        tiku_ambiq_tickless_until(link_after(link_tx_over, link_rx_over)
+                                  ? link_tx_over : link_rx_over);
+    }
+}
+
+/** @brief Wait @p counts for the next byte in. */
+static void
+link_rx_wait(uint32_t counts)
+{
+    link_rx_over = link_now() + counts;
+    link_rest_due();
+}
+
+/** @brief @p n more characters are on their way out, after those before. */
+static void
+link_tx_more(uint32_t n)
+{
+    uint32_t now = link_now();
+    uint32_t character = link_counts(40u);
+
+    /* Each batch ends one character late, for the one in the shifter. */
+    if (!link_after(link_tx_over, now + character)) {
+        link_tx_over = now + character;
+    }
+    link_tx_over += link_counts(40u * n);
+    link_rest_due();
+}
+#endif
+
 /** @brief Move transmit-ring bytes into the FIFO until it is full.
  *  @return Bytes left in the ring. */
 static uint16_t
 tx_fill(void)
 {
     uint16_t tail = tx_tail;
+    uint16_t n = 0u;
 
     while (tail != tx_head && (LINK->FR & UART0_FR_TXFF_Msk) == 0u) {
         LINK_DR_WRITE(tx_ring[tail]);
         tail = (uint16_t)((tail + 1u) % TIKU_UART_LINK_TX_RING);
+        n++;
     }
     tx_tail = tail;
+#if (TIKU_BOARD_LINK_REST + 0)
+    if (n != 0u) {
+        link_tx_more(n);
+    }
+#else
+    (void)n;
+#endif
     return (uint16_t)((tx_head - tail) % TIKU_UART_LINK_TX_RING);
 }
 
@@ -302,11 +358,11 @@ tiku_ambiq_uart_link_isr(void)
     void (*hook)(void) = link_hook;
     uint32_t mis = LINK->MIS;
     uint8_t tell = 0u;
+#if (TIKU_BOARD_LINK_REST + 0)
+    uint32_t wait = 0u;
+#endif
 
     LINK->IEC = mis;
-#if (TIKU_BOARD_LINK_REST + 0)
-    link_seen = link_now();
-#endif
     while ((LINK->FR & UART0_FR_RXFE_Msk) == 0u) {
         uint32_t data = LINK_DR_READ();
         uint8_t byte = (uint8_t)(data & 0xFFu);
@@ -318,7 +374,16 @@ tiku_ambiq_uart_link_isr(void)
         if (byte == link_end) {
             tell = 1u;
         }
+#if (TIKU_BOARD_LINK_REST + 0)
+        wait = (byte == link_end && hook != (void (*)(void))0)
+               ? LINK_REST_GAP : LINK_REST_HOLD;
+#endif
     }
+#if (TIKU_BOARD_LINK_REST + 0)
+    if (wait != 0u) {
+        link_rx_wait(wait);
+    }
+#endif
     if ((mis & UART0_MIS_TXMIS_Msk) != 0u && tx_fill() == 0u) {
         LINK->IER &= ~UART0_IER_TXIM_Msk;
         tell = 1u;
@@ -431,14 +496,15 @@ link_wake(uint8_t edge)
     }
     link_on();
     link_awake = 1u;
-    link_seen = link_now();
+    link_tx_over = link_now();            /* the last one may be a wrap ago */
+    link_rx_wait(LINK_REST_HOLD);
     link_irq_on();
 }
 
 /**
  * @brief Before a deep sleep: power the UART down when the link is open and
- *        has been quiet for LINK_REST_HOLD, at a speed no faster than
- *        TIKU_BOARD_LINK_REST_BAUD, with nothing to send or receive.
+ *        waits for no byte in or out, at a speed no faster than
+ *        TIKU_BOARD_LINK_REST_BAUD.
  *
  * TX is parked high and RX listens for the next start bit.  A start bit
  * already under way when RX began listening raises the edge flag here.
@@ -458,7 +524,7 @@ link_rest(void)
     }
     if (link_baud > TIKU_BOARD_LINK_REST_BAUD ||
         (LINK->FR & UART0_FR_RXFE_Msk) == 0u ||
-        (uint32_t)(link_now() - link_seen) < LINK_REST_HOLD) {
+        link_after(link_rx_over, link_now())) {
         return 0;
     }
     link_irq_off();
@@ -553,9 +619,6 @@ link_write(void *unused, const uint8_t *data, size_t length)
     tx_head = head;
     if (n != 0u) {
         LINK_WAKE_NOW();
-#if (TIKU_BOARD_LINK_REST + 0)
-        link_seen = link_now();
-#endif
         link_irq_off();
         if ((LINK->IER & UART0_IER_TXIM_Msk) == 0u && tx_fill() != 0u) {
             LINK->IEC = UART0_IEC_TXIC_Msk;
@@ -581,7 +644,8 @@ tiku_uart_link_open(void)
     link_on();
 #if (TIKU_BOARD_LINK_REST + 0)
     link_awake = 1u;
-    link_seen = link_now();
+    link_tx_over = link_now();
+    link_rx_wait(LINK_REST_HOLD);
     (void)tiku_ambiq_deep_rest_add(link_rest);
 #endif
     link_open = 1u;

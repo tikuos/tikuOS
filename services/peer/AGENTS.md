@@ -366,15 +366,20 @@ Q1 (`TIKU_BOARD_CTL_RESET_HIGH`).  The Apollo510's link UART interrupt
 requests the first endpoint's service, as the nRF54L's does.
 
 Between deep sleeps the Apollo510's link UART rests (`TIKU_BOARD_LINK_REST`)
-once the link has been quiet for 50 ms at 9600 bits a second or slower: the
-UART and its domain go off and RX listens for a falling edge.  A frame's
-leading END holds RX low for seven bits, long enough for the UART to come
-back and start on END's last three, so the frame arrives whole.  Text the
+at 9600 bits a second or slower, once its last byte is out and none is
+waited for: 2 ms after a frame's end, 50 ms after text.  The driver asks for
+a wake at that time (`tiku_ambiq_tickless_until()`), so no longer sleep
+keeps the UART powered.  At rest the UART and its domain are off and RX
+listens for a falling edge.  A frame's leading END holds RX low for seven
+bits, long enough for the UART to come back and start on END's last three,
+so the frame arrives whole.  Text the
 MSP430 prints to a resting link arrives damaged; the peer drops it as it
 drops any text between frames.  A write, or a new speed, wakes the link
 first.  While bytes wait or go out the Apollo510 sleeps with its clocks on:
 in deep sleep the UART's FIFO stops draining.  At rest the board idles at
-0.53 mA in place of 0.75 (both probes attached).
+0.53 mA in place of 0.75 (both probes attached).  With the wake, a mailbox
+write by the MSP430 has both processors asleep again 0.17 s later in place
+of 0.45, 0.15 s of it the notice and its receipt on the wire.
 
 The nRF54L10's link UART rests the same way between deep idles
 (`TIKU_BOARD_LINK_REST` on the TikuComputer-nRF): its UARTE, which holds the
