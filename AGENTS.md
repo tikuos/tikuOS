@@ -143,6 +143,7 @@ per-platform semantics and the NVM region layout.
 | memory tiers, NVM region, `/data`, layout knobs, the medium descriptor | `kernel/memory/AGENTS.md` |
 | worker threads, the worker contract, a second core and its pause | `kernel/threads/AGENTS.md` |
 | database tables in place on NVM, the media descriptor | `kernel/db/AGENTS.md` |
+| hashes, ciphers, keys, random bytes, the crypto engines | `kernel/crypto/AGENTS.md` |
 | the console line, frames and channels | `services/console/AGENTS.md` |
 | message links over the console, IP or BLE | `services/link/AGENTS.md` |
 | the microphone as /dev/mic, the speaker as /dev/speaker, the Opus encoder | `services/audio/AGENTS.md` |

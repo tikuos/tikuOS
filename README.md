@@ -115,6 +115,15 @@ ok> 30 NEXT I
 ok> RUN
 ```
 
+Where a chip has crypto hardware, the kernel uses it for hashes, encryption,
+signatures and random numbers, and software gives the same results on the
+others. On the Apollo510 the shell shows both at work:
+
+```
+tikuOS:/> crypto hash /data/basic/prog.bas
+tikuOS:/> crypto bench
+```
+
 For those who prefer to write C themselves, the TikuOS API is one header,
 `tiku.h`, and the kits (networking, TLS, MQTT, sensors, maths) provide the
 functionality for designing complex systems that interact with the
