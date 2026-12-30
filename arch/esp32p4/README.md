@@ -40,6 +40,8 @@ whose MPLL or calibration fails falls back to that bus with the pad delays
 it started with. `tiku_p4_psram_hz()` reports the rate.
 
 The build checks the binary revision, digest, ELF ABI and SRAM bounds.
+An image for this board loads between `0x4ff20000`, the end of the 128 KiB
+L2 cache, and `0x4ff8f000`.
 With the board's USB Serial/JTAG port available, the loader runs from
 RAM, queries the device twice and returns it to its installed firmware.
 
