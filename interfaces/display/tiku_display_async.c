@@ -59,6 +59,11 @@ static int stop(tiku_display_async_t *s, const tiku_display_async_ops_t *ops)
     return TIKU_DISPLAY_PENDING;
 }
 
+int tiku_display_async_queued(const tiku_display_async_t *s, uint64_t token)
+{
+    return s && token && token == s->last_token && s->phase == WAIT;
+}
+
 int tiku_display_async_step(tiku_display_async_t *s, tiku_display_t *d,
     uint64_t token, const tiku_display_async_ops_t *ops)
 {

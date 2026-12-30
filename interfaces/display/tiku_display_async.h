@@ -40,6 +40,9 @@ int tiku_display_async_begin(tiku_display_async_t *state, tiku_display_t *displa
 /** @brief Publish at most 4096 bytes or poll one handoff/stop; 500 ms wait deadlines. */
 int tiku_display_async_step(tiku_display_async_t *state, tiku_display_t *display,
     uint64_t token, const tiku_display_async_ops_t *ops);
+/** @brief One once the request of @p token has started its handoff and waits
+ *  for it; zero while it publishes, stops or names another request. */
+int tiku_display_async_queued(const tiku_display_async_t *state, uint64_t token);
 /** @brief Forget a retired request after the backend has stopped DMA. */
 void tiku_display_async_reset(tiku_display_async_t *state);
 #endif

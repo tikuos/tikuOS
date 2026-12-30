@@ -115,5 +115,7 @@ int tiku_display_arch_submit(tiku_display_t *d, uint64_t token, uint16_t x,
                              uint16_t y, uint16_t w, uint16_t h);
 /** @brief Advance publication or handoff; terminal errors retire DMA ownership. */
 int tiku_display_arch_poll(tiku_display_t *d, uint64_t token);
+/** @brief Backend of tiku_display_queued(); the default answers 0. */
+int tiku_display_arch_queued(tiku_display_t *d, uint64_t token);
 
 #endif /* TIKU_DISPLAY_ARCH_H_ */

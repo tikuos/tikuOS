@@ -292,6 +292,18 @@ int tiku_display_poll(tiku_display_t *d, uint64_t token)
     return tiku_display_arch_poll(d, token);
 }
 
+int tiku_display_queued(tiku_display_t *d, uint64_t token)
+{
+    if (!d || !token || !(tiku_display_arch_caps() & TIKU_DISPLAY_CAP_ASYNC)) return 0;
+    return tiku_display_arch_queued(d, token);
+}
+
+int __attribute__((weak)) tiku_display_arch_queued(tiku_display_t *d, uint64_t token)
+{
+    (void)d; (void)token;
+    return 0;
+}
+
 int __attribute__((weak)) tiku_display_arch_submit(tiku_display_t *d, uint64_t token,
     uint16_t x, uint16_t y, uint16_t w, uint16_t h)
 {

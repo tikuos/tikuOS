@@ -199,6 +199,15 @@ int tiku_display_submit(tiku_display_t *d, uint64_t token, uint16_t x,
 int tiku_display_poll(tiku_display_t *d, uint64_t token);
 
 /**
+ * @brief Whether the submission of @p token has handed its buffer to the panel.
+ * @return 1 once every row is published and the panel has the buffer to switch
+ * to, so that the polls left only wait for the switch; 0 before that, when
+ * @p token names no pending submission, or without CAP_ASYNC.
+ * @note Kernel owner, serialized with submit, poll and close.
+ */
+int tiku_display_queued(tiku_display_t *d, uint64_t token);
+
+/**
  * @brief Make the damaged region visible and clear the damage.
  *
  * @param d  Screen

@@ -492,7 +492,10 @@ must already be correct in the back buffer.
 Each publication poll writes back at most 4,096 bytes. Dirty columns expand
 to 64-byte cache lines within each dirty row; full-stride rows coalesce into
 one span. Later polls request handoff and check both the switch event and
-the current descriptor's membership in the new ring. Completion swaps the
+the current descriptor's membership in the new ring. From the poll that
+requests the handoff until the terminal result `tiku_display_queued()`
+returns 1 for the token: every row is published and the polls left wait for
+the switch. Completion swaps the
 public front/back pointers. Synchronous drawing and flipping are refused
 while a submission is pending. Existing synchronous clients retain their API.
 

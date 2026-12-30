@@ -185,6 +185,11 @@ int tiku_display_arch_submit(tiku_display_t *d, uint64_t token, uint16_t x,
     return tiku_display_async_begin(&request, d, token, x, y, w, h);
 }
 
+int tiku_display_arch_queued(tiku_display_t *d, uint64_t token)
+{
+    return active && active == d && tiku_display_async_queued(&request, token);
+}
+
 int tiku_display_arch_poll(tiku_display_t *d, uint64_t token)
 {
     static const tiku_display_async_ops_t ops = {
