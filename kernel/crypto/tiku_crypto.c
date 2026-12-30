@@ -422,6 +422,54 @@ const char *tiku_crypto_engine_name(void)
 #endif
 
 /*---------------------------------------------------------------------------*/
+/* LISTING                                                                   */
+/*---------------------------------------------------------------------------*/
+
+#if TIKU_CRYPTO_ENGINE
+#define FROM_HASH    TIKU_CRYPTO_ARCH_HASH_MIN
+#define FROM_AES     TIKU_CRYPTO_ARCH_AES_MIN
+#define FROM_AEAD    TIKU_CRYPTO_ARCH_AEAD_MIN
+#define FROM_CMAC    TIKU_CRYPTO_ARCH_CMAC_MIN
+#define FROM_CHACHA  TIKU_CRYPTO_ARCH_CHACHA_MIN
+#define FROM_PK      1u
+#else
+#define FROM_HASH    0u
+#define FROM_AES     (TIKU_CRYPTO_AES_UNIT ? 1u : 0u)
+#define FROM_AEAD    FROM_AES
+#define FROM_CMAC    FROM_AES
+#define FROM_CHACHA  0u
+#define FROM_PK      0u
+#endif
+
+int tiku_crypto_alg_info(unsigned index, tiku_crypto_alg_info_t *out)
+{
+    static const tiku_crypto_alg_info_t algs[] = {
+        { "sha1", FROM_HASH }, { "sha224", FROM_HASH }, { "sha256", FROM_HASH },
+#if TIKU_CRYPTO_SHA512_ENABLE
+        { "sha384", 0u }, { "sha512", 0u },
+#endif
+        { "aes", FROM_AES }, { "gcm", FROM_AEAD }, { "ccm", FROM_AEAD },
+        { "cmac", FROM_CMAC },
+#if TIKU_CRYPTO_CHACHA_ENABLE
+        { "chacha20", FROM_CHACHA },
+#endif
+        { "p256", FROM_PK }, { "p384", FROM_PK }, { "x25519", FROM_PK },
+        { "rsa", FROM_PK }
+    };
+
+    if (index >= sizeof algs / sizeof algs[0]) {
+        return 0;
+    }
+    *out = algs[index];
+#if TIKU_CRYPTO_ENGINE
+    if (s_mode != TIKU_CRYPTO_MODE_AUTO || s_health == ENGINE_BAD) {
+        out->from = 0u;
+    }
+#endif
+    return 1;
+}
+
+/*---------------------------------------------------------------------------*/
 /* HASH                                                                      */
 /*---------------------------------------------------------------------------*/
 

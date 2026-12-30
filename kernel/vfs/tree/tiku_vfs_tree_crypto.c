@@ -66,7 +66,30 @@ static int crypto_power_read(char *buf, size_t max)
                     (unsigned long)s.power_ups, s.holders);
 }
 
+/** @brief Read handler for /sys/crypto/algs: a line for each algorithm, its
+ *         name and "software", or "engine <n>" for messages from n bytes. */
+static int crypto_algs_read(char *buf, size_t max)
+{
+    tiku_crypto_alg_info_t a;
+    unsigned i;
+    int n = 0, w;
+
+    for (i = 0u; tiku_crypto_alg_info(i, &a) != 0; i++) {
+        w = a.from != 0u
+            ? snprintf(buf + n, max - (size_t)n, "%s engine %u\n", a.name,
+                       (unsigned)a.from)
+            : snprintf(buf + n, max - (size_t)n, "%s software\n", a.name);
+        if (w < 0 || (size_t)w >= max - (size_t)n) {
+            buf[n] = '\0';               /* whole lines only */
+            break;
+        }
+        n += w;
+    }
+    return n;
+}
+
 const tiku_vfs_node_t tiku_vfs_tree_crypto_children[] = {
+    { "algs",   TIKU_VFS_FILE, crypto_algs_read,   NULL, NULL, 0 },
     { "engine", TIKU_VFS_FILE, crypto_engine_read, NULL, NULL, 0 },
     { "mode",   TIKU_VFS_FILE, crypto_mode_read, crypto_mode_write, NULL, 0,
       NULL, NULL, TIKU_VFS_CAP_SYS },

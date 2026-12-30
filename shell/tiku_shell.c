@@ -116,6 +116,9 @@
 #if TIKU_SHELL_CMD_CAM
 #include "commands/tiku_shell_cmd_cam.h"
 #endif
+#if TIKU_SHELL_CMD_CRYPTO
+#include "commands/tiku_shell_cmd_crypto.h"
+#endif
 #if TIKU_SHELL_CMD_TRNG
 #include "commands/tiku_shell_cmd_trng.h"
 #include "commands/tiku_shell_cmd_xflash.h"
@@ -581,6 +584,9 @@ static const tiku_shell_cmd_t tiku_shell_commands[] = {
 #if TIKU_SHELL_CMD_NPU
     {"npu",     "Ethos-U55: release and report", tiku_shell_cmd_npu},
     {"npu-test", "Ethos-U55 vs the M85",        tiku_shell_cmd_npu_test},
+#endif
+#if TIKU_SHELL_CMD_CRYPTO
+    {"crypto",  "Crypto: hash a file | test | bench", tiku_shell_cmd_crypto},
 #endif
 #if TIKU_SHELL_CMD_TRNG
     {"trng",    "Dump hardware TRNG bytes",    tiku_shell_cmd_trng},

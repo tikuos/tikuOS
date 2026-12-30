@@ -172,6 +172,9 @@
 #ifndef TIKU_SHELL_CMD_TRNG
 #define TIKU_SHELL_CMD_TRNG    1  /**< trng    - Dump hardware TRNG bytes */
 #endif
+#ifndef TIKU_SHELL_CMD_CRYPTO
+#define TIKU_SHELL_CMD_CRYPTO  1  /**< crypto  - Hash a file, test, bench */
+#endif
 #ifndef TIKU_SHELL_CMD_USBHS
 /* Auto-on where the build carries the USB-HS device driver; off elsewhere.
  * TIKU_DRV_USBHS_ENABLE is a -D from the Makefile, so this resolves the same
@@ -704,6 +707,12 @@
 #if TIKU_SHELL_CMD_RADIO154 && !(TIKU_HAS_154 + 0)
 #undef  TIKU_SHELL_CMD_RADIO154
 #define TIKU_SHELL_CMD_RADIO154 0
+#endif
+
+/* crypto calls the crypto service (TIKU_CRYPTO_ENABLE). */
+#if TIKU_SHELL_CMD_CRYPTO && !(TIKU_CRYPTO_ENABLE + 0)
+#undef  TIKU_SHELL_CMD_CRYPTO
+#define TIKU_SHELL_CMD_CRYPTO 0
 #endif
 
 /* cryptoprobe drives a crypto engine: Nordic's CRACEN or the FireBeetle 2

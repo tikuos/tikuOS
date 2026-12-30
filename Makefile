@@ -3159,6 +3159,9 @@ SRCS += shell/commands/tiku_shell_cmd_resume.c
 SRCS += shell/commands/tiku_shell_cmd_queue.c
 SRCS += shell/commands/tiku_shell_cmd_reboot.c
 SRCS += shell/commands/tiku_shell_cmd_trng.c
+ifeq ($(TIKU_CRYPTO_ENABLE),1)
+SRCS += shell/commands/tiku_shell_cmd_crypto.c
+endif
 # The mrambench command times the Ambiq boot-ROM MRAM programmer and is
 # compiled on Ambiq only; tiku_shell_config.h drops its table entry
 # elsewhere.

@@ -442,4 +442,15 @@ void tiku_crypto_stats(tiku_crypto_stats_t *out);
  *         check. */
 const char *tiku_crypto_engine_name(void);
 
+/** @brief An algorithm as a listing names it. */
+typedef struct {
+    const char *name;
+    uint16_t    from;                /**< message bytes from which the engine
+                                          runs it; 0: software does         */
+} tiku_crypto_alg_info_t;
+
+/** @brief Fill @p out for the algorithm at @p index, counted from 0.
+ *  @return 1, or 0 past the last one built */
+int tiku_crypto_alg_info(unsigned index, tiku_crypto_alg_info_t *out);
+
 #endif /* TIKU_CRYPTO_H_ */
