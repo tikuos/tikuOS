@@ -22,6 +22,7 @@
 #include <shell/tiku_shell_cwd.h>
 #include <shell/tiku_shell_io.h>
 #include "tiku_shell_cmd_util.h"
+#include <hal/tiku_crypto_hal.h>
 #include <kernel/cpu/tiku_hang.h>
 #include <kernel/cpu/tiku_watchdog.h>
 #include <kernel/crypto/tiku_crypto.h>
@@ -42,7 +43,7 @@
 /* 1 adds the public-key operations to "test" and "bench".  They link all of
  * that code: 10 KB of it and as much RAM, in an image that may not use it. */
 #ifndef TIKU_SHELL_CRYPTO_PK
-#define TIKU_SHELL_CRYPTO_PK  0
+#define TIKU_SHELL_CRYPTO_PK  TIKU_CRYPTO_ENGINE
 #endif
 
 static uint8_t s_buf[BUF_LEN] __attribute__((aligned(4)));

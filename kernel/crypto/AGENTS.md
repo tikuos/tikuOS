@@ -80,9 +80,9 @@ message in place that the engine lost returns `TIKU_CRYPTO_ERR_ENGINE`.
 | `crypto test` | known answers, on the engine and in software |
 | `crypto bench` | the time of each operation, on both |
 
-`EXTRA_CFLAGS=-DTIKU_SHELL_CRYPTO_PK=1` adds the public-key operations to the
-last two.  They are out by default for their size, about 10 KB of code and
-as much RAM.
+On the Apollo510 the last two include the public-key operations.  On other
+parts `EXTRA_CFLAGS=-DTIKU_SHELL_CRYPTO_PK=1` adds them, and 0 leaves them out
+of an Apollo510 image: they take about 10 KB of code and as much RAM.
 
 `SEAL$(key$, text$)` is the Base64 of a 12-byte random nonce, the text in
 AES-256-GCM and its 16-byte tag.  The AES key is HMAC-SHA256 of the bytes
