@@ -93,8 +93,7 @@ exercise shared calls in the foreground, two yielding workers and a 1 kHz
 timer interrupt. P4 traps do not nest. The Apollo510 `compute-mve` test
 keeps Q4–Q7 live across worker yields and checks Q0–Q7 and P0 across an
 SVC nested inside the timer callback. The foreground, workers and both
-exception levels call the shared API. These Arm tests link; their board
-execution remains pending.
+exception levels call the shared API.
 
 `TIKU_COMPUTE_TRACE=1` includes per-operation vector and scalar element
 counters. These counters are test instrumentation with mutable global
@@ -129,8 +128,10 @@ Host PIE and MVE instruction models exercise the production provider
 control flow. They do not execute the target instructions. TikuBench's
 `compute-p4`, `compute-mve`, `ml-dense` and `ml-chain` categories provide
 board tests. The P4 compute, dense and model categories pass on the
-FireBeetle 2. Arm providers have host instruction-model checks and firmware
-links; those checks do not establish on-device qualification.
+FireBeetle 2. `compute-mve` passes on the Apollo510 of the
+TikuComputer-Apollo, and `ml-dense`, `ml-chain` and `ml-cnn` pass there
+with the MVE and the reference provider. The MVE provider has not run on
+the STM32N657 or the RA8P1.
 
 At 360 MHz, a batch of 64 aligned SRAM int16 reductions of 4,096 elements
 averaged 10.4 µs per shared PIE call and 159.4 µs per raw C reference call.
@@ -138,3 +139,10 @@ An offset of one int16 increased the shared call to 129.6 µs because of
 staging. These timings include scalar tails and shared-wrapper checks where
 applicable, with counter updates disabled. They are workload measurements,
 not a guarantee for other lengths, alignments or memory locations.
+
+On the Apollo510 at 96 MHz, an int8 reduction of 16,384 SRAM elements
+took 79.5 µs through the shared MVE call and 1,198 µs through the shared
+reference call. A 64-row matrix of 256 columns took 235 µs and 1,217 µs.
+Measured at the board's 5 V input, the energy above idle fell from
+20.1 µJ to 1.77 µJ for the reduction and from 20.4 µJ to 3.52 µJ for the
+matrix. The MVE provider adds 304 bytes of code.
