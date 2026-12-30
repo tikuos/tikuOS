@@ -7,8 +7,8 @@
  *
  * tiku_peer.c - the board's peers: lookup, lifecycle calls, boot binding.
  *
- * Holds no state of its own: each call goes to the peer's driver, which
- * reads the state back from its carrier and controls.
+ * Holds no state but the signals' hook: each call goes to the peer's driver,
+ * which reads the state back from its carrier and controls.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -21,6 +21,8 @@
 
 /** @brief Longest endpoint name the kernel takes, with its terminator. */
 #define PEER_ENDPOINT_NAME  31u
+
+static void (*signal_fn)(uint8_t index, uint8_t code);
 
 const tiku_peer_t *
 tiku_peer_get(uint8_t index)
@@ -121,6 +123,24 @@ tiku_peer_status(uint8_t index, tiku_peer_status_t *out)
     memset(out, 0, sizeof(*out));
     p->ops->status(p->context, out);
     return TIKU_PEER_OK;
+}
+
+void
+tiku_peer_on_signal(void (*fn)(uint8_t index, uint8_t code))
+{
+    signal_fn = fn;
+}
+
+void
+tiku_peer_signalled(const tiku_peer_t *peer, uint8_t code)
+{
+    uint8_t i;
+
+    for (i = 0; i < tiku_peer_count; i++) {
+        if (tiku_peer_table[i] == peer && signal_fn != 0) {
+            signal_fn(i, code);
+        }
+    }
 }
 
 int

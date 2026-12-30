@@ -6,7 +6,7 @@
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
  *
  * tiku_peer_ctl.h - the pair's control service: the link's speed, agreed
- * with the peer on <peer>/ctl.
+ * with the peer on <peer>/ctl, and notices of what changed.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -15,6 +15,7 @@
 #define TIKU_PEER_CTL_H_
 
 #include <stdint.h>
+#include <kernel/timers/tiku_clock.h>
 
 /*---------------------------------------------------------------------------*/
 /* MESSAGES                                                                  */
@@ -37,6 +38,24 @@
 /** @defgroup TIKU_PEER_CTL_TOPICS What a notice is about: 1 to 8
  * @{ */
 #define TIKU_PEER_CTL_TOPIC_MAILBOX  1u  /**< A file of the shared mailbox */
+/** @} */
+
+/** @defgroup TIKU_PEER_CTL_SIGNAL A notice as the driver's one-byte signal
+ *
+ * Bits 0 to 3 are the topic and bits 4 to 6 a number that is another one for
+ * the next notice.  The other side gives the byte back with bit 7 set.
+ * @{ */
+#define TIKU_PEER_CTL_SIG_TOPIC      0x0Fu
+#define TIKU_PEER_CTL_SIG_NUMBER     0x70u
+#define TIKU_PEER_CTL_SIG_RECEIPT    0x80u
+/** Ticks to the first repeat of a signal with no receipt, twice as many to
+ *  each one after it: a signal and its receipt take 28 ms at 9600 baud. */
+#define TIKU_PEER_CTL_SIG_TICKS      (TIKU_CLOCK_SECOND / 16u)
+/** Ticks after which the notice goes as a message instead. */
+#define TIKU_PEER_CTL_SIG_WAIT       TIKU_CLOCK_SECOND
+/** Notices sent as messages to a peer that has given no receipt, before a
+ *  signal is tried again: it may have been busy, or it has no signals. */
+#define TIKU_PEER_CTL_SIG_AGAIN      16u
 /** @} */
 
 /** @defgroup TIKU_PEER_CTL_RESULTS Answers to an ASK

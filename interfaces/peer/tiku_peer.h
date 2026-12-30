@@ -106,6 +106,10 @@ typedef struct {
     /** This side's carrier speed, as TIKU_PEER_SPEED_* says: 0 done, 1 not
      *  yet (call again), -1 no setting for it; NULL for a fixed speed. */
     int  (*speed)(void *context, uint32_t bits, uint8_t what);
+    /** Send one byte, not 0, beside the services: 0 on its way, 1 not yet
+     *  (call again), -1 not to this peer now.  It can be lost, and nothing
+     *  says so.  NULL for a carrier without it. */
+    int  (*signal)(void *context, uint8_t code);
 } tiku_peer_ops_t;
 
 /** @brief One peer of this board. */
@@ -170,6 +174,13 @@ int tiku_peer_set_speed(uint8_t index, uint32_t bits);
 /** @brief The speed asked for the link to the peer at @p index, in bits a
  *         second; 0 for no such peer or a carrier without a setting. */
 uint32_t tiku_peer_speed_wanted(uint8_t index);
+
+/** @brief Call @p fn with each byte a peer's driver hears from the other
+ *         side's signal call, from a pass of the kernel's; NULL removes it. */
+void tiku_peer_on_signal(void (*fn)(uint8_t index, uint8_t code));
+
+/** @brief For a driver: @p peer signalled @p code. */
+void tiku_peer_signalled(const tiku_peer_t *peer, uint8_t code);
 
 /** @brief Run every driver's prepare, before kernel IPC starts.
  *  @return TIKU_PEER_OK, or ERR_DRIVER at the first that fails */

@@ -117,6 +117,39 @@ has no such interrupt and is read on the tick.  On the console line
 (`TIKU_PEER_ON_CONSOLE`) the console's pump hands each frame to its session,
 woken by the UART when a burst has landed, so the sessions rest there too.
 
+## Notices
+
+A notice says that something on a topic (1 to 8) changed.
+`tiku_peer_ctl_notice()` sends one to every peer and
+`tiku_peer_ctl_on_notice()` hands it to a hook on the other side.  Notices
+on one topic not yet sent become one.  The shared mailbox
+(`services/mailbox/AGENTS.md`) is the topic in use.
+
+A notice travels as a signal: one byte beside the services, which the
+driver's `signal` call sends and `tiku_peer_on_signal()` receives.  The wire
+driver puts it in a frame of two bytes on the multiplexer's last channel
+(`TIKU_PEER_WIRE_SIGNAL`), which no service may take.  The link checks the
+frame's CRC and does not repeat a lost one, so the "Peer control" process
+does (`TIKU_PEER_CTL_SIG_*` in `tiku_peer_ctl.h`):
+
+- The byte holds the topic and a number that differs from the last
+  signal's.  The receiver sends it back with bit 7 set as the receipt.
+- One signal is under way at a time.  Without its receipt it is sent again
+  after 1/16 s, then after twice the wait before.
+- After a second without a receipt the notice goes as a message on
+  `<peer>/ctl`, which the session delivers.  So does a notice to a peer
+  that is not ready or whose driver has no `signal`.
+- A peer that has given no receipt since it started gets the next 16
+  notices as messages, then a signal again.  Firmware without signals drops
+  the frame and hears the messages.
+- A signal under way when the peer restarts is sent to the new instance.
+- A notice can be handed over twice, when its receipt is lost.  The hook
+  looks at what changed; it does not count.
+
+A shell command that holds the scheduler, as `uart relay` does, gives no
+receipts while it runs.  At 9600 baud a signal and its receipt take 28 ms
+from first bit to last, and the message and its receipt 150.
+
 ## The link's speed
 
 The link starts at the board's speed, `TIKU_BOARD_LINK_BAUD`, and changes at
@@ -133,12 +166,6 @@ speed is one of the link UART's rows: 9600, 19200, 38400, 115200, 230400,
 250000, 460800, 500000, 921600 and 1000000 bits a second on both chips of
 the TikuComputer-nRF and on the TikuComputer-Apollo's Apollo510.  A peer on the console line keeps the console's speed,
 and the call returns `TIKU_PEER_ERR_DRIVER` there.
-
-`<peer>/ctl` also carries notices: one message saying that something on a
-topic changed, which `tiku_peer_ctl_notice()` sends to every peer and
-`tiku_peer_ctl_on_notice()` hands to a hook on the other side.  Notices on
-one topic not yet sent become one.  The shared mailbox
-(`services/mailbox/AGENTS.md`) is the topic in use.
 
 The change is made on `<peer>/ctl` by the "Peer control" process
 (`tiku_peer_ctl.c`, messages in `tiku_peer_ctl.h`):
@@ -377,9 +404,9 @@ MSP430 prints to a resting link arrives damaged; the peer drops it as it
 drops any text between frames.  A write, or a new speed, wakes the link
 first.  While bytes wait or go out the Apollo510 sleeps with its clocks on:
 in deep sleep the UART's FIFO stops draining.  At rest the board idles at
-0.53 mA in place of 0.75 (both probes attached).  With the wake, a mailbox
-write by the MSP430 has both processors asleep again 0.17 s later in place
-of 0.45, 0.15 s of it the notice and its receipt on the wire.
+0.53 mA in place of 0.75 (both probes attached).  A mailbox write by the
+MSP430 has both processors asleep again 0.07 s later, the notice and its
+receipt included.
 
 The nRF54L10's link UART rests the same way between deep idles
 (`TIKU_BOARD_LINK_REST` on the TikuComputer-nRF): its UARTE, which holds the

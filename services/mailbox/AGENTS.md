@@ -155,7 +155,7 @@ read 4 ms, when the table is short.
 
 ## Notices
 
-A write or delete through `/mailbox` sends a notice on the peer's `ctl`
-service (`TIKU_PEER_CTL_TOPIC_MAILBOX`); the other side posts a VFS event
-on `/mailbox`, so `watch` and rules see the change.  The `mailbox stress`
+A write or delete through `/mailbox` sends the peer a notice
+(`TIKU_PEER_CTL_TOPIC_MAILBOX`, `services/peer/AGENTS.md`); the other side
+posts a VFS event on `/mailbox`, so `watch` and rules see the change.  The `mailbox stress`
 loop writes through the library and sends none.

@@ -29,6 +29,9 @@
 #define TIKU_PEER_WIRE_SERVICES  3u
 #endif
 
+/** @brief The channel of the signals, which no service takes. */
+#define TIKU_PEER_WIRE_SIGNAL  (TIKU_IPC_MUX_CHANNELS - 1u)
+
 /** @brief Ticks a session waits between passes with nothing to send or
  *         retry, on a medium whose interrupt requests its service. */
 #ifndef TIKU_PEER_WIRE_REST

@@ -161,14 +161,31 @@ watch_close(tiku_link_t *l)
     tiku_link_close(((tiku_peer_wire_t *)l->ctx)->medium);
 }
 
-/** @brief A whole frame from the medium, passed to the channels. */
+/** @brief A whole frame from the medium: a signal, or for the channels. */
 static void
 watch_recv(void *context, uint8_t *msg, size_t len)
 {
     tiku_peer_wire_t *w = context;
 
     w->framed = 1u;
+    if (len == 2u && msg[0] == TIKU_PEER_WIRE_SIGNAL) {
+        tiku_peer_signalled(w->peer, msg[1]);
+        return;
+    }
     tiku_link_deliver(&w->watch, msg, len);
+}
+
+/** @brief The driver's signal call (tiku_peer_ops_t): a frame of two bytes. */
+static int
+wire_signal(void *context, uint8_t code)
+{
+    tiku_peer_wire_t *w = context;
+    uint8_t msg[2] = { TIKU_PEER_WIRE_SIGNAL, code };
+
+    if (w->bound == 0u || w->carrier_up == 0u || wire_powered(w) == 0u) {
+        return -1;
+    }
+    return (tiku_link_send(w->medium, msg, sizeof(msg)) == 0) ? 0 : 1;
 }
 
 static const tiku_link_ops_t watch_ops = { watch_send, watch_pump, watch_close };
@@ -239,8 +256,10 @@ wire_bind(void *context, uint16_t first_endpoint)
         epoch = 1u;
     }
     for (i = 0; i < p->service_count; i++) {
-        tiku_link_t *l = tiku_ipc_mux_open(&w->mux, p->services[i].channel,
-                                           0, 0);
+        tiku_link_t *l = (p->services[i].channel == TIKU_PEER_WIRE_SIGNAL)
+                         ? (tiku_link_t *)0
+                         : tiku_ipc_mux_open(&w->mux, p->services[i].channel,
+                                             0, 0);
 
         if (l == (tiku_link_t *)0 ||
             tiku_ipc_wire_init(&w->wire[i], l, p->services[i].name,
@@ -362,7 +381,8 @@ wire_status(void *context, tiku_peer_status_t *out)
 }
 
 const tiku_peer_ops_t tiku_peer_wire_ops = {
-    0, wire_bind, wire_start, wire_stop, wire_reset, wire_status, wire_speed
+    0, wire_bind, wire_start, wire_stop, wire_reset, wire_status, wire_speed,
+    wire_signal
 };
 
 #endif /* TIKU_PEER_ENABLE */

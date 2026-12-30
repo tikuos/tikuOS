@@ -6,7 +6,8 @@
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
  *
  * tiku_peer_ctl.c - the process that owns <peer>/ctl and changes the link's
- * speed with the peer: ask, both switch, check at the new speed.
+ * speed with the peer: ask, both switch, check at the new speed.  It also
+ * sends and receives notices, as signals or as messages.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -47,12 +48,22 @@ typedef struct {
     uint8_t  out_len;           /* a message waits to be sent */
     uint8_t  out[TIKU_PEER_CTL_MSG];
     uint8_t  notice;            /* topics with a notice to send, a bit each */
+    uint8_t  heard;             /* topics the peer signalled, a bit each */
+    uint8_t  receipt;           /* a receipt to give; 0: none */
+    uint8_t  signal;            /* the signal its receipt is awaited for */
+    uint8_t  number;            /* that signal's number bits */
+    uint8_t  sent;              /* times it was sent */
+    uint8_t  answers;           /* 1: this peer has given a receipt */
+    uint8_t  plain;             /* notices to send as messages, it gave none */
+    uint8_t  messages;          /* topics to send as one, a bit each */
     uint16_t restarts;          /* the peer's restart count last seen */
     uint16_t failures;
     uint32_t want;              /* the speed asked for; 0: none */
     uint32_t to;                /* the speed of the change under way */
     tiku_clock_time_t at;       /* when the step began */
     tiku_clock_time_t out_at;   /* when the waiting message was made */
+    tiku_clock_time_t signal_at;    /* when the signal was first tried */
+    tiku_clock_time_t signal_due;   /* when it is to be tried again */
 } side_t;
 
 static side_t side[TIKU_PEER_CTL_PEERS];
@@ -129,6 +140,137 @@ ctl_turn(uint32_t bits)
         t += (2000u * (uint32_t)TIKU_CLOCK_SECOND + bits - 1u) / bits;
     }
     return (tiku_clock_time_t)t;
+}
+
+/*---------------------------------------------------------------------------*/
+/* NOTICES                                                                   */
+/*---------------------------------------------------------------------------*/
+
+/** @brief A peer's byte: a receipt ends the wait for it, and a notice is
+ *         kept with its receipt for the process. */
+static void
+ctl_signalled(uint8_t index, uint8_t code)
+{
+    side_t *s;
+    uint8_t topic = code & TIKU_PEER_CTL_SIG_TOPIC;
+
+    if (index >= TIKU_PEER_CTL_PEERS || topic < 1u || topic > 8u) {
+        return;
+    }
+    s = &side[index];
+    if ((code & TIKU_PEER_CTL_SIG_RECEIPT) == 0u) {
+        s->receipt = (uint8_t)(code | TIKU_PEER_CTL_SIG_RECEIPT);
+        s->heard |= (uint8_t)(1u << (topic - 1u));
+    } else if (code == (s->signal | TIKU_PEER_CTL_SIG_RECEIPT)) {
+        s->signal = 0u;
+        s->answers = 1u;
+    }
+    tiku_process_poll(&tiku_peer_ctl_process);
+}
+
+/** @brief The driver's signal call for peer @p i; -1 without one. */
+static int
+ctl_signal(uint8_t i, uint8_t code)
+{
+    const tiku_peer_t *p = tiku_peer_get(i);
+
+    return (p->ops->signal != 0) ? p->ops->signal(p->context, code) : -1;
+}
+
+/** @brief Take the signal in hand back: @return its topic's bit, 0 for
+ *         none. */
+static uint8_t
+ctl_unsignal(side_t *s)
+{
+    uint8_t topic = s->signal & TIKU_PEER_CTL_SIG_TOPIC;
+
+    s->signal = 0u;
+    return (topic != 0u) ? (uint8_t)(1u << (topic - 1u)) : 0u;
+}
+
+/** @brief Take the lowest topic off the set at @p topics, which has one. */
+static uint8_t
+ctl_topic(uint8_t *topics)
+{
+    uint8_t t = 1u;
+
+    while ((*topics & (1u << (t - 1u))) == 0u) {
+        t++;
+    }
+    *topics &= (uint8_t)~(1u << (t - 1u));
+    return t;
+}
+
+/**
+ * @brief Send the signal in hand when it is due, and give up on it when
+ *        TIKU_PEER_CTL_SIG_WAIT has passed: its notice becomes a message, and
+ *        so do TIKU_PEER_CTL_SIG_AGAIN after it when the peer never gave one.
+ */
+static void
+ctl_signal_step(side_t *s, uint8_t i)
+{
+    tiku_clock_time_t now = tiku_clock_time();
+    tiku_clock_time_t end =
+        (tiku_clock_time_t)(s->signal_at + TIKU_PEER_CTL_SIG_WAIT);
+    int rc = -1;
+
+    if (TIKU_CLOCK_LT(now, s->signal_due)) {
+        return;
+    }
+    if (TIKU_CLOCK_LT(now, end)) {
+        rc = ctl_signal(i, s->signal);
+    }
+    if (rc < 0) {
+        s->messages |= ctl_unsignal(s);
+        s->plain = (s->answers == 0u) ? TIKU_PEER_CTL_SIG_AGAIN : 0u;
+        return;
+    }
+    s->signal_due = (tiku_clock_time_t)(now + 1u);
+    if (rc == 0) {
+        s->signal_due = (tiku_clock_time_t)
+            (now + (TIKU_PEER_CTL_SIG_TICKS << s->sent));
+        s->sent++;
+    }
+    if (TIKU_CLOCK_LT(end, s->signal_due)) {
+        s->signal_due = end;
+    }
+}
+
+/** @brief Give the receipt owed, hand on what the peer signalled, and move
+ *         this side's notices: one signal at a time, or as messages. */
+static void
+ctl_notices(side_t *s, uint8_t i, const tiku_peer_status_t *st)
+{
+    if (s->receipt != 0u && ctl_signal(i, s->receipt) != 1) {
+        s->receipt = 0u;
+    }
+    while (s->heard != 0u) {
+        uint8_t t = ctl_topic(&s->heard);
+
+        if (notice_fn != 0) {
+            notice_fn(i, t);
+        }
+    }
+    if (s->notice != 0u &&
+        (s->plain != 0u || st->state != TIKU_PEER_READY)) {
+        s->messages |= s->notice;
+        s->notice = 0u;
+        if (s->plain != 0u) {
+            s->plain--;
+        }
+    }
+    if (s->signal == 0u && s->notice != 0u) {
+        s->number = (uint8_t)((s->number + 0x10u) & TIKU_PEER_CTL_SIG_NUMBER);
+        s->signal = (uint8_t)(s->number | ctl_topic(&s->notice));
+        s->sent = 0u;
+        s->signal_at = s->signal_due = tiku_clock_time();
+    }
+    if (s->signal != 0u) {
+        ctl_signal_step(s, i);
+    }
+    if (s->messages != 0u && s->out_len == 0u) {
+        ctl_put(s, TIKU_PEER_CTL_NOTICE, ctl_topic(&s->messages), 0u, 0UL);
+    }
 }
 
 /*---------------------------------------------------------------------------*/
@@ -261,11 +403,13 @@ ctl_step(side_t *s, uint8_t i, const tiku_peer_status_t *st)
 
 /**
  * @brief Move what can move for peer @p i.
- * @return 0 when nothing waits, 1 when a change is under way or a message
- *         waits, 2 while the endpoint is not open, 3 while a speed is wanted:
- *         the link may fall back to its first speed and need asking again
+ * @return Ticks until it is to be looked at again: 0 when nothing waits, 1
+ *         while a change is under way or something waits to be sent, a second
+ *         while the endpoint is not open, the time to a signal's repeat, and
+ *         AGAIN_TICKS while a speed is wanted, since the link may fall back
+ *         to its first one and need asking again
  */
-static uint8_t
+static tiku_clock_time_t
 side_work(uint8_t i)
 {
     side_t *s = &side[i];
@@ -278,7 +422,7 @@ side_work(uint8_t i)
     }
     if (s->open == 0u) {
         if (tiku_ipc_open(s->name, &s->ep) != TIKU_IPC_OK) {
-            return 2u;
+            return TIKU_CLOCK_SECOND;
         }
         s->open = 1u;
     }
@@ -290,6 +434,8 @@ side_work(uint8_t i)
         s->restarts = st.restarts;
         s->out_len = 0u;
         s->tries = 0u;
+        s->notice |= ctl_unsignal(s);
+        s->answers = s->plain = 0u;
         if (s->step != STEP_BACK) {
             s->step = STEP_IDLE;
         }
@@ -315,47 +461,42 @@ side_work(uint8_t i)
         }
     }
     ctl_step(s, i, &st);
-    if (s->out_len == 0u && s->notice != 0u) {
-        uint8_t t = 1u;
-
-        while ((s->notice & (1u << (t - 1u))) == 0u) {
-            t++;
-        }
-        s->notice &= (uint8_t)~(1u << (t - 1u));
-        ctl_put(s, TIKU_PEER_CTL_NOTICE, t, 0u, 0UL);
-    }
+    ctl_notices(s, i, &st);
     if (s->out_len != 0u) {
         rc = tiku_ipc_send(s->ep, s->out, s->out_len);
         if (rc != TIKU_IPC_AGAIN) {
             s->out_len = 0u;
         }
     }
-    if (s->step != STEP_IDLE || s->out_len != 0u || s->notice != 0u) {
+    if (s->step != STEP_IDLE || s->out_len != 0u || s->messages != 0u ||
+        s->receipt != 0u) {
         return 1u;
     }
-    return (s->want != 0u && s->tries < TIKU_PEER_CTL_TRIES) ? 3u : 0u;
+    if (s->signal != 0u) {
+        tiku_clock_time_t now = tiku_clock_time();
+
+        return TIKU_CLOCK_LT(now, s->signal_due)
+               ? (tiku_clock_time_t)(s->signal_due - now) : 1u;
+    }
+    return (s->want != 0u && s->tries < TIKU_PEER_CTL_TRIES) ? AGAIN_TICKS : 0u;
 }
 
-/** @brief Work every peer, then come back in a tick while a change is under
- *         way, in a second while an endpoint is not open, and after the wait
- *         between tries while a speed is wanted. */
+/** @brief Work every peer, then come back when the first of them asks. */
 static void
 ctl_service(void)
 {
-    uint8_t i, w, soonest = 0u;
-    static const tiku_clock_time_t after[4] = {
-        0u, 1u, TIKU_CLOCK_SECOND, AGAIN_TICKS
-    };
+    tiku_clock_time_t w, soonest = 0u;
+    uint8_t i;
 
     for (i = 0; i < TIKU_PEER_CTL_PEERS; i++) {
         w = side_work(i);
-        if (w != 0u && (soonest == 0u || after[w] < after[soonest])) {
+        if (w != 0u && (soonest == 0u || w < soonest)) {
             soonest = w;
         }
     }
     tiku_timer_stop(&retry_timer);
     if (soonest != 0u) {
-        tiku_timer_set_event(&retry_timer, after[soonest]);
+        tiku_timer_set_event(&retry_timer, soonest);
     }
 }
 
@@ -452,6 +593,7 @@ tiku_peer_ctl_start(void)
         any = 1u;
     }
     if (any != 0u && !tiku_process_is_running(&tiku_peer_ctl_process)) {
+        tiku_peer_on_signal(ctl_signalled);
         (void)tiku_process_register("Peer control", &tiku_peer_ctl_process);
         tiku_process_start(&tiku_peer_ctl_process, (tiku_event_data_t)0);
     }
