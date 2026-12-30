@@ -95,15 +95,15 @@ void tiku_cpu_msp430_delay_ms(unsigned int ms)
 
 void tiku_cpu_msp430_delay_us(unsigned int us)
 {
-    unsigned int i;
-    unsigned int loops = (unsigned int)(delay_hz() / 2000000UL);
-    if (!loops) loops = 1;
+    /* MCLK in megahertz, rounded up; right to 16 without a division. */
+    uint16_t mhz = (uint16_t)(((uint16_t)(delay_hz() >> 16) >> 4) + 1u);
+    uint32_t turns = ((uint32_t)us * mhz) >> 2;
 
-    while (us--) {
-        for (i = 0; i < loops; i++) {
-            __no_operation();
-        }
-    }
+    __asm__ volatile (                       /* four cycles a turn */
+        "1: sub.w  #1, %A0\n\t"
+        "   subc.w #0, %B0\n\t"
+        "   jc     1b"
+        : "+r" (turns) : : "cc");
 }
 
 /*---------------------------------------------------------------------------*/
