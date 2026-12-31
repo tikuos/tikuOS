@@ -52,6 +52,9 @@
 #if (TIKU_AMBIQ_POWER_PROBE_GPU + 0)
 #include <arch/ambiq/tiku_gpu_power.h>        /* GPU compute power probe     */
 #endif
+#if (TIKU_AMBIQ_POWER_PROBE_COMPUTE + 0)
+#include <arch/ambiq/tiku_compute_power.h>    /* compute service windows     */
+#endif
 #if (TIKU_AMBIQ_POWER_PROBE_SIMD + 0)
 #include <arch/ambiq/tiku_simd_power.h>       /* Helium vs scalar probe      */
 #endif
@@ -123,6 +126,62 @@ static void power_stat(void)
         /* A zero hit+miss total means the profiling counters are not
          * running. */
         SHELL_PRINTF("hit rate n/a (counters not started -- run 'power clear')\n");
+    }
+}
+#endif
+
+#if (TIKU_AMBIQ_POWER_PROBE_COMPUTE + 0)
+/** @brief Operation names, indexed by tiku_compute_op_t. */
+static const char *const s_compute_op[] = { "dot8", "dot16", "add32", "matvec" };
+#define COMPUTE_OPS (sizeof s_compute_op / sizeof s_compute_op[0])
+
+/** @brief One line a window: its work, then what it counted. */
+static void power_compute_show(void)
+{
+    const tiku_cpw_window_t *w;
+    unsigned i;
+
+    for (i = 0u; (w = tiku_compute_power_window(i)) != NULL; i++) {
+        SHELL_PRINTF("%u %s %lu %lu %s passes %lu us %lu cycles %lu fp %08lx\n",
+                     i, s_compute_op[w->op], (unsigned long)w->n,
+                     (unsigned long)w->rows,
+                     w->mode == TIKU_COMPUTE_MODE_AUTO
+                         ? tiku_compute_provider_name() : "reference",
+                     (unsigned long)w->passes, (unsigned long)w->us,
+                     (unsigned long)w->cycles, (unsigned long)w->fingerprint);
+    }
+    SHELL_PRINTF("%s\n", tiku_compute_power_running() ? "running" : "done");
+}
+
+/** @brief `power compute add <op> <n> [rows] | run <ms> | show | clear`. */
+static void power_compute(uint8_t argc, const char *argv[])
+{
+    unsigned op;
+    int rc = -1;
+
+    if (argc >= 5 && tiku_cmd_streq(argv[2], "add")) {
+        for (op = 0u; op < COMPUTE_OPS; op++) {
+            if (tiku_cmd_streq(argv[3], s_compute_op[op])) {
+                rc = tiku_compute_power_add((tiku_compute_op_t)op,
+                         tiku_cmd_parse_u32(argv[4]),
+                         argc >= 6 ? tiku_cmd_parse_u32(argv[5]) : 1u);
+            }
+        }
+        SHELL_PRINTF("%s\n", rc == 0 ? "OK" : "refused");
+    } else if (argc >= 4 && tiku_cmd_streq(argv[2], "run")) {
+        rc = tiku_compute_power_start(tiku_cmd_parse_u32(argv[3]));
+        if (rc < 0) {
+            SHELL_PRINTF("refused\n");
+        } else {
+            SHELL_PRINTF("%d windows, the first in 5 s\n", rc);
+        }
+    } else if (argc >= 3 && tiku_cmd_streq(argv[2], "show")) {
+        power_compute_show();
+    } else if (argc >= 3 && tiku_cmd_streq(argv[2], "clear")) {
+        SHELL_PRINTF("%s\n", tiku_compute_power_clear() == 0 ? "OK" : "refused");
+    } else {
+        SHELL_PRINTF("Usage: power compute add <dot8|dot16|add32|matvec> <n>"
+                     " [rows] | run <ms> | show | clear\n");
     }
 }
 #endif
@@ -1012,6 +1071,12 @@ void tiku_shell_cmd_power(uint8_t argc, const char *argv[])
         return;
     }
 
+#if (TIKU_AMBIQ_POWER_PROBE_COMPUTE + 0)
+    if (tiku_cmd_streq(argv[1], "compute")) {
+        power_compute(argc, argv);
+        return;
+    }
+#endif
 #if (TIKU_AMBIQ_POWER_PROBE_SIMD + 0)
     if (tiku_cmd_streq(argv[1], "simd") && argc >= 2) {
         static const char *const kn[TIKU_SP_KIND_COUNT] = {
@@ -1272,6 +1337,9 @@ void tiku_shell_cmd_power(uint8_t argc, const char *argv[])
 #endif
 #if (TIKU_DRV_PSRAM_ENABLE + 0)
                  " | psram ..."
+#endif
+#if (TIKU_AMBIQ_POWER_PROBE_COMPUTE + 0)
+                 " | compute ..."
 #endif
 #if (TIKU_AMBIQ_POWER_PROBE_SIMD + 0)
                  " | simd ..."

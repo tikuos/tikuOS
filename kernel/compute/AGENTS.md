@@ -214,4 +214,7 @@ board's 5 V input:
 | int16 dot, 8,192 elements | 45.0 µs, 1.53 µJ | 685 µs, 12.7 µJ |
 | int32 add, 4,096 elements | 76.9 µs, 2.28 µJ | 826 µs, 14.9 µJ |
 
-The MVE provider is about 250 bytes of code.
+The MVE provider is about 250 bytes of code. `power compute`, in an image built
+with `TIKU_AMBIQ_POWER_PROBE_COMPUTE=1`, runs these windows: `add` queues a
+call, `run <ms>` runs each queued call in both modes after 5 s asleep, and
+`show` prints passes, time and cycles.

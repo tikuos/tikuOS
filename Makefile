@@ -2270,6 +2270,12 @@ ifeq ($(TIKU_AMBIQ_POWER_PROBE),1)
 SRCS += arch/ambiq/tiku_power_ambiq.c
 CFLAGS += -DTIKU_AMBIQ_POWER_PROBE=1
 endif
+# TIKU_AMBIQ_POWER_PROBE_COMPUTE=1: `power compute`, timed windows of the
+# compute service in both of its modes, for a current meter.
+ifeq ($(TIKU_AMBIQ_POWER_PROBE_COMPUTE),1)
+SRCS += arch/ambiq/tiku_compute_power.c
+CFLAGS += -DTIKU_AMBIQ_POWER_PROBE_COMPUTE=1
+endif
 # TIKU_AMBIQ_POWER_PROBE_SIMD=1: Helium-versus-scalar energy measurement.
 # tiku_simd_scalar.c compiles hal/tiku_simd.c a second time with the vector
 # backend off and its symbols renamed, so one image holds both backends.
