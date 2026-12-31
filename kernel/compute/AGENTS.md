@@ -21,6 +21,7 @@ tiku_compute_check.h     the argument checks every call starts with
 tiku_compute_ref.c       reference C for every operation
 tiku_compute_internal.h  what a provider implements; programs do not include it
 sources.mk               the source list, for firmware and host builds
+nn/                      int8 dense, convolution and pooling (nn/AGENTS.md)
 arch/common/compute/     the Helium provider, for Cortex-M55 and Cortex-M85
 arch/esp32p4/compute/    the ESP32-P4 provider
 ```
@@ -138,8 +139,8 @@ that has checked its whole tensor. The operator calls
   sum with the bias and the input's zero point, the scaling with double
   rounding, the output's zero point and its bounds. It returns the first
   row it cannot compute: a weight of -128, a scale out of range, or a sum
-  that does not fit an int32. The dense layer of TikuKits is this call
-  between its checks and its publication.
+  that does not fit an int32. `tiku_nn_dense_s8()` is this call between
+  its checks and its publication.
 
 The MVE provider computes four rows a pass, so the input is read once for
 all of them, and it folds the zero point into the same accumulators as one
@@ -213,7 +214,7 @@ prefixes in the compute directories.
 ## Host checks
 
 ```bash
-make -C TikuBench/tests/host/nonkernel compute dense compute-contract
+make -C TikuBench/tests/host/nonkernel compute nn compute-contract
 make -C TikuBench/tests/host/nonkernel BUILD=build/compute-asan \
     EXTRA_CFLAGS='-fsanitize=address -fno-omit-frame-pointer' compute
 make -C TikuBench/tests/host/nonkernel BUILD=build/compute-ubsan \
@@ -260,8 +261,7 @@ board's 5 V input:
 | byte lookup, 16,384 elements | 173 µs, 4.07 µJ | 1,368 µs, 26.7 µJ |
 | byte sum, 16,384 elements | 23.9 µs, 0.77 µJ | 1,368 µs, 23.1 µJ |
 
-The layer figures are those of `tiku_kits_ml_dense_s8()`, its checks
-included. The MVE provider is about 250 bytes of code for the signed calls,
+The layer figures are those of `tiku_nn_dense_s8()`, its checks included. The MVE provider is about 250 bytes of code for the signed calls,
 900 for the layer and 960 for the byte calls, of which the linker keeps those a program uses. `power compute`, in an image built
 with `TIKU_AMBIQ_POWER_PROBE_COMPUTE=1`, runs these windows: `add` queues a
 call, `run <ms>` runs each queued call in both modes after 5 s asleep, and

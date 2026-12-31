@@ -15,7 +15,8 @@ TIKU_COMPUTE_TRACE ?= 0
 TIKU_COMPUTE_SRCS := kernel/compute/tiku_compute.c \
     kernel/compute/tiku_compute_blend.c kernel/compute/tiku_compute_ref.c \
     arch/common/compute/tiku_compute_mve.c \
-    arch/common/compute/tiku_compute_mve_u8.c
+    arch/common/compute/tiku_compute_mve_u8.c \
+    kernel/compute/nn/tiku_nn_dense.c kernel/compute/nn/tiku_nn_conv.c
 TIKU_COMPUTE_FLAGS := -DTIKU_COMPUTE_TRACE=$(TIKU_COMPUTE_TRACE)
 ifneq ($(TIKU_COMPUTE_P4_REV),)
 ifneq ($(TIKU_PLATFORM),esp32p4)

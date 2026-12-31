@@ -21,8 +21,7 @@ OPTIONAL = re.compile(
     r'(?:^|/)(?:shell|basic|services|applications|console|link|usb|init|compat)/'
     r'|(?:^|/)tiku_(?:shell|basic|init|gui|draw|link|console|usbd)(?:_|\.)')
 # Portable consumers and shared compute code exclude project arch headers.
-PORTABLE = ("interfaces/radio", "kernel/compute", "tikukits/ml/operators",
-            "tikukits/ml/inference")
+PORTABLE = ("interfaces/radio", "kernel/compute", "tikukits/ml/inference")
 PLATFORM = re.compile(r'(?:^|/)arch/')
 SYMBOL = re.compile(
     r'\btiku_(?:shell|basic|init|gui|draw|link|console|usbd)_[A-Za-z0-9_]+\b')
