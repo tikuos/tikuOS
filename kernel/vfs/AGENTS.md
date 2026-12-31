@@ -7,7 +7,8 @@ production tree is one module per subtree under `tree/`:
 ```
 tiku_vfs_tree.c               root assembly (/sys /dev /proc /data) and init
 tree/tiku_vfs_tree_sys.c      /sys files, device/ mem/ cpu/ sched/, and
-                              crypto/ radio/ bt/ flpr/ config/ where built
+                              crypto/ compute/ radio/ bt/ flpr/ config/
+                              where built
 tree/tiku_vfs_tree_boot.c     /sys/boot (reason count stage rstiv hang clock/
                               mpu/) and the /sys files boot_count, last_reset,
                               cold_boots (lifetime uptime in seconds)

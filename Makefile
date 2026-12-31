@@ -2775,9 +2775,14 @@ endif
 CFLAGS += -DTIKU_P4_HWLOOP_ENABLE=1
 endif
 
-# TIKU_COMPUTE_ENABLE=1 builds the compute service, kernel/compute.  It is on
-# by default on the chips with Helium; the linker drops what nothing calls.
+# TIKU_COMPUTE_ENABLE=1 builds the compute service, kernel/compute, with
+# /sys/compute.  It is on by default on the chips with Helium; the linker
+# drops the operations nothing calls.
 TIKU_COMPUTE_ENABLE ?= $(if $(filter apollo510 apollo510b stm32n6 ra8p1,$(MCU)),1,0)
+ifeq ($(TIKU_COMPUTE_ENABLE),1)
+SRCS += kernel/vfs/tree/tiku_vfs_tree_compute.c
+CFLAGS += -DTIKU_COMPUTE_ENABLE=1
+endif
 ifneq ($(filter 1,$(TIKU_COMPUTE_ENABLE) $(TIKU_KIT_ML_DENSE_ENABLE)),)
 include kernel/compute/sources.mk
 SRCS += $(TIKU_COMPUTE_SRCS)

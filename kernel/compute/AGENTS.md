@@ -8,7 +8,7 @@ dependency on TikuKits or TikuOS initialization.
 ## Layout
 
 ```
-tiku_compute.h           status and provider types; which provider is built
+tiku_compute.h           status types, the provider, the mode, call counts
 tiku_compute_dot.h       int8 and int16 dot products
 tiku_compute_vector.h    saturating int32 addition
 tiku_compute_matrix.h    int8 matrix times vector
@@ -26,12 +26,12 @@ arch/esp32p4/compute/    the ESP32-P4 provider
 the default on the Apollo510, Apollo510B, STM32N6 and RA8P1. `MINIMAL=1`
 excludes compute sources. The linker removes unreferenced functions. Host
 builds can compile `tiku_compute.c` and `tiku_compute_ref.c` with a C11
-compiler.
+compiler. `TIKU_KIT_ML_DENSE_ENABLE=1` includes the sources on a board
+where the service is off, without `/sys/compute`.
 
-The build picks the provider; no option names one.
-`tiku_compute_provider(op)` reports it for the four defined operations and
-`TIKU_COMPUTE_PROVIDER_UNKNOWN` for an unknown operation. A vector
-provider can execute scalar tails or fallbacks.
+The build picks the provider; no option names one. Every build has
+reference C beside it, and a run-time mode chooses between the two. A
+vector provider can execute scalar tails or fallbacks.
 
 | Provider | Built when |
 |---|---|
@@ -56,6 +56,23 @@ MVE int8 reductions use at most 131,056 products per int32 accumulator
 and combine chunks in int64. Int16 reductions accumulate in int64.
 Both accelerated providers handle incomplete vectors with scalar code.
 No hardware-loop instruction encoding is added by the P4 provider.
+
+## Mode and counts
+
+| Node | Call | Holds |
+|---|---|---|
+| `/sys/compute/provider` | `tiku_compute_provider_name()` | what `auto` uses: `helium`, `pie` or `reference` |
+| `/sys/compute/mode` | `tiku_compute_mode()`, `tiku_compute_mode_set()` | `auto`, or `reference` to leave the vector provider out; `auto` after boot |
+| `/sys/compute/ops` | `tiku_compute_stats()` | calls that did arithmetic since boot, by the provider that ran |
+| `/sys/cpu/vector` | | on a Cortex-M33, M55 or M85, what the chip's MVFR1 register reports: `none`, `helium int` or `helium int float` |
+
+`write /sys/compute/mode reference` compares both providers in one image.
+The mode is read once a call: a matrix call finishes on the provider it
+started with. Rejected calls, and matrix calls without rows or columns, are
+not counted.
+`tiku_compute_provider(op)` reports the provider that runs an operation in
+the present mode, and `TIKU_COMPUTE_PROVIDER_UNKNOWN` for an unknown
+operation. The counts are atomic additions, from threads and interrupts.
 
 ## Numerical contract
 
@@ -118,8 +135,9 @@ exception levels call the shared API.
 counters. These counters are test instrumentation with mutable global
 state: callers must serialize traced calls and counter access. Disable
 counting with `tiku_compute_trace_enable(0)` before concurrent tests.
-Production builds default to tracing disabled and have no mutable compute
-globals. Counters measure executed element paths, not elapsed time.
+Production builds default to tracing disabled; the mode and the call
+counts are their mutable globals. Counters measure executed element paths,
+not elapsed time.
 
 Public headers and reference sources include standard C and compute
 headers. Architecture providers may use port headers; the shared layer

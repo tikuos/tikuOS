@@ -15,6 +15,37 @@
 #include "tiku_compute_internal.h"
 #include <stddef.h>
 
+static volatile uint8_t s_mode;                /* tiku_compute_mode_t */
+static uint32_t s_calls[2];                    /* by reference C, by vectors */
+
+/**
+ * @brief Choose the provider of one call and count the call.
+ * @return 1 for the vector provider, 0 for reference C.
+ */
+static int choose(void)
+{
+    int vector = s_mode == TIKU_COMPUTE_MODE_AUTO &&
+                 TIKU_COMPUTE_NATIVE != TIKU_COMPUTE_PROVIDER_REFERENCE;
+
+#if defined(__MSP430__)
+    s_calls[vector]++;                         /* no threads on this port */
+#else
+    (void)__atomic_fetch_add(&s_calls[vector], 1U, __ATOMIC_RELAXED);
+#endif
+    return vector;
+}
+
+/** @brief Reduce validated byte operands on the chosen provider. */
+static int64_t dot_s8(const int8_t *a, const int8_t *b, uint32_t n,
+                      tiku_compute_op_t op, int vector)
+{
+    if (vector) {
+        return tiku_compute_impl_dot_s8(a, b, n, op);
+    }
+    tiku_compute_note(op, 0, n);
+    return tiku_compute_ref_dot_s8(a, b, n);
+}
+
 /** @brief Check natural alignment and representable byte and address extents. */
 static tiku_compute_status_t span(const void *ptr, uint64_t bytes,
                                   uintptr_t alignment)
@@ -67,6 +98,34 @@ static tiku_compute_status_t dot_spans(const void *a, const void *b,
     return TIKU_COMPUTE_OK;
 }
 
+tiku_compute_mode_t tiku_compute_mode(void)
+{
+    return (tiku_compute_mode_t)s_mode;
+}
+
+void tiku_compute_mode_set(tiku_compute_mode_t mode)
+{
+    s_mode = (uint8_t)mode;
+}
+
+void tiku_compute_stats(tiku_compute_stats_t *out)
+{
+    out->reference = s_calls[0];
+    out->vector = s_calls[1];
+}
+
+const char *tiku_compute_provider_name(void)
+{
+    switch (TIKU_COMPUTE_NATIVE) {
+    case TIKU_COMPUTE_PROVIDER_MVE:
+        return "helium";
+    case TIKU_COMPUTE_PROVIDER_P4:
+        return "pie";
+    default:
+        return "reference";
+    }
+}
+
 tiku_compute_provider_t tiku_compute_provider(tiku_compute_op_t op)
 {
     switch (op) {
@@ -74,11 +133,8 @@ tiku_compute_provider_t tiku_compute_provider(tiku_compute_op_t op)
     case TIKU_COMPUTE_DOT_S16:
     case TIKU_COMPUTE_ADD_S32:
     case TIKU_COMPUTE_MATVEC_S8:
-#ifdef TIKU_COMPUTE_VECTOR
-        return TIKU_COMPUTE_VECTOR;
-#else
-        return TIKU_COMPUTE_PROVIDER_REFERENCE;
-#endif
+        return s_mode == TIKU_COMPUTE_MODE_AUTO ?
+            TIKU_COMPUTE_NATIVE : TIKU_COMPUTE_PROVIDER_REFERENCE;
     default:
         return TIKU_COMPUTE_PROVIDER_UNKNOWN;
     }
@@ -90,7 +146,7 @@ tiku_compute_status_t tiku_compute_dot_s8(const int8_t *a, const int8_t *b,
     tiku_compute_status_t status = dot_spans(a, b, n, sizeof(*a),
                                              _Alignof(int8_t), result);
     if (status == TIKU_COMPUTE_OK) {
-        *result = tiku_compute_impl_dot_s8(a, b, n, TIKU_COMPUTE_DOT_S8);
+        *result = dot_s8(a, b, n, TIKU_COMPUTE_DOT_S8, choose());
     }
     return status;
 }
@@ -100,10 +156,16 @@ tiku_compute_status_t tiku_compute_dot_s16(const int16_t *a, const int16_t *b,
 {
     tiku_compute_status_t status = dot_spans(a, b, n, sizeof(*a),
                                              _Alignof(int16_t), result);
-    if (status == TIKU_COMPUTE_OK) {
-        *result = tiku_compute_impl_dot_s16(a, b, n, TIKU_COMPUTE_DOT_S16);
+    if (status != TIKU_COMPUTE_OK) {
+        return status;
     }
-    return status;
+    if (choose()) {
+        *result = tiku_compute_impl_dot_s16(a, b, n, TIKU_COMPUTE_DOT_S16);
+    } else {
+        tiku_compute_note(TIKU_COMPUTE_DOT_S16, 0, n);
+        *result = tiku_compute_ref_dot_s16(a, b, n);
+    }
+    return TIKU_COMPUTE_OK;
 }
 
 tiku_compute_status_t tiku_compute_add_s32(const int32_t *a, const int32_t *b,
@@ -126,7 +188,12 @@ tiku_compute_status_t tiku_compute_add_s32(const int32_t *a, const int32_t *b,
         (dst != b && overlap(b, bytes, dst, bytes))) {
         return TIKU_COMPUTE_ERR_OVERLAP;
     }
-    tiku_compute_impl_add_s32(a, b, dst, n);
+    if (choose()) {
+        tiku_compute_impl_add_s32(a, b, dst, n);
+    } else {
+        tiku_compute_note(TIKU_COMPUTE_ADD_S32, 0, n);
+        tiku_compute_ref_add_s32(a, b, dst, n);
+    }
     return TIKU_COMPUTE_OK;
 }
 
@@ -138,6 +205,7 @@ tiku_compute_status_t tiku_compute_matvec_s8(const int8_t *matrix,
     uint64_t matrix_bytes;
     uint64_t out_bytes = (uint64_t)rows * sizeof(*out);
     uint32_t r;
+    int chosen;
     tiku_compute_status_t status;
     if (rows == 0) {
         return TIKU_COMPUTE_OK;
@@ -168,9 +236,10 @@ tiku_compute_status_t tiku_compute_matvec_s8(const int8_t *matrix,
         overlap(vector, cols, out, out_bytes)) {
         return TIKU_COMPUTE_ERR_OVERLAP;
     }
+    chosen = choose();
     for (r = 0; r < rows; ++r) {
-        out[r] = tiku_compute_impl_dot_s8(matrix + (size_t)r * stride,
-                                        vector, cols, TIKU_COMPUTE_MATVEC_S8);
+        out[r] = dot_s8(matrix + (size_t)r * stride, vector, cols,
+                        TIKU_COMPUTE_MATVEC_S8, chosen);
     }
     return TIKU_COMPUTE_OK;
 }

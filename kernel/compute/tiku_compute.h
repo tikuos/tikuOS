@@ -30,7 +30,7 @@ typedef enum {
     TIKU_COMPUTE_MATVEC_S8
 } tiku_compute_op_t;
 
-/** @brief Compiled implementation, or an unknown operation. */
+/** @brief What runs an operation, or an unknown operation. */
 typedef enum {
     TIKU_COMPUTE_PROVIDER_UNKNOWN = -1,
     TIKU_COMPUTE_PROVIDER_REFERENCE = 0,
@@ -38,8 +38,33 @@ typedef enum {
     TIKU_COMPUTE_PROVIDER_MVE = 2
 } tiku_compute_provider_t;
 
-/** @brief Return the compiled provider for an operation. */
+/** @brief Which provider the calls use. */
+typedef enum {
+    TIKU_COMPUTE_MODE_AUTO = 0,     /**< the vector provider, if one is built */
+    TIKU_COMPUTE_MODE_REFERENCE     /**< reference C */
+} tiku_compute_mode_t;
+
+/** @brief Calls that did arithmetic since boot, by the provider that ran. */
+typedef struct {
+    uint32_t vector;
+    uint32_t reference;
+} tiku_compute_stats_t;
+
+/** @brief The provider that runs an operation in the present mode. */
 tiku_compute_provider_t tiku_compute_provider(tiku_compute_op_t op);
+
+/** @brief What TIKU_COMPUTE_MODE_AUTO uses: "helium", "pie" or "reference". */
+const char *tiku_compute_provider_name(void);
+
+/** @brief The mode; TIKU_COMPUTE_MODE_AUTO after boot. */
+tiku_compute_mode_t tiku_compute_mode(void);
+
+/** @brief Set the mode for every later call; a call in progress keeps the
+ *         provider it started with. */
+void tiku_compute_mode_set(tiku_compute_mode_t mode);
+
+/** @brief Copy the call counts, which wrap at 2^32, to @p out. */
+void tiku_compute_stats(tiku_compute_stats_t *out);
 
 #if TIKU_COMPUTE_TRACE
 /** @brief Test-only per-operation element counts; not atomic. */

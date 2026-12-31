@@ -24,6 +24,9 @@
 #if (TIKU_CRYPTO_ENABLE + 0)
 #include "tiku_vfs_tree_crypto.h"
 #endif
+#if (TIKU_COMPUTE_ENABLE + 0)
+#include "tiku_vfs_tree_compute.h"
+#endif
 #if (TIKU_HAS_BLE_ADV + 0)
 #include <interfaces/bluetooth/tiku_ble_adv.h>  /* /sys/radio beacon + scan */
 #if !(TIKU_BT_HOST + 0)
@@ -853,6 +856,24 @@ static int cpu_mode_read(char *buf, size_t max)
     return snprintf(buf, max, "%s\n", tiku_cpu_freq_change_mode());
 }
 
+#if defined(__ARM_ARCH_8M_MAIN__) || defined(__ARM_ARCH_8_1M_MAIN__)
+#define SYS_CPU_VECTOR 1
+/** MVFR1, whose field [11:8] says which Helium instructions the core has. */
+#define SYS_CPU_MVFR1  (*(const volatile uint32_t *)0xE000EF44UL)
+
+/** @brief Read handler for /sys/cpu/vector: the vector instructions the chip
+ *         reports, "none", "helium int" or "helium int float". */
+static int cpu_vector_read(char *buf, size_t max)
+{
+    static const char *const names[] = {
+        "none", "helium int", "helium int float"
+    };
+    uint32_t mve = (SYS_CPU_MVFR1 >> 8) & 0xFu;
+
+    return snprintf(buf, max, "%s\n", mve < 3u ? names[mve] : "unknown");
+}
+#endif
+
 #if SYS_CPU_CORES
 /** @brief Read handler for /sys/cpu/cores: the main cores built in. */
 static int cpu_cores_read(char *buf, size_t max)
@@ -1324,6 +1345,9 @@ static const tiku_vfs_node_t sys_cpu_children[] = {
       NULL, NULL, TIKU_VFS_CAP_SYS },
     { "core1", TIKU_VFS_DIR, NULL, NULL, sys_cpu_core1_children,
       sizeof sys_cpu_core1_children / sizeof sys_cpu_core1_children[0] },
+#endif
+#if (SYS_CPU_VECTOR + 0)
+    { "vector", TIKU_VFS_FILE, cpu_vector_read, NULL, NULL, 0 },
 #endif
 };
 
@@ -2195,6 +2219,10 @@ static const tiku_vfs_node_t sys_children[] = {
 #elif (TIKU_CRYPTO_ENABLE + 0)
     { "crypto",   TIKU_VFS_DIR,  NULL, NULL,
       tiku_vfs_tree_crypto_children,   TIKU_VFS_TREE_CRYPTO_NCHILD },
+#endif
+#if (TIKU_COMPUTE_ENABLE + 0)
+    { "compute",  TIKU_VFS_DIR,  NULL, NULL,
+      tiku_vfs_tree_compute_children,  TIKU_VFS_TREE_COMPUTE_NCHILD },
 #endif
 #if (TIKU_HAS_BLE_ADV + 0) || (TIKU_HAS_154_LISTEN + 0)
     { "radio",    TIKU_VFS_DIR,  NULL, NULL, sys_radio_children,

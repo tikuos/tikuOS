@@ -21,13 +21,18 @@ int64_t tiku_compute_ref_dot_s16(const int16_t *a, const int16_t *b, uint32_t n)
 void tiku_compute_ref_add_s32(const int32_t *a, const int32_t *b,
                              int32_t *dst, uint32_t n);
 
-/* The vector provider this build has; undefined when reference C is the only
- * one.  A silicon revision names the ESP32-P4's, the compiler's target
- * Helium. */
+/* The provider auto mode uses: the ESP32-P4's by its silicon revision, Helium
+ * by the compiler's target, reference C without either. */
 #if TIKU_COMPUTE_P4_REV
-#define TIKU_COMPUTE_VECTOR TIKU_COMPUTE_PROVIDER_P4
+#define TIKU_COMPUTE_NATIVE TIKU_COMPUTE_PROVIDER_P4
 #elif defined(__ARM_FEATURE_MVE) && (__ARM_FEATURE_MVE & 1)
-#define TIKU_COMPUTE_VECTOR TIKU_COMPUTE_PROVIDER_MVE
+#define TIKU_COMPUTE_NATIVE TIKU_COMPUTE_PROVIDER_MVE
+#else
+#define TIKU_COMPUTE_NATIVE TIKU_COMPUTE_PROVIDER_REFERENCE
+#define tiku_compute_impl_dot_s8(a, b, n, op)  tiku_compute_ref_dot_s8(a, b, n)
+#define tiku_compute_impl_dot_s16(a, b, n, op) tiku_compute_ref_dot_s16(a, b, n)
+#define tiku_compute_impl_add_s32(a, b, out, n) \
+    tiku_compute_ref_add_s32(a, b, out, n)
 #endif
 
 #if TIKU_COMPUTE_TRACE
@@ -37,7 +42,7 @@ void tiku_compute_note(tiku_compute_op_t op, uint32_t vector, uint32_t scalar);
 #define tiku_compute_note(op, vector, scalar) ((void)(op))
 #endif
 
-#ifdef TIKU_COMPUTE_VECTOR
+#ifndef tiku_compute_impl_dot_s8
 /** @brief Reduce validated byte operands using the selected ISA provider. */
 int64_t tiku_compute_impl_dot_s8(const int8_t *a, const int8_t *b, uint32_t n,
                                 tiku_compute_op_t op);
@@ -47,27 +52,5 @@ int64_t tiku_compute_impl_dot_s16(const int16_t *a, const int16_t *b, uint32_t n
 /** @brief Add validated int32 operands using the selected ISA provider. */
 void tiku_compute_impl_add_s32(const int32_t *a, const int32_t *b,
                               int32_t *out, uint32_t n);
-#else
-/** @brief Reduce bytes through the reference provider and record scalar work. */
-static inline int64_t tiku_compute_impl_dot_s8(const int8_t *a, const int8_t *b,
-                                              uint32_t n, tiku_compute_op_t op)
-{
-    tiku_compute_note(op, 0, n);
-    return tiku_compute_ref_dot_s8(a, b, n);
-}
-/** @brief Reduce int16 through the reference provider and record scalar work. */
-static inline int64_t tiku_compute_impl_dot_s16(const int16_t *a, const int16_t *b,
-                                               uint32_t n, tiku_compute_op_t op)
-{
-    tiku_compute_note(op, 0, n);
-    return tiku_compute_ref_dot_s16(a, b, n);
-}
-/** @brief Add through the reference provider and record scalar work. */
-static inline void tiku_compute_impl_add_s32(const int32_t *a, const int32_t *b,
-                                            int32_t *out, uint32_t n)
-{
-    tiku_compute_note(TIKU_COMPUTE_ADD_S32, 0, n);
-    tiku_compute_ref_add_s32(a, b, out, n);
-}
 #endif
 #endif
