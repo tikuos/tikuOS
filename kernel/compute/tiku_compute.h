@@ -27,7 +27,16 @@ typedef enum {
     TIKU_COMPUTE_DOT_S8 = 0,
     TIKU_COMPUTE_DOT_S16,
     TIKU_COMPUTE_ADD_S32,
-    TIKU_COMPUTE_MATVEC_S8
+    TIKU_COMPUTE_MATVEC_S8,
+    TIKU_COMPUTE_DOT_U8,
+    TIKU_COMPUTE_SUM_U8,
+    TIKU_COMPUTE_ADD_U8,
+    TIKU_COMPUTE_MUL_U8,
+    TIKU_COMPUTE_SCALE_U8,
+    TIKU_COMPUTE_SCALE_ADD_U8,
+    TIKU_COMPUTE_AFFINE_U8,
+    TIKU_COMPUTE_LUT_U8,
+    TIKU_COMPUTE_OPS            /**< how many there are */
 } tiku_compute_op_t;
 
 /** @brief What runs an operation, or an unknown operation. */

@@ -55,9 +55,6 @@
 #if (TIKU_AMBIQ_POWER_PROBE_COMPUTE + 0)
 #include <arch/ambiq/tiku_compute_power.h>    /* compute service windows     */
 #endif
-#if (TIKU_AMBIQ_POWER_PROBE_SIMD + 0)
-#include <arch/ambiq/tiku_simd_power.h>       /* Helium vs scalar probe      */
-#endif
 #include "apollo510.h"                /* PWRCTRL, CLKGEN, STIMER, PWRMODCTL */
 #endif
 #if defined(PLATFORM_ESP32C5)
@@ -132,7 +129,10 @@ static void power_stat(void)
 
 #if (TIKU_AMBIQ_POWER_PROBE_COMPUTE + 0)
 /** @brief Operation names, indexed by tiku_compute_op_t. */
-static const char *const s_compute_op[] = { "dot8", "dot16", "add32", "matvec" };
+static const char *const s_compute_op[] = {
+    "dot8", "dot16", "add32", "matvec", "dotu8", "sumu8", "addu8", "mulu8",
+    "scaleu8", "scaleaddu8", "affineu8", "lutu8"
+};
 #define COMPUTE_OPS (sizeof s_compute_op / sizeof s_compute_op[0])
 
 /** @brief One line a window: its work, then what it counted. */
@@ -142,18 +142,20 @@ static void power_compute_show(void)
     unsigned i;
 
     for (i = 0u; (w = tiku_compute_power_window(i)) != NULL; i++) {
-        SHELL_PRINTF("%u %s %lu %lu %s passes %lu us %lu cycles %lu fp %08lx\n",
+        SHELL_PRINTF("%u %s %lu %lu %s %s passes %lu us %lu cycles %lu fp %08lx\n",
                      i, s_compute_op[w->op], (unsigned long)w->n,
                      (unsigned long)w->rows,
                      w->mode == TIKU_COMPUTE_MODE_AUTO
                          ? tiku_compute_provider_name() : "reference",
+                     w->ssram ? "ssram" : "dtcm",
                      (unsigned long)w->passes, (unsigned long)w->us,
                      (unsigned long)w->cycles, (unsigned long)w->fingerprint);
     }
     SHELL_PRINTF("%s\n", tiku_compute_power_running() ? "running" : "done");
 }
 
-/** @brief `power compute add <op> <n> [rows] | run <ms> | show | clear`. */
+/** @brief `power compute add <op> <n> [rows [ssram]] | run <ms> | show |
+ *         clear`. */
 static void power_compute(uint8_t argc, const char *argv[])
 {
     unsigned op;
@@ -164,7 +166,8 @@ static void power_compute(uint8_t argc, const char *argv[])
             if (tiku_cmd_streq(argv[3], s_compute_op[op])) {
                 rc = tiku_compute_power_add((tiku_compute_op_t)op,
                          tiku_cmd_parse_u32(argv[4]),
-                         argc >= 6 ? tiku_cmd_parse_u32(argv[5]) : 1u);
+                         argc >= 6 ? tiku_cmd_parse_u32(argv[5]) : 1u,
+                         argc >= 7 && tiku_cmd_streq(argv[6], "ssram"));
             }
         }
         SHELL_PRINTF("%s\n", rc == 0 ? "OK" : "refused");
@@ -180,8 +183,12 @@ static void power_compute(uint8_t argc, const char *argv[])
     } else if (argc >= 3 && tiku_cmd_streq(argv[2], "clear")) {
         SHELL_PRINTF("%s\n", tiku_compute_power_clear() == 0 ? "OK" : "refused");
     } else {
-        SHELL_PRINTF("Usage: power compute add <dot8|dot16|add32|matvec> <n>"
-                     " [rows] | run <ms> | show | clear\n");
+        SHELL_PRINTF("Usage: power compute add <op> <n> [rows [ssram]]"
+                     " | run <ms> | show | clear\n  ops:");
+        for (op = 0u; op < COMPUTE_OPS; op++) {
+            SHELL_PRINTF(" %s", s_compute_op[op]);
+        }
+        SHELL_PRINTF("\n");
     }
 }
 #endif
@@ -1077,72 +1084,6 @@ void tiku_shell_cmd_power(uint8_t argc, const char *argv[])
         return;
     }
 #endif
-#if (TIKU_AMBIQ_POWER_PROBE_SIMD + 0)
-    if (tiku_cmd_streq(argv[1], "simd") && argc >= 2) {
-        static const char *const kn[TIKU_SP_KIND_COUNT] = {
-            "fill", "copy", "multiply", "scale", "affine", "lut",
-            "sum", "addsat", "saxpy", "dot"
-        };
-        /* ---- power simd verify : both backends agree on every kernel ---- */
-        if (argc >= 3 && tiku_cmd_streq(argv[2], "verify")) {
-            uint32_t mism = 0u;
-            int ok = tiku_simd_power_verify(&mism);
-            SHELL_PRINTF("simd verify %s mismatch %08lx native %s\n",
-                         ok ? "OK" : "FAILED", (unsigned long)mism,
-                         tiku_simd_power_native_backend() ? "helium" : "scalar");
-            SHELL_PRINTF("  buffers: dtcm %08lx ssram %08lx\n",
-                         (unsigned long)(uintptr_t)
-                            tiku_simd_power_buf(TIKU_SP_TIER_DTCM),
-                         (unsigned long)(uintptr_t)
-                            tiku_simd_power_buf(TIKU_SP_TIER_SSRAM));
-            return;
-        }
-        /* ---- power simd <kernel> <scalar|helium> <dtcm|ssram> <bytes> <ms> */
-        if (argc >= 7) {
-            unsigned k = TIKU_SP_KIND_COUNT, i, be, tr;
-            uint32_t nb = 0u, ms = 0u, us;
-            const char *a = argv[5], *b = argv[6];
-            for (i = 0u; i < TIKU_SP_KIND_COUNT; i++) {
-                if (tiku_cmd_streq(argv[2], kn[i])) { k = i; }
-            }
-            be = tiku_cmd_streq(argv[3], "helium") ? TIKU_SP_BACKEND_HELIUM
-                                          : TIKU_SP_BACKEND_SCALAR;
-            tr = tiku_cmd_streq(argv[4], "ssram")  ? TIKU_SP_TIER_SSRAM
-                                          : TIKU_SP_TIER_DTCM;
-            while (*a >= '0' && *a <= '9') { nb = nb*10u + (uint32_t)(*a++ - '0'); }
-            while (*b >= '0' && *b <= '9') { ms = ms*10u + (uint32_t)(*b++ - '0'); }
-            if (k == TIKU_SP_KIND_COUNT || nb == 0u || ms == 0u) {
-                SHELL_PRINTF("Usage: power simd <kernel> <scalar|helium>"
-                             " <dtcm|ssram> <bytes> <ms>\n");
-                return;
-            }
-            SHELL_PRINTF("simd %s %s %s %lu B -- starting\n", kn[k],
-                         (be == TIKU_SP_BACKEND_HELIUM) ? "helium" : "scalar",
-                         (tr == TIKU_SP_TIER_SSRAM) ? "ssram" : "dtcm",
-                         (unsigned long)nb);
-            us = tiku_simd_power_probe(k, be, tr, nb, ms);
-            /* cyc/elem printed as milli-units: the formatter has no floats
-             * and the figure can be below 1. */
-            SHELL_PRINTF("simd done %lu us passes %lu bytes %lu elems %lu "
-                         "cycles %lu mcpe %lu fp %lx\n",
-                         (unsigned long)us,
-                         (unsigned long)tiku_simd_power_passes(),
-                         (unsigned long)tiku_simd_power_bytes(),
-                         (unsigned long)tiku_simd_power_elems(),
-                         (unsigned long)tiku_simd_power_cycles(),
-                         (unsigned long)(tiku_simd_power_elems()
-                            ? (uint32_t)(((uint64_t)tiku_simd_power_cycles()
-                                * 1000u) / tiku_simd_power_elems()) : 0u),
-                         (unsigned long)tiku_simd_power_fingerprint());
-            return;
-        }
-        SHELL_PRINTF("Usage: power simd verify | power simd <kernel>"
-                     " <scalar|helium> <dtcm|ssram> <bytes> <ms>\n");
-        SHELL_PRINTF("  kernels: fill copy multiply scale affine lut sum"
-                     " addsat saxpy dot\n");
-        return;
-    }
-#endif
 #if (TIKU_AMBIQ_POWER_PROBE_GPU + 0)
     if (tiku_cmd_streq(argv[1], "gpu") && argc >= 3) {
         static const char *const wn[TIKU_GPU_W_KIND_COUNT] = {
@@ -1340,9 +1281,6 @@ void tiku_shell_cmd_power(uint8_t argc, const char *argv[])
 #endif
 #if (TIKU_AMBIQ_POWER_PROBE_COMPUTE + 0)
                  " | compute ..."
-#endif
-#if (TIKU_AMBIQ_POWER_PROBE_SIMD + 0)
-                 " | simd ..."
 #endif
 #if (TIKU_AMBIQ_POWER_PROBE_GPU + 0)
                  " | gpu ..."

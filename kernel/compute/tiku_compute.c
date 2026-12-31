@@ -13,21 +13,16 @@
 #include "tiku_compute_vector.h"
 #include "tiku_compute_matrix.h"
 #include "tiku_compute_row.h"
+#include "tiku_compute_check.h"
 #include "tiku_compute_internal.h"
-#include <stddef.h>
-
-/* The checks fold to a few compares once inlined with their constants, which
- * -Os does not do by itself: smaller than the calls, and 150 cycles less a
- * dot product on a Cortex-M55. */
-#define CHECK_INLINE static inline __attribute__((always_inline))
 
 static volatile uint8_t s_mode;                /* tiku_compute_mode_t */
 static uint32_t s_calls[2];                    /* by reference C, by vectors */
 
-int tiku_compute_rows_begin(void)
+int tiku_compute_run_begin(tiku_compute_provider_t native)
 {
     int vector = s_mode == TIKU_COMPUTE_MODE_AUTO &&
-                 TIKU_COMPUTE_NATIVE != TIKU_COMPUTE_PROVIDER_REFERENCE;
+                 native != TIKU_COMPUTE_PROVIDER_REFERENCE;
 
 #if defined(__MSP430__)
     s_calls[vector]++;                         /* no threads on this port */
@@ -38,6 +33,11 @@ int tiku_compute_rows_begin(void)
         tiku_compute_impl_begin();
     }
     return vector;
+}
+
+int tiku_compute_rows_begin(void)
+{
+    return tiku_compute_run_begin(TIKU_COMPUTE_NATIVE);
 }
 
 /** @brief Reduce validated byte operands on the chosen provider. */
@@ -55,35 +55,6 @@ int64_t tiku_compute_row_dot_s8(int run, const int8_t *a, const int8_t *b,
                                 uint32_t n)
 {
     return dot_s8(a, b, n, TIKU_COMPUTE_DOT_S8, run);
-}
-
-/** @brief Check natural alignment, and that @p n elements of @p size bytes fit
- *         in a byte count and below the top of the address range. */
-CHECK_INLINE tiku_compute_status_t span(const void *ptr, uint64_t n,
-                                         uintptr_t size, uintptr_t alignment)
-{
-    uintptr_t base = (uintptr_t)ptr;
-    uintptr_t room = UINTPTR_MAX - base;
-
-    if (n == 0) {
-        return TIKU_COMPUTE_OK;
-    }
-    if (ptr == NULL || base % alignment != 0) {
-        return TIKU_COMPUTE_ERR_PARAM;
-    }
-#if SIZE_MAX < UINTPTR_MAX
-    room = room > SIZE_MAX ? SIZE_MAX : room;
-#endif
-    return n > room / size ? TIKU_COMPUTE_ERR_RANGE : TIKU_COMPUTE_OK;
-}
-
-/** @brief Test overlap of two validated, nonempty byte spans. */
-CHECK_INLINE int overlap(const void *a, uintptr_t an, const void *b,
-                          uintptr_t bn)
-{
-    uintptr_t ap = (uintptr_t)a;
-    uintptr_t bp = (uintptr_t)b;
-    return ap < bp + bn && bp < ap + an;
 }
 
 /** @brief Validate a reduction and its disjoint result before publication. */
@@ -148,6 +119,16 @@ tiku_compute_provider_t tiku_compute_provider(tiku_compute_op_t op)
     case TIKU_COMPUTE_MATVEC_S8:
         return s_mode == TIKU_COMPUTE_MODE_AUTO ?
             TIKU_COMPUTE_NATIVE : TIKU_COMPUTE_PROVIDER_REFERENCE;
+    case TIKU_COMPUTE_DOT_U8:
+    case TIKU_COMPUTE_SUM_U8:
+    case TIKU_COMPUTE_ADD_U8:
+    case TIKU_COMPUTE_MUL_U8:
+    case TIKU_COMPUTE_SCALE_U8:
+    case TIKU_COMPUTE_SCALE_ADD_U8:
+    case TIKU_COMPUTE_AFFINE_U8:
+    case TIKU_COMPUTE_LUT_U8:
+        return s_mode == TIKU_COMPUTE_MODE_AUTO ?
+            TIKU_COMPUTE_NATIVE_U8 : TIKU_COMPUTE_PROVIDER_REFERENCE;
     default:
         return TIKU_COMPUTE_PROVIDER_UNKNOWN;
     }
@@ -256,12 +237,12 @@ tiku_compute_status_t tiku_compute_matvec_s8(const int8_t *matrix,
 }
 
 #if TIKU_COMPUTE_TRACE
-static tiku_compute_trace_t counters[4];
+static tiku_compute_trace_t counters[TIKU_COMPUTE_OPS];
 static int trace_enabled = 1;
 
 void tiku_compute_note(tiku_compute_op_t op, uint32_t vector, uint32_t scalar)
 {
-    if (trace_enabled && (unsigned int)op < 4U) {
+    if (trace_enabled && (unsigned int)op < TIKU_COMPUTE_OPS) {
         counters[op].vector_elements += vector;
         counters[op].scalar_elements += scalar;
     }
@@ -275,7 +256,7 @@ void tiku_compute_trace_enable(int enabled)
 void tiku_compute_trace_reset(void)
 {
     unsigned int i;
-    for (i = 0; i < 4U; ++i) {
+    for (i = 0; i < TIKU_COMPUTE_OPS; ++i) {
         counters[i].vector_elements = 0;
         counters[i].scalar_elements = 0;
     }
@@ -284,6 +265,6 @@ void tiku_compute_trace_reset(void)
 tiku_compute_trace_t tiku_compute_trace(tiku_compute_op_t op)
 {
     tiku_compute_trace_t empty = {0, 0};
-    return (unsigned int)op < 4U ? counters[op] : empty;
+    return (unsigned int)op < TIKU_COMPUTE_OPS ? counters[op] : empty;
 }
 #endif

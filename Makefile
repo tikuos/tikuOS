@@ -2276,14 +2276,6 @@ ifeq ($(TIKU_AMBIQ_POWER_PROBE_COMPUTE),1)
 SRCS += arch/ambiq/tiku_compute_power.c
 CFLAGS += -DTIKU_AMBIQ_POWER_PROBE_COMPUTE=1
 endif
-# TIKU_AMBIQ_POWER_PROBE_SIMD=1: Helium-versus-scalar energy measurement.
-# tiku_simd_scalar.c compiles hal/tiku_simd.c a second time with the vector
-# backend off and its symbols renamed, so one image holds both backends.
-ifeq ($(TIKU_AMBIQ_POWER_PROBE_SIMD),1)
-SRCS += arch/ambiq/tiku_simd_power.c
-SRCS += arch/ambiq/tiku_simd_scalar.c
-CFLAGS += -DTIKU_AMBIQ_POWER_PROBE_SIMD=1
-endif
 SRCS += arch/ambiq/tiku_crit_arch.c
 SRCS += arch/ambiq/tiku_gpio_irq_arch.c
 SRCS += $(AMBIQ_CONSOLE_SRC)
@@ -2747,10 +2739,6 @@ SRCS += kernel/vfs/tree/tiku_vfs_tree_crypto.c
 SRCS += kernel/vfs/tree/tiku_vfs_tree_random.c   # /dev/random, /dev/urandom
 CFLAGS += -DTIKU_CRYPTO_ENABLE=1
 endif
-# Portable u8 vector kernels: Helium (MVE) code when the -mcpu has it
-# (Cortex-M55, Cortex-M85), a bit-identical scalar path elsewhere.
-# --gc-sections drops the kernels nothing calls.
-SRCS += hal/tiku_simd.c
 # Shared arithmetic is independent of the optional kit checkout.
 ifeq ($(TIKU_KIT_ML_INFERENCE_ENABLE),1)
 TIKU_KIT_ML_DENSE_ENABLE := 1
@@ -2795,7 +2783,7 @@ SRCS += $(TIKU_COMPUTE_SRCS)
 CFLAGS += $(TIKU_COMPUTE_FLAGS)
 # The Helium loops: GCC forms tail-predicated hardware loops at -O2, and with
 # ivopts off it steps the pointers in the loads.
-$(BUILD_DIR)/arch/common/compute/tiku_compute_mve.o: CFLAGS += -O2 -fno-ivopts
+$(BUILD_DIR)/arch/common/compute/%.o: CFLAGS += -O2 -fno-ivopts
 endif
 SRCS += kernel/cpu/tiku_common.c
 SRCS += kernel/cpu/tiku_watchdog.c

@@ -21,6 +21,24 @@ int64_t tiku_compute_ref_dot_s16(const int16_t *a, const int16_t *b, uint32_t n)
 void tiku_compute_ref_add_s32(const int32_t *a, const int32_t *b,
                              int32_t *dst, uint32_t n);
 
+/** @brief Choose @p native or reference C by the mode, count the run and ready
+ *         the provider; @return 1 for @p native. */
+int tiku_compute_run_begin(tiku_compute_provider_t native);
+
+/* Unsigned bytes, as tiku_compute_blend.h defines them, over validated spans. */
+void tiku_compute_ref_add_u8(const uint8_t *x, const uint8_t *y, uint8_t *dst,
+                             uint32_t n);
+void tiku_compute_ref_mul_u8(const uint8_t *x, const uint8_t *y, uint8_t *dst,
+                             uint32_t n);
+void tiku_compute_ref_scale_add_u8(const uint8_t *x, uint8_t scale,
+                                   const uint8_t *y, uint8_t *dst, uint32_t n);
+void tiku_compute_ref_affine_u8(const uint8_t *x, uint8_t scale, uint8_t offset,
+                                uint8_t *dst, uint32_t n);
+void tiku_compute_ref_lut_u8(const uint8_t *x, const uint8_t *table,
+                             uint8_t *dst, uint32_t n);
+uint64_t tiku_compute_ref_sum_u8(const uint8_t *x, uint32_t n);
+uint64_t tiku_compute_ref_dot_u8(const uint8_t *x, const uint8_t *y, uint32_t n);
+
 /* The provider auto mode uses: the ESP32-P4's by its silicon revision, Helium
  * by the compiler's target, reference C without either. */
 #if TIKU_COMPUTE_P4_REV
@@ -39,8 +57,30 @@ void tiku_compute_ref_add_s32(const int32_t *a, const int32_t *b,
 #if TIKU_COMPUTE_NATIVE_MVE
 /** @brief Ready the vector unit for a run of calls; called once per run. */
 void tiku_compute_impl_begin(void);
+void tiku_compute_impl_add_u8(const uint8_t *x, const uint8_t *y, uint8_t *dst,
+                              uint32_t n);
+void tiku_compute_impl_mul_u8(const uint8_t *x, const uint8_t *y, uint8_t *dst,
+                              uint32_t n);
+void tiku_compute_impl_scale_add_u8(const uint8_t *x, uint8_t scale,
+                                    const uint8_t *y, uint8_t *dst, uint32_t n);
+void tiku_compute_impl_affine_u8(const uint8_t *x, uint8_t scale, uint8_t offset,
+                                 uint8_t *dst, uint32_t n);
+void tiku_compute_impl_lut_u8(const uint8_t *x, const uint8_t *table,
+                              uint8_t *dst, uint32_t n);
+uint64_t tiku_compute_impl_sum_u8(const uint8_t *x, uint32_t n);
+uint64_t tiku_compute_impl_dot_u8(const uint8_t *x, const uint8_t *y, uint32_t n);
+#define TIKU_COMPUTE_NATIVE_U8 TIKU_COMPUTE_PROVIDER_MVE
 #else
+/* The ESP32-P4's provider has no unsigned byte group. */
 #define tiku_compute_impl_begin() ((void)0)
+#define TIKU_COMPUTE_NATIVE_U8 TIKU_COMPUTE_PROVIDER_REFERENCE
+#define tiku_compute_impl_add_u8       tiku_compute_ref_add_u8
+#define tiku_compute_impl_mul_u8       tiku_compute_ref_mul_u8
+#define tiku_compute_impl_scale_add_u8 tiku_compute_ref_scale_add_u8
+#define tiku_compute_impl_affine_u8    tiku_compute_ref_affine_u8
+#define tiku_compute_impl_lut_u8       tiku_compute_ref_lut_u8
+#define tiku_compute_impl_sum_u8       tiku_compute_ref_sum_u8
+#define tiku_compute_impl_dot_u8       tiku_compute_ref_dot_u8
 #endif
 
 #if TIKU_COMPUTE_TRACE

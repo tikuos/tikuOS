@@ -1,7 +1,8 @@
 # kernel/compute/
 
-The compute service: signed dot products, saturating vector addition and
-signed matrix-vector multiplication. Kernel and library callers use the
+The compute service: signed dot products, saturating vector addition,
+signed matrix-vector multiplication, and unsigned byte arithmetic (blends,
+table lookup and sums). Kernel and library callers use the
 same contracts. The implementation requires standard C headers and has no
 dependency on TikuKits or TikuOS initialization.
 
@@ -13,7 +14,10 @@ tiku_compute_dot.h       int8 and int16 dot products
 tiku_compute_vector.h    saturating int32 addition
 tiku_compute_matrix.h    int8 matrix times vector
 tiku_compute_row.h       unchecked int8 rows, for an operator that checks once
-tiku_compute.c           the calls: argument checks, then the provider
+tiku_compute_blend.h     unsigned bytes: add, multiply, scale, lookup, sums
+tiku_compute.c           the signed calls, the mode and the counts
+tiku_compute_blend.c     the unsigned byte calls
+tiku_compute_check.h     the argument checks every call starts with
 tiku_compute_ref.c       reference C for every operation
 tiku_compute_internal.h  what a provider implements; programs do not include it
 sources.mk               the source list, for firmware and host builds
@@ -58,7 +62,9 @@ this reads no surrounding bytes. Dot staging uses 256 bytes for int8
 and 512 bytes for int16, plus the compiler's frame. Aligned operands go
 directly to PIE. Int16 reductions use at most 504 products per 40-bit
 accumulator; int8 reductions use at most 33,554,416. The entry vector
-state is restored unless it was already dirty.
+state is restored unless it was already dirty. The P4 provider has no
+unsigned byte calls: they run reference C there, are counted as such, and
+`tiku_compute_provider(op)` says so.
 
 MVE int8 reductions use at most 131,056 products per int32 accumulator
 and combine chunks in int64. Int16 reductions accumulate in int64. The
@@ -67,6 +73,14 @@ lanes past the end, so a call of any length runs no scalar arithmetic. The
 P4 provider handles incomplete vectors with scalar code. The Makefile
 compiles the MVE provider at `-O2` without `ivopts`, where GCC 15 forms
 tail-predicated hardware loops.
+
+A loop may be written with a predicate only when its lanes keep one width.
+GCC 15.2 turns a predicated byte loop that contains a widening multiply
+into a `DLSTP.8` loop, whose byte predicate also drops the upper half of
+the last 16-bit product when the length is odd. The calls that multiply
+bytes therefore take whole vectors without a predicate and the rest in one
+step after the loop. The host instruction model cannot show this; the
+board tests run every length from 1 to 67.
 No hardware-loop instruction encoding is added by the P4 provider.
 
 ## Mode and counts
@@ -95,6 +109,16 @@ operation. The counts are atomic additions, from threads and interrupts.
 | `tiku_compute_dot_s16` | Exact sum of signed int16 products in int64 storage. |
 | `tiku_compute_add_s32` | Elementwise addition clamped to `INT32_MIN` through `INT32_MAX`. |
 | `tiku_compute_matvec_s8` | An int64 result for each signed int8 row dot product. |
+| `tiku_compute_add_u8` | `min(x + y, 255)` for each byte. |
+| `tiku_compute_mul_u8` | `floor(x * y / 255)` for each byte. |
+| `tiku_compute_scale_u8` | `floor(x * scale / 255)` for each byte. |
+| `tiku_compute_scale_add_u8` | `min(floor(x * scale / 255) + y, 255)` for each byte. |
+| `tiku_compute_affine_u8` | `min(floor(x * scale / 255) + offset, 255)` for each byte. |
+| `tiku_compute_lut_u8` | `table[x]` for each byte, from a table of 256. |
+| `tiku_compute_sum_u8`, `tiku_compute_dot_u8` | Exact sum of bytes, or of products of two, in uint64 storage. |
+
+The byte arithmetic follows the Apollo510 GPU's blender, which rounds a
+product to nearest where these calls round down: the two agree within 1.
 
 Lengths and dimensions are `uint32_t`. Even `UINT32_MAX` products of
 `INT16_MIN` squared fit in int64; the public span checks further restrict
@@ -127,8 +151,9 @@ representable. Inputs and outputs must be ordinary memory, not volatile
 device registers.
 
 Dot-result storage and matrix output are disjoint from input spans.
-Matrix overlap checks include row padding. Vector addition permits output
-to equal an input exactly, and rejects partial output/input overlap.
+Matrix overlap checks include row padding. Vector addition and the
+elementwise byte calls permit output to equal an input exactly, and reject
+partial output/input overlap. A lookup's output is disjoint from its table.
 Inputs may overlap one another. The provider does not read outside the
 specified element spans.
 
@@ -187,10 +212,10 @@ sums check numerical results. Mutated providers exercise the tests for
 tails, result width, saturation, stride and overlap errors.
 
 Host PIE and MVE instruction models exercise the production provider
-control flow, for MVE at every length from 0 to 67 elements. They do not execute the target instructions. TikuBench's
-`compute-p4`, `compute-mve`, `ml-dense` and `ml-chain` categories provide
-board tests. The P4 compute, dense and model categories pass on the
-FireBeetle 2. `compute-mve` passes on the Apollo510 of the
+control flow, for MVE at every length from 0 to 67 elements. They do not
+execute the target instructions. TikuBench's `compute-p4`, `compute-mve`,
+`simd`, `ml-dense` and `ml-chain` categories provide board tests. The P4 compute, dense and model categories pass on the
+FireBeetle 2. `compute-mve` and `simd` pass on the Apollo510 of the
 TikuComputer-Apollo, and `ml-dense`, `ml-chain` and `ml-cnn` pass there
 with the MVE and the reference provider. The MVE provider has not run on
 the STM32N657 or the RA8P1.
@@ -213,8 +238,14 @@ board's 5 V input:
 | int8 matrix, 64 rows of 256 | 77.5 µs, 2.15 µJ | 1,222 µs, 24.0 µJ |
 | int16 dot, 8,192 elements | 45.0 µs, 1.53 µJ | 685 µs, 12.7 µJ |
 | int32 add, 4,096 elements | 76.9 µs, 2.28 µJ | 826 µs, 14.9 µJ |
+| byte add, 16,384 elements | 77.0 µs, 2.17 µJ | 1,880 µs, 31.9 µJ |
+| byte multiply, 16,384 elements | 301 µs, 5.70 µJ | 2,560 µs, 40.5 µJ |
+| byte scale and add, 16,384 elements | 291 µs, 5.89 µJ | 3,058 µs, 47.1 µJ |
+| byte lookup, 16,384 elements | 173 µs, 4.07 µJ | 1,368 µs, 26.7 µJ |
+| byte sum, 16,384 elements | 23.9 µs, 0.77 µJ | 1,368 µs, 23.1 µJ |
 
-The MVE provider is about 250 bytes of code. `power compute`, in an image built
+The MVE provider is about 250 bytes of code for the signed calls and 960
+for the byte calls, of which the linker keeps those a program uses. `power compute`, in an image built
 with `TIKU_AMBIQ_POWER_PROBE_COMPUTE=1`, runs these windows: `add` queues a
 call, `run <ms>` runs each queued call in both modes after 5 s asleep, and
 `show` prints passes, time and cycles.

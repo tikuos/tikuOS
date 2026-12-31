@@ -30,6 +30,7 @@ typedef struct {
     tiku_compute_mode_t mode;
     uint32_t n;             /**< elements, or columns of a matrix */
     uint32_t rows;          /**< 1 except for a matrix */
+    uint8_t ssram;          /**< operands in shared SRAM, not in the core's own */
     uint32_t passes;        /**< calls in the window; 0 before it ran */
     uint32_t us;            /**< the window's length on the STIMER */
     uint32_t cycles;        /**< core cycles in the window */
@@ -37,11 +38,13 @@ typedef struct {
 } tiku_cpw_window_t;
 
 /**
- * @brief Queue @p op on @p n elements, @p rows rows for a matrix.
+ * @brief Queue @p op on @p n elements, @p rows rows for a matrix, in tightly
+ *        coupled memory or, with @p ssram, in the shared SRAM the GPU reaches.
  * @return 0, or -1 while windows run, when the queue is full, or for an
  *         operand that does not fit TIKU_CPW_BYTES or TIKU_CPW_ROWS
  */
-int tiku_compute_power_add(tiku_compute_op_t op, uint32_t n, uint32_t rows);
+int tiku_compute_power_add(tiku_compute_op_t op, uint32_t n, uint32_t rows,
+                           int ssram);
 
 /** @brief Empty the queue; -1 while windows run. */
 int tiku_compute_power_clear(void);
