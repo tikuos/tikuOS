@@ -235,6 +235,101 @@ void tiku_compute_impl_fill_s8(int8_t *to, size_t to_step, int8_t value,
     }
 }
 
+void tiku_compute_impl_cells_max_s8(const tiku_compute_cells_t *k,
+                                    const int8_t *from, size_t step,
+                                    uint32_t count, int8_t *out)
+{
+    const int8x16_t low = vdupq_n_s8(k->min), high = vdupq_n_s8(k->max);
+
+    for (; count != 0U; --count) {
+        const int8_t *window = from;
+        int8_t *to = out;
+        int32_t left;
+
+        for (left = (int32_t)k->channels; left > 0; left -= 16) {
+            const mve_pred16_t p = vctp8q((uint32_t)left);
+            const int8_t *row = window;
+            int8x16_t v = low;
+            uint32_t y, x;
+
+            for (y = k->rows; y != 0U; --y) {
+                const int8_t *cell = row;
+                for (x = k->cells; x != 0U; --x) {
+                    v = vmaxq_s8(v, vldrbq_z_s8(cell, p));
+                    cell += k->across;
+                }
+                row += k->down;
+            }
+            vstrbq_p_s8(to, vminq_s8(v, high), p);
+            window += 16;
+            to += 16;
+        }
+        from += step;
+        out += k->channels;
+    }
+}
+
+/** @brief The most cells whose sum an int16 holds. */
+#define MEAN_CELLS 256U
+
+void tiku_compute_impl_cells_mean_s8(const tiku_compute_cells_t *k,
+                                     const int8_t *from, size_t step,
+                                     uint32_t count, int8_t *out)
+{
+    const uint32_t all = k->rows * k->cells;
+    const int16x8_t low = vdupq_n_s16(k->min), high = vdupq_n_s16(k->max);
+    uint32_t bits = 0U;
+    uint16_t inverse;
+
+    if (k->rows > MEAN_CELLS || k->cells > MEAN_CELLS || all > MEAN_CELLS) {
+        tiku_compute_ref_cells_mean_s8(k, from, step, count, out);
+        return;
+    }
+    while (all >> (bits + 1U) != 0U) {
+        bits++;
+    }
+    /* A magnitude m is at most 128.5 * all.  With 2^bits the largest power of
+     * two up to all, and inverse = 65536 * 2^bits / all rounded up, m * inverse
+     * / 65536 / 2^bits rounds down to m / all exactly.  A power of two divides
+     * by its shift alone, for which the inverse would not fit. */
+    inverse = (all & (all - 1U)) != 0U ? (uint16_t)((65536U << bits) / all + 1U) : 0U;
+    for (; count != 0U; --count) {
+        const int8_t *window = from;
+        int8_t *to = out;
+        int32_t left;
+
+        for (left = (int32_t)k->channels; left > 0; left -= 8) {
+            const mve_pred16_t p = vctp16q((uint32_t)left);
+            const int8_t *row = window;
+            int16x8_t sum = vdupq_n_s16(0), sign;
+            uint16x8_t size;
+            uint32_t y, x;
+
+            for (y = k->rows; y != 0U; --y) {
+                const int8_t *cell = row;
+                for (x = k->cells; x != 0U; --x) {
+                    sum = vaddq_s16(sum, vldrbq_z_s16(cell, p));
+                    cell += k->across;
+                }
+                row += k->down;
+            }
+            sign = vshrq_n_s16(sum, 15);
+            size = vaddq_n_u16(vreinterpretq_u16_s16(vabsq_s16(sum)),
+                               (uint16_t)(all / 2U));
+            if (inverse != 0U) {
+                size = vmulhq_u16(size, vdupq_n_u16(inverse));
+            }
+            size = vshlq_u16(size, vdupq_n_s16((int16_t)-(int32_t)bits));
+            sum = vsubq_s16(veorq_s16(vreinterpretq_s16_u16(size), sign), sign);
+            vstrbq_p_s16(to, vminq_s16(vmaxq_s16(sum, low), high), p);
+            window += 8;
+            to += 8;
+        }
+        from += step;
+        out += k->channels;
+    }
+}
+
 /** @brief Rows @p r to @p end of a ready layer for each input: four rows a
  *         pass, and the last pass repeats its first row to fill itself.  The
  *         outputs of two inputs are @p width bytes apart.  A constant @p count

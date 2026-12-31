@@ -107,6 +107,62 @@ void tiku_compute_ref_fill_s8(int8_t *to, size_t to_step, int8_t value,
     }
 }
 
+/** @brief @p value inside the bounds of @p k. */
+static int8_t bounded(const tiku_compute_cells_t *k, int32_t value)
+{
+    value = value < k->min ? k->min : value;
+    return (int8_t)(value > k->max ? k->max : value);
+}
+
+void tiku_compute_ref_cells_max_s8(const tiku_compute_cells_t *k,
+                                   const int8_t *from, size_t step,
+                                   uint32_t count, int8_t *out)
+{
+    uint32_t c, y, x;
+    for (; count != 0; --count, from += step) {
+        for (c = 0; c < k->channels; ++c) {
+            const int8_t *row = from + c;
+            int8_t high = INT8_MIN;
+            for (y = k->rows; y != 0; --y, row += k->down) {
+                const int8_t *cell = row;
+                for (x = k->cells; x != 0; --x, cell += k->across) {
+                    high = *cell > high ? *cell : high;
+                }
+            }
+            *out++ = bounded(k, high);
+        }
+    }
+}
+
+void tiku_compute_ref_cells_mean_s8(const tiku_compute_cells_t *k,
+                                    const int8_t *from, size_t step,
+                                    uint32_t count, int8_t *out)
+{
+    /* The cells of an image fit a uint32_t; a row of them sums to an int32_t. */
+    const uint32_t all = k->rows * k->cells;
+    uint32_t c, y, x;
+    for (; count != 0; --count, from += step) {
+        for (c = 0; c < k->channels; ++c) {
+            const int8_t *row = from + c;
+            int64_t sum = 0;
+            uint64_t size;
+            int32_t mean;
+            for (y = k->rows; y != 0; --y, row += k->down) {
+                const int8_t *cell = row;
+                int32_t some = 0;
+                for (x = k->cells; x != 0; --x, cell += k->across) {
+                    some += *cell;
+                }
+                sum += some;
+            }
+            size = (uint64_t)(sum < 0 ? -sum : sum) + all / 2U;
+            mean = size <= UINT32_MAX ? (int32_t)((uint32_t)size / all) :
+                                        (int32_t)(size / all);
+            *out++ = bounded(k, sum < 0 ? -mean : mean);
+        }
+    }
+}
+
 int32_t tiku_compute_ref_scale(int32_t value, int32_t multiplier, int8_t shift)
 {
     int64_t wide = value;

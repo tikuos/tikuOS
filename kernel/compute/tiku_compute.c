@@ -160,6 +160,28 @@ void tiku_compute_runs_fill_s8(int run, int8_t *to, size_t to_step, int8_t value
     }
 }
 
+void tiku_compute_cells_max_s8(int run, const tiku_compute_cells_t *cells,
+                               const int8_t *from, size_t step, uint32_t count,
+                               int8_t *out)
+{
+    if (run) {
+        tiku_compute_impl_cells_max_s8(cells, from, step, count, out);
+    } else {
+        tiku_compute_ref_cells_max_s8(cells, from, step, count, out);
+    }
+}
+
+void tiku_compute_cells_mean_s8(int run, const tiku_compute_cells_t *cells,
+                                const int8_t *from, size_t step, uint32_t count,
+                                int8_t *out)
+{
+    if (run) {
+        tiku_compute_impl_cells_mean_s8(cells, from, step, count, out);
+    } else {
+        tiku_compute_ref_cells_mean_s8(cells, from, step, count, out);
+    }
+}
+
 /** @brief Validate a reduction and its disjoint result before publication. */
 CHECK_INLINE tiku_compute_status_t dot_spans(const void *a, const void *b,
                                               uint32_t n, uintptr_t size,

@@ -48,8 +48,6 @@ tiku_nn_shape_t tiku_nn_conv2d_shape(const tiku_nn_conv2d_t *model);
 tiku_nn_shape_t tiku_nn_pool2d_shape(const tiku_nn_pool2d_t *model);
 /** @brief Return byte-aligned staging, patch and dense scratch bytes; zero is invalid. */
 size_t tiku_nn_conv2d_scratch_size(const tiku_nn_conv2d_t *model);
-/** @brief Return byte-aligned output staging bytes; zero is invalid. */
-size_t tiku_nn_pool2d_scratch_size(const tiku_nn_pool2d_t *model);
 /**
  * @brief Convolve one image; pad samples equal the input zero point.
  * @note Input, model and parameter spans are disjoint from output and scratch.
@@ -97,10 +95,9 @@ tiku_nn_status_t tiku_nn_conv2d_run(const tiku_nn_conv2d_ready_t *ready,
 
 /**
  * @brief Pool one image; an output window with no input samples is invalid.
- * @note Model and input are disjoint from output and scratch; writes cannot overlap.
- * @return Dense status; errors preserve output, but scratch may change.
+ * @note Model and input are disjoint from output.
+ * @return Dense status; errors preserve output.
  */
 tiku_nn_status_t tiku_nn_pool2d_s8(const tiku_nn_pool2d_t *model,
-    const int8_t *input, size_t input_bytes, int8_t *output, size_t output_capacity,
-    void *scratch, size_t scratch_bytes);
+    const int8_t *input, size_t input_bytes, int8_t *output, size_t output_capacity);
 #endif

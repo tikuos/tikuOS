@@ -64,7 +64,8 @@ without scratch.
   a layer and checks each sum as it computes it. Weights of -127 or 127 need
   about 66,000 inputs to come near the limit; a large bias or a positive
   power of two gets there sooner.
-- The model runner of TikuKits does not prepare its layers.
+- TikuKits prepares the layers of a whole model
+  (`tiku_kits_ml_model_prepare()`).
 
 A convolution is prepared the same way, with one constant for each output
 channel: `tiku_nn_conv2d_prepare()`, then `tiku_nn_conv2d_run()`.
@@ -97,8 +98,8 @@ one run of the input, as those of 1 by 1 filters, are read in place.
 
 Sizes, strides, dilation and padding are at most 65,535, and the bytes of an
 image fit a `uint32_t` and a `size_t`. The scratch of `tiku_nn_conv2d_s8()`
-holds the output, one input patch and one row of outputs; pooling scratch
-holds the output. A
+holds the output, one input patch and one row of outputs. Pooling needs no
+scratch. A
 size query returns zero for a window that does not fit its image.
 
 ## Errors
@@ -122,8 +123,8 @@ make -C TikuBench/tests/host/nonkernel nn compute-contract
 
 The host tests hold hand-computed layers and images, 2,000 random layers
 against rational arithmetic on both providers, prepared and not, 6,000
-random convolutions against one that looks up each cell, and faults planted
-in the operators. The `nn` group of the kernel suite runs dense,
+random convolutions and as many poolings against ones that look up each
+cell, and faults planted in the operators. The `nn` group of the kernel suite runs dense,
 convolution and pooling on a board, on the vector provider and in C.
 
 On the TikuComputer-Apollo's Apollo510 at 96 MHz, a dense layer of 256 inputs
@@ -145,5 +146,11 @@ prepared, with a scale for each channel and scratch for a row of windows:
 | 64 of 1 by 1 by 64 | 8 by 8 | 1.00 ms, 23.3 µJ | 26.0 ms, 433 µJ |
 | 32 of 1 by 1 by 16 | 16 by 8 | 0.67 ms, 12.4 µJ | 11.8 ms, 193 µJ |
 
-`tiku_nn_conv2d_s8()` takes 3 to 18% longer than these with Helium. Pooling
-is in C on every chip.
+`tiku_nn_conv2d_s8()` takes 3 to 18% longer than these with Helium. Pooling:
+
+| Window, stride | Image | Helium | C |
+|---|---|---|---|
+| maximum of 2 by 2, 2 | 28 by 28 by 8 | 0.21 ms | 1.44 ms |
+| maximum of 3 by 3, 1 | 16 by 16 by 32 | 0.51 ms | 9.43 ms |
+| average of 2 by 2, 2 | 14 by 14 by 16 | 0.12 ms | 0.85 ms |
+| average of 8 by 8 | 8 by 8 by 64 | 0.044 ms | 0.50 ms |

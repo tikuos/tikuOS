@@ -151,6 +151,9 @@ that has checked its whole tensor. The operator calls
   product.
 - `tiku_compute_runs_copy_s8()` and `tiku_compute_runs_fill_s8()` copy and
   fill runs of bytes at a step, to gather such windows.
+- `tiku_compute_cells_max_s8()` and `tiku_compute_cells_mean_s8()` give the
+  largest value and the mean of each channel over the cells of a window, for
+  several windows in one call.
 
 The MVE provider computes four rows a pass, so the input is read once for
 all of them. For a layer that is not ready it folds the zero point into the
@@ -158,6 +161,10 @@ same accumulators as one more product, and a group that may hold a refused
 row goes through the scalar rows, which find it. Rows of such a layer longer
 than 65,792 elements take the scalar path too, with their products on the
 provider.
+
+A mean divides by a multiplication: the sums of up to 256 cells fit an int16,
+and a 16-bit inverse gives the exact quotient for them. Larger windows take
+the C path.
 
 A load and a product of the vector unit run beside each other when they
 alternate, so the loops are written in that order and compiled without GCC's
@@ -282,9 +289,9 @@ board's 5 V input:
 
 The layer figures are those of `tiku_nn_dense_s8()`, its checks included,
 and of `tiku_nn_dense_run()`. The MVE provider is about 260 bytes of code for
-the signed calls, 2,050 for the layers and 1,000 for the byte calls, of which
-the linker keeps those a program uses. Figures of convolution are in
-`nn/AGENTS.md`.
+the signed calls, 2,050 for the layers, 570 for the windows of a pooling and
+1,000 for the byte calls, of which the linker keeps those a program uses.
+Figures of convolution and pooling are in `nn/AGENTS.md`.
 
 `power compute`, in an image built with `TIKU_AMBIQ_POWER_PROBE_COMPUTE=1`,
 runs these windows: `add` queues a call, `run <ms>` runs each queued call in

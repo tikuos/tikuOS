@@ -78,11 +78,6 @@ size_t tiku_nn_conv2d_scratch_size(const tiku_nn_conv2d_t *m)
     return need > SIZE_MAX ? 0 : (size_t)need;
 }
 
-size_t tiku_nn_pool2d_scratch_size(const tiku_nn_pool2d_t *m)
-{
-    return tiku_nn_shape_size(tiku_nn_pool2d_shape(m));
-}
-
 /** @brief Validate capacities and write/read disjointness before tensor execution. */
 static tiku_nn_status_t buffers(const void *m, size_t mn, uintptr_t ma,
     const int8_t *in, size_t supplied, size_t in_size, int8_t *out, size_t cap,
@@ -325,46 +320,69 @@ tiku_nn_status_t tiku_nn_conv2d_s8(const tiku_nn_conv2d_t *m,
 }
 
 tiku_nn_status_t tiku_nn_pool2d_s8(const tiku_nn_pool2d_t *m,
-    const int8_t *input, size_t input_bytes, int8_t *output, size_t output_capacity,
-    void *scratch, size_t scratch_bytes)
+    const int8_t *input, size_t input_bytes, int8_t *output, size_t output_capacity)
 {
-    tiku_nn_shape_t shape = tiku_nn_pool2d_shape(m);
-    size_t n = tiku_nn_shape_size(shape);
-    uint32_t y,x,c,ky,kx;
-    int8_t *staged = scratch;
+    const tiku_nn_shape_t shape = tiku_nn_pool2d_shape(m);
+    const size_t n = tiku_nn_shape_size(shape);
+    const tiku_nn_window_t *w;
+    size_t channels, line;
+    int32_t down, across, reach;
+    nn_part_t whole = {0, 0};
+    uint32_t y, x, some;
     tiku_nn_status_t rc;
-    if (!n) { return TIKU_NN_ERR_PARAM; }
-    rc = buffers(m,sizeof(*m),_Alignof(tiku_nn_pool2d_t),input,input_bytes,
-        tiku_nn_shape_size(m->input),output,output_capacity,n,scratch,scratch_bytes,n);
+    int run;
+    if (!n || input_bytes != tiku_nn_shape_size(m->input) || output_capacity < n ||
+        !tiku_nn_span(output,n,1)) { return TIKU_NN_ERR_PARAM; }
+    rc = tiku_nn_protect(m,sizeof(*m),_Alignof(tiku_nn_pool2d_t),output,n,output,n);
+    if (!rc) { rc = tiku_nn_protect(input,input_bytes,1,output,n,output,n); }
     if (rc) { return rc; }
-    const tiku_nn_window_t *w = &m->window;
+    w = &m->window;
+    channels = m->input.channels;
+    line = m->input.width * channels;
+    down = (int32_t)w->dilation_h;
+    across = (int32_t)w->dilation_w;
+#define ROWS(y) inside((int32_t)((y) * w->stride_h) - (int32_t)w->pad_top, down, w->height, m->input.height)
+#define CELLS(x) inside((int32_t)((x) * w->stride_w) - (int32_t)w->pad_left, across, w->width, m->input.width)
+    /* Every window has a sample when every row and every column of them has. */
     for (y = 0; y < shape.height; ++y) {
-        for (x = 0; x < shape.width; ++x) {
-            for (c = 0; c < shape.channels; ++c) {
-                int64_t sum = 0, value = -128;
-                uint32_t count = 0;
-                for (ky = 0; ky < w->height; ++ky) {
-                    int64_t iy = (int64_t)y * w->stride_h + (int64_t)ky * w->dilation_h - w->pad_top;
-                    for (kx = 0; kx < w->width; ++kx) {
-                        int64_t ix = (int64_t)x * w->stride_w + (int64_t)kx * w->dilation_w - w->pad_left;
-                        if (iy >= 0 && ix >= 0 && iy < m->input.height && ix < m->input.width) {
-                            int8_t sample = input[((size_t)iy * m->input.width + (size_t)ix) * shape.channels + c];
-                            sum += sample;
-                            if (sample > value) { value = sample; }
-                            ++count;
-                        }
-                    }
-                }
-                if (!count) { return TIKU_NN_ERR_PARAM; }
-                if (m->kind == TIKU_NN_POOL_AVERAGE) {
-                    value = sum >= 0 ? (sum + count/2U)/count : -((-sum + count/2U)/count);
-                }
-                value = value < m->activation_min ? m->activation_min : value;
-                value = value > m->activation_max ? m->activation_max : value;
-                staged[((size_t)y * shape.width + x) * shape.channels + c] = (int8_t)value;
+        const nn_part_t part = ROWS(y);
+        if (part.first == part.end) { return TIKU_NN_ERR_PARAM; }
+    }
+    for (x = 0; x < shape.width; ++x) {
+        const nn_part_t part = CELLS(x);
+        if (part.first == part.end) { return TIKU_NN_ERR_PARAM; }
+    }
+    reach = (int32_t)(w->width - 1U) * across + 1;
+    if ((int32_t)m->input.width >= reach) {
+        whole = inside(-(int32_t)w->pad_left, (int32_t)w->stride_w, shape.width,
+                       m->input.width - (uint32_t)reach + 1U);
+    }
+    run = tiku_compute_rows_begin();
+    for (y = 0; y < shape.height; ++y) {
+        const nn_part_t rows = ROWS(y);
+        const int32_t top = (int32_t)(y * w->stride_h) - (int32_t)w->pad_top;
+        const int8_t *from = input + (size_t)(top + (int32_t)rows.first * down) * line;
+        for (x = 0; x < shape.width; x += some) {
+            /* The windows with all their columns inside go in one call. */
+            const nn_part_t part = CELLS(x);
+            const int32_t left = (int32_t)(x * w->stride_w) - (int32_t)w->pad_left;
+            const tiku_compute_cells_t cells = {
+                .rows = rows.end - rows.first, .cells = part.end - part.first,
+                .down = (size_t)down * line, .across = (size_t)across * channels,
+                .channels = m->input.channels,
+                .min = (int8_t)m->activation_min, .max = (int8_t)m->activation_max
+            };
+            const int8_t *first = from + (size_t)(left + (int32_t)part.first * across) * channels;
+            some = x == whole.first && whole.end != whole.first ? whole.end - x : 1U;
+            if (m->kind == TIKU_NN_POOL_AVERAGE) {
+                tiku_compute_cells_mean_s8(run, &cells, first, w->stride_w * channels, some, output);
+            } else {
+                tiku_compute_cells_max_s8(run, &cells, first, w->stride_w * channels, some, output);
             }
+            output += (size_t)some * channels;
         }
     }
-    memcpy(output,staged,n);
+#undef ROWS
+#undef CELLS
     return TIKU_NN_OK;
 }
