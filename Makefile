@@ -3179,6 +3179,9 @@ SRCS += shell/commands/tiku_shell_cmd_trng.c
 ifeq ($(TIKU_CRYPTO_ENABLE),1)
 SRCS += shell/commands/tiku_shell_cmd_crypto.c
 endif
+ifeq ($(TIKU_KIT_ML_INFERENCE_ENABLE),1)
+SRCS += shell/commands/tiku_shell_cmd_model.c
+endif
 # The mrambench command times the Ambiq boot-ROM MRAM programmer and is
 # compiled on Ambiq only; tiku_shell_config.h drops its table entry
 # elsewhere.
@@ -4241,6 +4244,7 @@ endif
 endif
 
 ifeq ($(TIKU_KIT_ML_INFERENCE_ENABLE),1)
+CFLAGS += -DTIKU_KIT_ML_INFERENCE_ENABLE=1
 SRCS += $(wildcard tikukits/ml/inference/*.c)
 endif
 

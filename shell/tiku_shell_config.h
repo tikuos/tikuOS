@@ -175,6 +175,9 @@
 #ifndef TIKU_SHELL_CMD_CRYPTO
 #define TIKU_SHELL_CMD_CRYPTO  1  /**< crypto  - Hash a file, test, bench */
 #endif
+#ifndef TIKU_SHELL_CMD_MODEL
+#define TIKU_SHELL_CMD_MODEL   1  /**< model   - Run an int8 model of /data */
+#endif
 #ifndef TIKU_SHELL_CMD_USBHS
 /* Auto-on where the build carries the USB-HS device driver; off elsewhere.
  * TIKU_DRV_USBHS_ENABLE is a -D from the Makefile, so this resolves the same
@@ -713,6 +716,12 @@
 #if TIKU_SHELL_CMD_CRYPTO && !(TIKU_CRYPTO_ENABLE + 0)
 #undef  TIKU_SHELL_CMD_CRYPTO
 #define TIKU_SHELL_CMD_CRYPTO 0
+#endif
+
+/* model runs the kit's model files (TIKU_KIT_ML_INFERENCE_ENABLE). */
+#if TIKU_SHELL_CMD_MODEL && !(TIKU_KIT_ML_INFERENCE_ENABLE + 0)
+#undef  TIKU_SHELL_CMD_MODEL
+#define TIKU_SHELL_CMD_MODEL 0
 #endif
 
 /* cryptoprobe drives a crypto engine: Nordic's CRACEN or the FireBeetle 2

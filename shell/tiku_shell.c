@@ -119,6 +119,9 @@
 #if TIKU_SHELL_CMD_CRYPTO
 #include "commands/tiku_shell_cmd_crypto.h"
 #endif
+#if TIKU_SHELL_CMD_MODEL
+#include "commands/tiku_shell_cmd_model.h"
+#endif
 #if TIKU_SHELL_CMD_TRNG
 #include "commands/tiku_shell_cmd_trng.h"
 #include "commands/tiku_shell_cmd_xflash.h"
@@ -587,6 +590,9 @@ static const tiku_shell_cmd_t tiku_shell_commands[] = {
 #endif
 #if TIKU_SHELL_CMD_CRYPTO
     {"crypto",  "Crypto: hash a file | test | bench", tiku_shell_cmd_crypto},
+#endif
+#if TIKU_SHELL_CMD_MODEL
+    {"model",   "Run an int8 model from /data", tiku_shell_cmd_model},
 #endif
 #if TIKU_SHELL_CMD_TRNG
     {"trng",    "Dump hardware TRNG bytes",    tiku_shell_cmd_trng},

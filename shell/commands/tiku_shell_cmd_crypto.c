@@ -21,13 +21,12 @@
 
 #include <shell/tiku_shell_cwd.h>
 #include <shell/tiku_shell_io.h>
+#include "tiku_shell_cmd_time.h"
 #include "tiku_shell_cmd_util.h"
 #include <hal/tiku_crypto_hal.h>
 #include <kernel/cpu/tiku_hang.h>
 #include <kernel/cpu/tiku_watchdog.h>
 #include <kernel/crypto/tiku_crypto.h>
-#include <kernel/timers/tiku_clock.h>
-#include <kernel/timers/tiku_htimer.h>
 #include <kernel/vfs/tiku_vfs.h>
 #include <string.h>
 
@@ -255,26 +254,6 @@ static int right(const op_t *op)
     return 1;
 }
 
-/**
- * @brief Hardware-timer counts since the moments @p tick and @p fine.
- *
- * The timer's count may turn over within one operation.  The tick is coarse
- * but says how many turns there were.
- */
-static uint32_t since(tiku_clock_time_t tick, tiku_htimer_clock_t fine)
-{
-    const uint32_t turn = (uint32_t)(tiku_htimer_clock_t)~0u;
-    uint32_t rough = (uint32_t)((uint64_t)(tiku_clock_time_t)
-                                (tiku_clock_time() - tick) *
-                                TIKU_HTIMER_SECOND / TIKU_CLOCK_SECOND);
-    uint32_t part = (tiku_htimer_clock_t)(TIKU_HTIMER_NOW() - fine);
-
-    if (turn == 0xFFFFFFFFu) {
-        return part;
-    }
-    return part + (rough - part + turn / 2u) / (turn + 1u) * (turn + 1u);
-}
-
 /** @brief Microseconds an @p op takes, in tenths, from a quarter of a second
  *         of them; 0 when it failed. */
 static uint32_t tenths(const op_t *op)
@@ -290,7 +269,7 @@ static uint32_t tenths(const op_t *op)
         n++;
         tiku_watchdog_kick();
         tiku_hang_checkin();
-        total = since(tick, fine);
+        total = tiku_cmd_since(tick, fine);
     } while (total < TIKU_HTIMER_SECOND / 4u);
     return (uint32_t)((uint64_t)total * 10000000u / TIKU_HTIMER_SECOND / n);
 }
