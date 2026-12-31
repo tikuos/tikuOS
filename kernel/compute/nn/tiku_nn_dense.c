@@ -45,17 +45,42 @@ size_t tiku_nn_dense_scratch_size(const tiku_nn_dense_t *model)
     return (size_t)model->outputs;
 }
 
+/** @brief Check a layer's dimensions, zero points and activation bounds. */
+NN_INLINE int shaped(const tiku_nn_dense_t *m)
+{
+    return tiku_nn_span(m, sizeof(*m), _Alignof(tiku_nn_dense_t)) &&
+           m->inputs != 0 && m->outputs != 0 && m->stride >= m->inputs &&
+           (m->quant_count == 1 || m->quant_count == m->outputs) &&
+           m->input_zero_point >= -128 && m->input_zero_point <= 127 &&
+           m->output_zero_point >= -128 && m->output_zero_point <= 127 &&
+           m->activation_min >= -128 && m->activation_max <= 127 &&
+           m->activation_min <= m->activation_max;
+}
+
+/** @brief Describe a layer's rows: prepared, with a constant for each, or with
+ *         the bias and the input offset. */
+NN_INLINE void describe(tiku_compute_layer_s8_t *rows, const tiku_nn_dense_t *m,
+                        const int32_t *constants)
+{
+    rows->weights = m->weights;
+    rows->stride = m->stride;
+    rows->inputs = m->inputs;
+    rows->bias = constants != NULL ? constants : m->bias;
+    rows->input_offset = constants != NULL ? 0 : -m->input_zero_point;
+    rows->multiplier = m->multiplier;
+    rows->shift = m->shift;
+    rows->each = m->quant_count != 1;
+    rows->output_offset = m->output_zero_point;
+    rows->min = m->activation_min;
+    rows->max = m->activation_max;
+    rows->ready = constants != NULL;
+}
+
 tiku_nn_status_t tiku_nn_dense_check(const tiku_nn_dense_t *m,
     const int8_t *input, int8_t *output, void *scratch, size_t scratch_bytes)
 {
     tiku_nn_status_t status;
-    if (!tiku_nn_span(m, sizeof(*m), _Alignof(tiku_nn_dense_t)) ||
-        m->inputs == 0 || m->outputs == 0 || m->stride < m->inputs ||
-        (m->quant_count != 1 && m->quant_count != m->outputs) ||
-        m->input_zero_point < -128 || m->input_zero_point > 127 ||
-        m->output_zero_point < -128 || m->output_zero_point > 127 ||
-        m->activation_min < -128 || m->activation_max > 127 ||
-        m->activation_min > m->activation_max) {
+    if (!shaped(m)) {
         return TIKU_NN_ERR_PARAM;
     }
     if (scratch == NULL || (uint64_t)scratch_bytes < m->outputs) {
@@ -90,18 +115,103 @@ tiku_nn_status_t tiku_nn_dense_s8(const tiku_nn_dense_t *m,
     if (status != TIKU_NN_OK) {
         return status;
     }
-    layer = (tiku_compute_layer_s8_t){
-        .weights = m->weights, .stride = m->stride, .inputs = m->inputs,
-        .bias = m->bias, .input_offset = -m->input_zero_point,
-        .multiplier = m->multiplier, .shift = m->shift,
-        .each = m->quant_count != 1, .output_offset = m->output_zero_point,
-        .min = m->activation_min, .max = m->activation_max
-    };
+    describe(&layer, m, NULL);
     done = tiku_compute_layer_s8(tiku_compute_rows_begin(), &layer, input, staged,
                                  0, m->outputs);
     if (done != m->outputs) {
         return refused(m, done);
     }
     memcpy(output, staged, m->outputs);
+    return TIKU_NN_OK;
+}
+
+/**
+ * @brief Check row @p r for every input and give its constant, the sum for an
+ *        input of zeros.
+ */
+static tiku_nn_status_t prepare_row(int run, const tiku_nn_dense_t *m, uint32_t r,
+                                    int32_t *constant)
+{
+    const int8_t *weights = m->weights + (size_t)r * m->stride;
+    const uint32_t q = m->quant_count == 1 ? 0 : r;
+    const int32_t high = tiku_compute_layer_largest(m->multiplier[q], m->shift[q]);
+    const int64_t bias = m->bias != NULL ? m->bias[r] : 0;
+    /* How far an input lies above and below its zero point, at most. */
+    const int32_t above = INT8_MAX - m->input_zero_point;
+    const int32_t below = m->input_zero_point - INT8_MIN;
+    int64_t sum, positive, negative;
+    uint64_t magnitude;
+    int8_t least;
+    sum = tiku_compute_row_extent_s8(run, weights, m->inputs, &magnitude, &least);
+    if (high < 0 || least == INT8_MIN) {
+        return TIKU_NN_ERR_PARAM;
+    }
+    positive = ((int64_t)magnitude + sum) / 2;
+    negative = (int64_t)magnitude - positive;
+    if (bias + positive * above + negative * below > high ||
+        bias - positive * below - negative * above < -(int64_t)high - 1) {
+        return TIKU_NN_ERR_RANGE;
+    }
+    *constant = (int32_t)(bias - m->input_zero_point * sum);
+    return TIKU_NN_OK;
+}
+
+tiku_nn_status_t tiku_nn_dense_prepare(tiku_nn_dense_ready_t *ready,
+    const tiku_nn_dense_t *m, int32_t *constants, size_t count)
+{
+    const uint64_t bytes = (uint64_t)count * sizeof(*constants);
+    tiku_nn_status_t status;
+    uint32_t r;
+    int run;
+    if (!shaped(m) || (uint64_t)count < m->outputs ||
+        !tiku_nn_span(constants, bytes, _Alignof(int32_t)) ||
+        !tiku_nn_span(ready, sizeof(*ready), _Alignof(tiku_nn_dense_ready_t))) {
+        return TIKU_NN_ERR_PARAM;
+    }
+    if (tiku_nn_overlap(constants, (size_t)bytes, ready, sizeof(*ready))) {
+        return TIKU_NN_ERR_OVERLAP;
+    }
+    status = tiku_nn_protect(m, sizeof(*m), _Alignof(tiku_nn_dense_t), constants,
+                             (size_t)bytes, ready, sizeof(*ready));
+    if (status == TIKU_NN_OK) {
+        status = tiku_nn_protect_rows(m, constants, (size_t)bytes, ready,
+                                      sizeof(*ready));
+    }
+    run = tiku_compute_rows_begin();
+    for (r = 0; status == TIKU_NN_OK && r < m->outputs; ++r) {
+        status = prepare_row(run, m, r, &constants[r]);
+    }
+    if (status == TIKU_NN_OK) {
+        describe(&ready->rows, m, constants);
+        ready->outputs = m->outputs;
+    }
+    return status;
+}
+
+tiku_nn_status_t tiku_nn_dense_run(const tiku_nn_dense_ready_t *ready,
+                                   const int8_t *input, int8_t *output)
+{
+    const tiku_compute_layer_s8_t *rows;
+    size_t n, scales;
+    if (!tiku_nn_span(ready, sizeof(*ready), _Alignof(tiku_nn_dense_ready_t))) {
+        return TIKU_NN_ERR_PARAM;
+    }
+    rows = &ready->rows;
+    n = ready->outputs;
+    scales = rows->each ? n : 1U;
+    if (!tiku_nn_span(output, n, 1) || !tiku_nn_span(input, rows->inputs, 1)) {
+        return TIKU_NN_ERR_PARAM;
+    }
+    if (tiku_nn_overlap(input, rows->inputs, output, n) ||
+        tiku_nn_overlap(ready, sizeof(*ready), output, n) ||
+        tiku_nn_overlap(rows->weights, (n - 1U) * rows->stride + rows->inputs,
+                        output, n) ||
+        tiku_nn_overlap(rows->bias, n * sizeof(int32_t), output, n) ||
+        tiku_nn_overlap(rows->multiplier, scales * sizeof(int32_t), output, n) ||
+        tiku_nn_overlap(rows->shift, scales, output, n)) {
+        return TIKU_NN_ERR_OVERLAP;
+    }
+    (void)tiku_compute_layer_s8(tiku_compute_rows_begin(), rows, input, output, 0,
+                                ready->outputs);
     return TIKU_NN_OK;
 }

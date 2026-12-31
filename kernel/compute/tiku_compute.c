@@ -57,16 +57,11 @@ int64_t tiku_compute_row_dot_s8(int run, const int8_t *a, const int8_t *b,
     return dot_s8(a, b, n, TIKU_COMPUTE_DOT_S8, run);
 }
 
-/** @brief The sum of a row's weights; @p least takes a smaller one. */
-static inline int64_t extent(const int8_t *row, uint32_t n, int8_t *least)
+int64_t tiku_compute_row_extent_s8(int run, const int8_t *w, uint32_t n,
+                                   uint64_t *magnitude, int8_t *least)
 {
-    int64_t sum = 0;
-    uint32_t i;
-    for (i = 0; i < n; ++i) {
-        sum += row[i];
-        *least = row[i] < *least ? row[i] : *least;
-    }
-    return sum;
+    return run ? tiku_compute_impl_extent_s8(w, n, magnitude, least) :
+                 tiku_compute_ref_extent_s8(w, n, magnitude, least);
 }
 
 int32_t tiku_compute_layer_largest(int32_t multiplier, int8_t shift)
@@ -91,9 +86,13 @@ uint32_t tiku_compute_layer_rows(int run, const tiku_compute_layer_s8_t *layer,
         int8_t least = INT8_MAX;
         int64_t sum = layer->bias != NULL ? layer->bias[r] : 0;
 
-        if (run && TIKU_COMPUTE_NATIVE != TIKU_COMPUTE_PROVIDER_REFERENCE) {
+        if (layer->ready) {
+            sum += dot_s8(w, x, n, TIKU_COMPUTE_DOT_S8, run);
+        } else if (run && TIKU_COMPUTE_NATIVE != TIKU_COMPUTE_PROVIDER_REFERENCE) {
+            uint64_t magnitude;
             sum += tiku_compute_impl_dot_s8(w, x, n, TIKU_COMPUTE_DOT_S8) +
-                   layer->input_offset * extent(w, n, &least);
+                   layer->input_offset *
+                   tiku_compute_impl_extent_s8(w, n, &magnitude, &least);
         } else {
             tiku_compute_note(TIKU_COMPUTE_DOT_S8, 0, n);
             sum += tiku_compute_ref_row_s8(w, x, layer->input_offset, n, &least);

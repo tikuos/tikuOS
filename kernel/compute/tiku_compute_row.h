@@ -29,6 +29,15 @@ int tiku_compute_rows_begin(void);
 int64_t tiku_compute_row_dot_s8(int run, const int8_t *a, const int8_t *b,
                                 uint32_t n);
 
+/**
+ * @brief The sum of a row of weights.
+ * @param run        From tiku_compute_rows_begin().
+ * @param magnitude  Set to the sum of the weights without their signs.
+ * @param least      Set to the smallest weight, 127 for an empty row.
+ */
+int64_t tiku_compute_row_extent_s8(int run, const int8_t *w, uint32_t n,
+                                   uint64_t *magnitude, int8_t *least);
+
 /** @brief The rows of a fully connected int8 layer. */
 typedef struct {
     const int8_t *weights;      /**< one row for each output */
@@ -42,6 +51,9 @@ typedef struct {
     int32_t output_offset;      /**< -128 to 127, added after scaling */
     int32_t min;                /**< the outputs' bounds, inside int8 */
     int32_t max;
+    int ready;                  /**< 1: the bias holds the offset's part,
+                                 *   input_offset is 0 and inputs is not; no
+                                 *   row can be refused */
 } tiku_compute_layer_s8_t;
 
 /**
@@ -53,7 +65,9 @@ typedef struct {
  * @return @p end, or the first row that has a weight of -128, a multiplier below
  *         0, a shift outside -31 to 30, or a sum that, shifted left too, does not
  *         fit an int32_t.  Outputs from that row on hold any value.
- * @note The caller has checked every span, and the other fields' ranges.
+ * @note The caller has checked every span, and the other fields' ranges.  For a
+ *       ready layer it has also checked the weights and the scales, and that no
+ *       x makes a sum that does not fit; its rows are not checked again.
  */
 uint32_t tiku_compute_layer_s8(int run, const tiku_compute_layer_s8_t *layer,
                                const int8_t *x, int8_t *out, uint32_t r,

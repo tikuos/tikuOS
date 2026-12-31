@@ -56,6 +56,32 @@ int64_t tiku_compute_ref_row_s8(const int8_t *w, const int8_t *x,
     return sum;
 }
 
+int64_t tiku_compute_ref_extent_s8(const int8_t *w, uint32_t n,
+                                   uint64_t *magnitude, int8_t *least)
+{
+    int64_t sum = 0;
+    int64_t size = 0;
+    int8_t low = INT8_MAX;
+    while (n != 0) {
+        /* 32-bit sums for a block, wide ones between blocks. */
+        uint32_t left = n < 65536U ? n : 65536U;
+        int32_t some = 0;
+        int32_t all = 0;
+        n -= left;
+        for (; left != 0; --left) {
+            const int8_t v = *w++;
+            some += v;
+            all += v < 0 ? -v : v;
+            low = v < low ? v : low;
+        }
+        sum += some;
+        size += all;
+    }
+    *magnitude = (uint64_t)size;
+    *least = low;
+    return sum;
+}
+
 int32_t tiku_compute_ref_scale(int32_t value, int32_t multiplier, int8_t shift)
 {
     int64_t wide = value;

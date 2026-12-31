@@ -13,7 +13,7 @@ tiku_nn_check.h    span and overlap checks, for operators and model runners
 
 The operators come with the compute service (`sources.mk`) and need no
 TikuKits checkout. They allocate nothing and keep no state: the caller owns
-the weights, the input, the output and the scratch. No vendor library is
+the weights, the input, the output, the scratch and a prepared layer. No vendor library is
 called from here; TikuKits has adapters for two of them. TikuKits also has
 the chain, the model runner and the model importer, and calls these
 operators by names of its own (`tiku_kits_ml_dense_s8()` and the rest).
@@ -36,6 +36,35 @@ added and the result bounded by the activation interval.
 `tiku_nn_dense_scratch_size()` is one byte for each output.
 `tiku_nn_dense_check()` makes the checks the layer starts with, for a caller
 that computes rows itself.
+
+## A prepared layer
+
+A layer that runs more than a few times is prepared once, when its model
+loads:
+
+```c
+static int32_t constants[OUTPUTS];
+static tiku_nn_dense_ready_t ready;
+if (tiku_nn_dense_prepare(&ready, &model, constants, OUTPUTS) == TIKU_NN_OK) {
+    status = tiku_nn_dense_run(&ready, input, output);
+}
+```
+
+`tiku_nn_dense_prepare()` checks every weight and scale, and that no input
+can make a sum that does not fit an int32. It folds the input zero point into
+one constant for each output. `tiku_nn_dense_run()` then checks its pointers
+and writes the outputs in place: the same bytes as `tiku_nn_dense_s8()`,
+without scratch.
+
+- The prepared layer points at the weights, the scales and the constants.
+  They must not change while it is in use; `tiku_nn_dense_run()` does not
+  look for a change.
+- `TIKU_NN_ERR_RANGE` from `tiku_nn_dense_prepare()` means that some input
+  could overflow a sum, not that yours does. `tiku_nn_dense_s8()` takes such
+  a layer and checks each sum as it computes it. Weights of -127 or 127 need
+  about 66,000 inputs to come near the limit; a large bias or a positive
+  power of two gets there sooner.
+- The model runner of TikuKits does not prepare its layers.
 
 ## Convolution and pooling
 
@@ -60,7 +89,7 @@ size query returns zero for a window that does not fit its image.
 | Status | For |
 |---|---|
 | `TIKU_NN_ERR_PARAM` | a null or unaligned pointer, a dimension, a scale or a zero point out of range, a weight of -128 |
-| `TIKU_NN_ERR_RANGE` | a sum that does not fit an int32 |
+| `TIKU_NN_ERR_RANGE` | a sum that does not fit an int32; from `tiku_nn_dense_prepare()`, one that some input could make |
 | `TIKU_NN_ERR_OVERLAP` | output or scratch over each other or over anything the operator reads |
 | `TIKU_NN_ERR_SCRATCH` | scratch null or too short |
 
@@ -75,11 +104,17 @@ make -C TikuBench/tests/host/nonkernel nn compute-contract
 ```
 
 The host tests hold hand-computed layers and images, 2,000 random layers
-against rational arithmetic on both providers, and faults planted in the
-operators. The `nn` group of the kernel suite runs dense, convolution and
-pooling on a board, on the vector provider and in C.
+against rational arithmetic on both providers, prepared and not, and faults
+planted in the operators. The `nn` group of the kernel suite runs dense,
+convolution and pooling on a board, on the vector provider and in C.
 
-On the TikuComputer-Apollo's Apollo510 at 96 MHz a dense layer of 256 inputs
-and 64 outputs takes 89 µs and 2.14 µJ with Helium and 2,454 µs and 42.4 µJ
-in C, checks included. Convolution copies each window into scratch and runs
-it as a dense layer.
+On the TikuComputer-Apollo's Apollo510 at 96 MHz, a dense layer of 256 inputs
+and 64 outputs:
+
+| | Helium | C |
+|---|---|---|
+| `tiku_nn_dense_s8()` | 78.8 µs, 1.96 µJ | 2,613 µs, 45.1 µJ |
+| `tiku_nn_dense_run()` | 41.9 µs, 1.15 µJ | 1,405 µs, 27.2 µJ |
+
+Preparing it takes 204 µs with Helium, which six runs save. Convolution
+copies each window into scratch and runs it as a dense layer.

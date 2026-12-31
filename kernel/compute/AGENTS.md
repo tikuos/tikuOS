@@ -141,16 +141,28 @@ that has checked its whole tensor. The operator calls
   row it cannot compute: a weight of -128, a scale out of range, or a sum
   that does not fit an int32. `tiku_nn_dense_s8()` is this call between
   its checks and its publication.
+- A layer marked `ready` has its zero point folded into the bias and its
+  values checked beforehand. No row of it is refused.
+  `tiku_nn_dense_prepare()` makes one.
+- `tiku_compute_row_extent_s8()` gives what that check needs of a row: the
+  sum of its weights, the sum of their magnitudes, and the smallest.
 
 The MVE provider computes four rows a pass, so the input is read once for
-all of them, and it folds the zero point into the same accumulators as one
-more product. A group that may hold a refused row goes through the scalar
-rows, which find it. Rows longer than 65,792 elements take the scalar
-path too, with their products on the provider.
+all of them. For a layer that is not ready it folds the zero point into the
+same accumulators as one more product, and a group that may hold a refused
+row goes through the scalar rows, which find it. Rows of such a layer longer
+than 65,792 elements take the scalar path too, with their products on the
+provider.
+
+A load and a product of the vector unit run beside each other when they
+alternate, so the loops are written in that order and compiled without GCC's
+scheduling. A step of 16 inputs for four ready rows takes 10 cycles; in the
+order GCC chose it took 16. Loops are aligned to 8 bytes, without which the
+place of a loop in the image changed that by a cycle.
 
 At 96 MHz on the Apollo510 a row of 256 elements takes 113 cycles as a dot
-product and 130 as part of a layer; the checks of `tiku_compute_dot_s8()`
-take about 90. The MVE provider is faster than reference C from 3 elements
+product, 117 as part of a layer and 62 as part of a ready one; the checks of
+`tiku_compute_dot_s8()` take about 90. The MVE provider is faster than reference C from 3 elements
 when the vector unit is on and from 22 when it has to wake, so the service
 has no length below which it uses C.
 
@@ -251,8 +263,10 @@ board's 5 V input:
 | int8 dot, 16,384 elements | 45.1 µs, 1.49 µJ | 1,197 µs, 23.8 µJ |
 | int8 dot, 256 elements | 2.32 µs, 0.054 µJ | 20.1 µs, 0.40 µJ |
 | int8 matrix, 64 rows of 256 | 77.5 µs, 2.15 µJ | 1,222 µs, 24.0 µJ |
-| int8 layer, 256 inputs to 64 outputs | 89.0 µs, 2.13 µJ | 2,453 µs, 42.1 µJ |
-| int8 layer, 32 inputs to 16 outputs | 14.1 µs, 0.28 µJ | 191 µs, 2.87 µJ |
+| int8 layer, 256 inputs to 64 outputs | 78.8 µs, 1.96 µJ | 2,613 µs, 45.1 µJ |
+| the same, prepared | 41.9 µs, 1.15 µJ | 1,405 µs, 27.2 µJ |
+| int8 layer, 32 inputs to 16 outputs | 12.8 µs, 0.25 µJ | 166 µs, 2.59 µJ |
+| the same, prepared | 6.57 µs, 0.14 µJ | 121 µs, 1.92 µJ |
 | int16 dot, 8,192 elements | 45.0 µs, 1.53 µJ | 685 µs, 12.7 µJ |
 | int32 add, 4,096 elements | 76.9 µs, 2.28 µJ | 826 µs, 14.9 µJ |
 | byte add, 16,384 elements | 77.0 µs, 2.17 µJ | 1,880 µs, 31.9 µJ |
@@ -261,8 +275,9 @@ board's 5 V input:
 | byte lookup, 16,384 elements | 173 µs, 4.07 µJ | 1,368 µs, 26.7 µJ |
 | byte sum, 16,384 elements | 23.9 µs, 0.77 µJ | 1,368 µs, 23.1 µJ |
 
-The layer figures are those of `tiku_nn_dense_s8()`, its checks included. The MVE provider is about 250 bytes of code for the signed calls,
-900 for the layer and 960 for the byte calls, of which the linker keeps those a program uses. `power compute`, in an image built
-with `TIKU_AMBIQ_POWER_PROBE_COMPUTE=1`, runs these windows: `add` queues a
+The layer figures are those of `tiku_nn_dense_s8()`, its checks included,
+and of `tiku_nn_dense_run()`. The MVE provider is about 260 bytes of code for
+the signed calls, 1,520 for the layers and 1,000 for the byte calls, of which
+the linker keeps those a program uses. `power compute`, in an image built with `TIKU_AMBIQ_POWER_PROBE_COMPUTE=1`, runs these windows: `add` queues a
 call, `run <ms>` runs each queued call in both modes after 5 s asleep, and
 `show` prints passes, time and cycles.

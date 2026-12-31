@@ -64,9 +64,50 @@ int64_t tiku_compute_impl_dot_s8(const int8_t *a, const int8_t *b, uint32_t n,
     return sum + dot_s8_block(a, b, n);
 }
 
+/** @brief The most weights whose sum an int32 holds, in whole vectors. */
+#define EXTENT_BLOCK 16777216U
+
+int64_t tiku_compute_impl_extent_s8(const int8_t *w, uint32_t n,
+                                    uint64_t *magnitude, int8_t *least)
+{
+    int8x16_t low = vdupq_n_s8(INT8_MAX);
+    int64_t sum = 0;
+    uint64_t size = 0;
+
+    while (n != 0U) {
+        const uint32_t block = n < EXTENT_BLOCK ? n : EXTENT_BLOCK;
+        int32_t some = 0;
+        uint32_t all = 0;
+        int32_t left;
+
+        for (left = (int32_t)block; left > 0; left -= 16) {
+            mve_pred16_t p = vctp8q((uint32_t)left);
+            int8x16_t v = vldrbq_z_s8(w, p);
+            w += 16;
+            some = vaddvaq_p_s8(some, v, p);
+            low = vminq_m_s8(low, low, v, p);
+            /* The magnitude of -128 is 128 as an unsigned byte. */
+            all = vaddvaq_p_u8(all, vreinterpretq_u8_s8(vabsq_s8(v)), p);
+        }
+        n -= block;
+        sum += some;
+        size += all;
+    }
+    *magnitude = size;
+    *least = vminvq_s8(INT8_MAX, low);
+    return sum;
+}
+
 /** @brief The most products of a weight and an input less its zero point, up to
  *         32,640 each, that an int32 accumulator holds, in whole vectors. */
 #define ROW_S8_BLOCK 65792U
+
+/** @brief Four sums as the lanes of a vector. */
+static inline int32x4_t lanes(int32_t a, int32_t b, int32_t c, int32_t d)
+{
+    return vcreateq_s32((uint32_t)a | (uint64_t)(uint32_t)b << 32,
+                        (uint32_t)c | (uint64_t)(uint32_t)d << 32);
+}
 
 /**
  * @brief The sums of w[i] * (x[i] + first + second) of @p rows rows, 1 or 4, of
@@ -84,7 +125,6 @@ row_sums(const int8_t *const w[4], uint32_t rows, const int8_t *x, int8_t first,
     const int8_t *a = w[0], *b = w[1], *c = w[2], *d = w[3];
     const int8x16_t one = vdupq_n_s8(first), two = vdupq_n_s8(second);
     int8x16_t low = vdupq_n_s8(INT8_MAX);
-    int32x4_t sums = vdupq_n_s32(0);
     int32_t sum_a = 0, sum_b = 0, sum_c = 0, sum_d = 0;
     int32_t left;
 
@@ -92,11 +132,11 @@ row_sums(const int8_t *const w[4], uint32_t rows, const int8_t *x, int8_t first,
     int8x16_t v = vldrbq_z_s8(row, p);                                  \
     row += 16;                                                          \
     sum = vmladavaq_p_s8(sum, v, in, p);                                \
+    low = vminq_m_s8(low, low, v, p);                                   \
     sum = vmladavaq_p_s8(sum, v, one, p);                               \
     if (parts > 1) {                                                    \
         sum = vmladavaq_p_s8(sum, v, two, p);                           \
     }                                                                   \
-    low = vminq_m_s8(low, low, v, p);                                   \
 } while (0)
     for (left = (int32_t)n; left > 0; left -= 16) {
         mve_pred16_t p = vctp8q((uint32_t)left);
@@ -110,14 +150,8 @@ row_sums(const int8_t *const w[4], uint32_t rows, const int8_t *x, int8_t first,
         }
     }
 #undef ROW
-    sums = vsetq_lane_s32(sum_a, sums, 0);
-    if (rows == 4U) {
-        sums = vsetq_lane_s32(sum_b, sums, 1);
-        sums = vsetq_lane_s32(sum_c, sums, 2);
-        sums = vsetq_lane_s32(sum_d, sums, 3);
-    }
     *least = vminvq_s8(INT8_MAX, low);
-    return sums;
+    return lanes(sum_a, sum_b, sum_c, sum_d);
 }
 
 /** @brief Four values scaled: @p left is a shift of 0 or more, @p right one of
@@ -129,6 +163,76 @@ static inline int32x4_t scale(int32x4_t v, int32x4_t multiplier,
     v = vqrdmulhq_s32(vshlq_s32(v, left), multiplier);
     v = vqaddq_s32(v, vshrq_n_s32(vandq_s32(v, right), 31));
     return vrshlq_s32(v, right);
+}
+
+/** @brief The sums of w[i] * x[i] of four rows, a lane each, modulo 2^32;
+ *         @p n is not 0. */
+static inline __attribute__((always_inline)) int32x4_t
+row_products(const int8_t *a, const int8_t *b, const int8_t *c, const int8_t *d,
+             const int8_t *x, uint32_t n)
+{
+    int32_t sum_a = 0, sum_b = 0, sum_c = 0, sum_d = 0;
+    int32_t left = (int32_t)n;
+
+    do {
+        mve_pred16_t p = vctp8q((uint32_t)left);
+        int8x16_t in = vldrbq_z_s8(x, p);
+        x += 16;
+        sum_a = vmladavaq_p_s8(sum_a, vldrbq_z_s8(a, p), in, p);
+        a += 16;
+        sum_b = vmladavaq_p_s8(sum_b, vldrbq_z_s8(b, p), in, p);
+        b += 16;
+        sum_c = vmladavaq_p_s8(sum_c, vldrbq_z_s8(c, p), in, p);
+        c += 16;
+        sum_d = vmladavaq_p_s8(sum_d, vldrbq_z_s8(d, p), in, p);
+        d += 16;
+        left -= 16;
+    } while (left > 0);
+    return lanes(sum_a, sum_b, sum_c, sum_d);
+}
+
+/** @brief The rows of a ready layer, four a pass; the last pass repeats its
+ *         first row to fill itself. */
+static void ready_rows(const tiku_compute_layer_s8_t *layer, const int8_t *x,
+                       int8_t *out, uint32_t r, uint32_t end)
+{
+    const uint32_t n = layer->inputs;
+    const size_t stride = layer->stride;
+    const int each = layer->each;
+    const int8_t *w = layer->weights + r * stride;
+    const int32_t *bias = layer->bias + r;
+    const int32_t *multipliers = layer->multiplier + r;
+    const int8_t *shifts = layer->shift + r;
+    const int32_t offset = layer->output_offset;
+    const int32x4_t low = vdupq_n_s32(layer->min), high = vdupq_n_s32(layer->max);
+    const int32x4_t zero = vdupq_n_s32(0);
+    int32x4_t multiplier = vdupq_n_s32(layer->multiplier[0]);
+    int32x4_t shift = vdupq_n_s32(layer->shift[0]);
+    int32_t left;
+
+    tiku_compute_note(TIKU_COMPUTE_DOT_S8, (end - r) * n, 0);
+    out += r;
+    for (left = (int32_t)(end - r); left > 0; left -= 4) {
+        const mve_pred16_t p = vctp32q((uint32_t)left);
+        const int8_t *b = left > 1 ? w + stride : w;
+        const int8_t *c = left > 2 ? b + stride : w;
+        const int8_t *d = left > 3 ? c + stride : w;
+        int32x4_t v = vaddq_s32(row_products(w, b, c, d, x, n),
+                                vldrwq_z_s32(bias, p));
+
+        if (each) {
+            multiplier = vldrwq_z_s32(multipliers, p);
+            shift = vldrbq_z_s32(shifts, p);
+            multipliers += 4;
+            shifts += 4;
+        }
+        v = scale(v, multiplier, vmaxq_s32(shift, zero), vminq_s32(shift, zero));
+        v = vminq_s32(vmaxq_s32(vqaddq_n_s32(v, offset), low), high);
+        vstrbq_p_s32(out, v, p);
+        out += 4;
+        bias += 4;
+        w = d + stride;
+    }
 }
 
 /* Four rows a pass, which reads the input once for all of them; the last rows
@@ -148,6 +252,10 @@ uint32_t tiku_compute_impl_layer_s8(const tiku_compute_layer_s8_t *layer,
     int32x4_t multiplier = vdupq_n_s32(layer->multiplier[0]);
     int32x4_t shift = vdupq_n_s32(layer->shift[0]);
 
+    if (layer->ready) {
+        ready_rows(layer, x, out, r, end);
+        return end;
+    }
     if (n > ROW_S8_BLOCK || (!layer->each && tiku_compute_layer_largest(
                                  layer->multiplier[0], layer->shift[0]) < 0)) {
         return tiku_compute_layer_rows(1, layer, x, out, r, end);

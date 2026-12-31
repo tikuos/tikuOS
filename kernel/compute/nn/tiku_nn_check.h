@@ -31,7 +31,7 @@ NN_INLINE int tiku_nn_overlap(const void *a, size_t an, const void *b, size_t bn
 }
 
 /** @brief Protect a readable span from the two validated write spans. */
-static inline tiku_nn_status_t tiku_nn_protect(const void *p, uint64_t n,
+NN_INLINE tiku_nn_status_t tiku_nn_protect(const void *p, uint64_t n,
     uintptr_t align, void *out, size_t on, void *work, size_t wn)
 {
     if (!tiku_nn_span(p,n,align)) { return TIKU_NN_ERR_PARAM; }
@@ -42,7 +42,7 @@ static inline tiku_nn_status_t tiku_nn_protect(const void *p, uint64_t n,
 }
 
 /** @brief Protect dense parameters after shape validation. */
-static inline tiku_nn_status_t tiku_nn_protect_rows(const tiku_nn_dense_t *m,
+NN_INLINE tiku_nn_status_t tiku_nn_protect_rows(const tiku_nn_dense_t *m,
     void *out, size_t on, void *work, size_t wn)
 {
     tiku_nn_status_t rc;

@@ -11,6 +11,7 @@
  */
 #ifndef TIKU_NN_DENSE_H_
 #define TIKU_NN_DENSE_H_
+#include <kernel/compute/tiku_compute_row.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -59,4 +60,32 @@ tiku_nn_status_t tiku_nn_dense_check(const tiku_nn_dense_t *model,
 tiku_nn_status_t tiku_nn_dense_s8(
     const tiku_nn_dense_t *model, const int8_t *input, int8_t *output,
     void *scratch, size_t scratch_bytes);
+
+/** @brief A dense layer whose values are checked, for tiku_nn_dense_run(). */
+typedef struct {
+    tiku_compute_layer_s8_t rows;
+    uint32_t outputs;
+} tiku_nn_dense_ready_t;
+
+/**
+ * @brief Check a dense layer's values once and fold its input zero point into
+ *        one constant for each output.
+ * @param ready      Set on success; it points at the model's weights and scales
+ *                   and at @p constants, which must not change while it is used.
+ * @param constants  One int32_t for each output.
+ * @param count      Elements in @p constants.
+ * @return TIKU_NN_ERR_RANGE when some input could make a sum that does not fit an
+ *         int32_t: tiku_nn_dense_s8() takes such a layer and checks each sum.
+ */
+tiku_nn_status_t tiku_nn_dense_prepare(tiku_nn_dense_ready_t *ready,
+    const tiku_nn_dense_t *model, int32_t *constants, size_t count);
+
+/**
+ * @brief Evaluate a prepared layer: the outputs of tiku_nn_dense_s8(), without
+ *        scratch.
+ * @return TIKU_NN_ERR_PARAM for a null pointer, TIKU_NN_ERR_OVERLAP for an
+ *         output over the input or anything the layer reads; it is unchanged.
+ */
+tiku_nn_status_t tiku_nn_dense_run(const tiku_nn_dense_ready_t *ready,
+                                   const int8_t *input, int8_t *output);
 #endif

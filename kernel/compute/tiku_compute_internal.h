@@ -25,6 +25,9 @@ void tiku_compute_ref_add_s32(const int32_t *a, const int32_t *b,
 /** @brief The sum of w[i] * (x[i] + offset); @p least takes a smaller weight. */
 int64_t tiku_compute_ref_row_s8(const int8_t *w, const int8_t *x,
                                 int32_t offset, uint32_t n, int8_t *least);
+/** @brief tiku_compute_row_extent_s8() in C. */
+int64_t tiku_compute_ref_extent_s8(const int8_t *w, uint32_t n,
+                                   uint64_t *magnitude, int8_t *least);
 /** @brief @p value by a multiplier and a shift, rounded as a layer's output. */
 int32_t tiku_compute_ref_scale(int32_t value, int32_t multiplier, int8_t shift);
 /** @brief tiku_compute_layer_s8() one row at a time. */
@@ -78,6 +81,8 @@ void tiku_compute_impl_affine_u8(const uint8_t *x, uint8_t scale, uint8_t offset
                                  uint8_t *dst, uint32_t n);
 void tiku_compute_impl_lut_u8(const uint8_t *x, const uint8_t *table,
                               uint8_t *dst, uint32_t n);
+int64_t tiku_compute_impl_extent_s8(const int8_t *w, uint32_t n,
+                                    uint64_t *magnitude, int8_t *least);
 uint32_t tiku_compute_impl_layer_s8(const tiku_compute_layer_s8_t *layer,
                                     const int8_t *x, int8_t *out, uint32_t r,
                                     uint32_t end);
@@ -88,6 +93,7 @@ uint64_t tiku_compute_impl_dot_u8(const uint8_t *x, const uint8_t *y, uint32_t n
 /* The ESP32-P4's provider has the signed calls only. */
 #define tiku_compute_impl_begin() ((void)0)
 #define TIKU_COMPUTE_NATIVE_HELIUM TIKU_COMPUTE_PROVIDER_REFERENCE
+#define tiku_compute_impl_extent_s8    tiku_compute_ref_extent_s8
 #define tiku_compute_impl_add_u8       tiku_compute_ref_add_u8
 #define tiku_compute_impl_mul_u8       tiku_compute_ref_mul_u8
 #define tiku_compute_impl_scale_add_u8 tiku_compute_ref_scale_add_u8

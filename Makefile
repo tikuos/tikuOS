@@ -2782,8 +2782,10 @@ include kernel/compute/sources.mk
 SRCS += $(TIKU_COMPUTE_SRCS)
 CFLAGS += $(TIKU_COMPUTE_FLAGS)
 # The Helium loops: GCC forms tail-predicated hardware loops at -O2, and with
-# ivopts off it steps the pointers in the loads.
-$(BUILD_DIR)/arch/common/compute/%.o: CFLAGS += -O2 -fno-ivopts
+# ivopts off it steps the pointers in the loads.  Without its scheduling the
+# instructions keep the source's order, where a load runs beside a product.
+$(BUILD_DIR)/arch/common/compute/%.o: CFLAGS += -O2 -fno-ivopts \
+    -fno-schedule-insns -fno-schedule-insns2 -falign-loops=8
 endif
 SRCS += kernel/cpu/tiku_common.c
 SRCS += kernel/cpu/tiku_watchdog.c
