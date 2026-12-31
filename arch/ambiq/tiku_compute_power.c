@@ -7,7 +7,8 @@
  *
  * tiku_compute_power.c - timed windows of the compute service, for a meter.
  *
- * Windows are timed on the STIMER.
+ * Windows are timed on the STIMER: the cycle counter's debug domain draws about
+ * 0.5 mA at the board's input while it is on.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -15,7 +16,6 @@
 #include "tiku_compute_power.h"
 #include "tiku_power_ambiq.h"        /* STIMER timebase                      */
 #include "tiku_timer_arch.h"         /* and its rate                         */
-#include "tiku_cpu_freq_boot_arch.h" /* tiku_ambiq_cycles()                  */
 #include <kernel/compute/tiku_compute_blend.h>
 #include <kernel/compute/tiku_compute_dot.h>
 #include <kernel/compute/tiku_compute_matrix.h>
@@ -191,12 +191,11 @@ static void run_window(tiku_cpw_window_t *w)
      * take about 2 us. */
     uint32_t batch = 1u + TIKU_CPW_BYTES / (16u * w->n * w->rows);
     cpw_buffers_t *m = buffers(w);
-    uint32_t t0, c0, spent, k;
+    uint32_t t0, spent, k;
 
     prime(m);
     tiku_compute_mode_set(w->mode);
     w->passes = 0u;
-    c0 = tiku_ambiq_cycles();
     t0 = tiku_ambiq_stimer_now();
     do {
         for (k = 0u; k < batch; k++) {
@@ -209,7 +208,6 @@ static void run_window(tiku_cpw_window_t *w)
         tiku_hang_checkin();
         spent = tiku_ambiq_stimer_now() - t0;
     } while (spent < target);
-    w->cycles = tiku_ambiq_cycles() - c0;
     w->us = tiku_ambiq_stimer_us(spent);
     w->fingerprint = fingerprint(m);
 }

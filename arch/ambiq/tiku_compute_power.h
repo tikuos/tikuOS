@@ -33,7 +33,6 @@ typedef struct {
     uint8_t ssram;          /**< operands in shared SRAM, not in the core's own */
     uint32_t passes;        /**< calls in the window; 0 before it ran */
     uint32_t us;            /**< the window's length on the STIMER */
-    uint32_t cycles;        /**< core cycles in the window */
     uint32_t fingerprint;   /**< of the last pass's output */
 } tiku_cpw_window_t;
 

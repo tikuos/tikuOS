@@ -260,24 +260,29 @@ board's 5 V input:
 
 | Call | MVE | Reference |
 |---|---|---|
-| int8 dot, 16,384 elements | 45.1 µs, 1.49 µJ | 1,197 µs, 23.8 µJ |
-| int8 dot, 256 elements | 2.32 µs, 0.054 µJ | 20.1 µs, 0.40 µJ |
-| int8 matrix, 64 rows of 256 | 77.5 µs, 2.15 µJ | 1,222 µs, 24.0 µJ |
-| int8 layer, 256 inputs to 64 outputs | 78.8 µs, 1.96 µJ | 2,613 µs, 45.1 µJ |
-| the same, prepared | 41.9 µs, 1.15 µJ | 1,405 µs, 27.2 µJ |
-| int8 layer, 32 inputs to 16 outputs | 12.8 µs, 0.25 µJ | 166 µs, 2.59 µJ |
-| the same, prepared | 6.57 µs, 0.14 µJ | 121 µs, 1.92 µJ |
-| int16 dot, 8,192 elements | 45.0 µs, 1.53 µJ | 685 µs, 12.7 µJ |
-| int32 add, 4,096 elements | 76.9 µs, 2.28 µJ | 826 µs, 14.9 µJ |
-| byte add, 16,384 elements | 77.0 µs, 2.17 µJ | 1,880 µs, 31.9 µJ |
-| byte multiply, 16,384 elements | 301 µs, 5.70 µJ | 2,560 µs, 40.5 µJ |
-| byte scale and add, 16,384 elements | 291 µs, 5.89 µJ | 3,058 µs, 47.1 µJ |
-| byte lookup, 16,384 elements | 173 µs, 4.07 µJ | 1,368 µs, 26.7 µJ |
-| byte sum, 16,384 elements | 23.9 µs, 0.77 µJ | 1,368 µs, 23.1 µJ |
+| int8 dot, 16,384 elements | 45.3 µs, 1.29 µJ | 1,197 µs, 19.9 µJ |
+| int8 dot, 256 elements | 2.48 µs, 0.048 µJ | 20.2 µs, 0.33 µJ |
+| int8 matrix, 64 rows of 256 | 77.7 µs, 1.84 µJ | 1,221 µs, 20.2 µJ |
+| int8 layer, 256 inputs to 64 outputs | 77.6 µs, 1.74 µJ | 2,505 µs, 38.0 µJ |
+| the same, prepared | 42.0 µs, 1.05 µJ | 1,300 µs, 22.0 µJ |
+| int8 layer, 32 inputs to 16 outputs | 12.5 µs, 0.21 µJ | 108 µs, 1.69 µJ |
+| the same, prepared | 6.61 µs, 0.12 µJ | 67.0 µs, 1.12 µJ |
+| int16 dot, 8,192 elements | 45.2 µs, 1.36 µJ | 600 µs, 10.1 µJ |
+| int32 add, 4,096 elements | 77.1 µs, 1.96 µJ | 772 µs, 11.4 µJ |
+| byte add, 16,384 elements | 77.1 µs, 1.95 µJ | 1,880 µs, 29.2 µJ |
+| byte multiply, 16,384 elements | 301 µs, 5.05 µJ | 2,560 µs, 33.9 µJ |
+| byte scale and add, 16,384 elements | 291 µs, 5.16 µJ | 3,058 µs, 41.2 µJ |
+| byte lookup, 16,384 elements | 173 µs, 3.38 µJ | 1,368 µs, 22.5 µJ |
+| byte sum, 16,384 elements | 24.0 µs, 0.71 µJ | 1,368 µs, 19.2 µJ |
 
 The layer figures are those of `tiku_nn_dense_s8()`, its checks included,
 and of `tiku_nn_dense_run()`. The MVE provider is about 260 bytes of code for
 the signed calls, 1,520 for the layers and 1,000 for the byte calls, of which
-the linker keeps those a program uses. `power compute`, in an image built with `TIKU_AMBIQ_POWER_PROBE_COMPUTE=1`, runs these windows: `add` queues a
-call, `run <ms>` runs each queued call in both modes after 5 s asleep, and
-`show` prints passes, time and cycles.
+the linker keeps those a program uses.
+
+`power compute`, in an image built with `TIKU_AMBIQ_POWER_PROBE_COMPUTE=1`,
+runs these windows: `add` queues a call, `run <ms>` runs each queued call in
+both modes after 5 s asleep, and `show` prints passes and time. The cycle
+counter stays off, since its debug domain draws about 0.5 mA at the board's
+input. A window follows its setup without a sleep between them, so take its
+current over its last `us` microseconds.

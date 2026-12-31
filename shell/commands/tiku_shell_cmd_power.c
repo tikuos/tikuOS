@@ -142,14 +142,14 @@ static void power_compute_show(void)
     unsigned i;
 
     for (i = 0u; (w = tiku_compute_power_window(i)) != NULL; i++) {
-        SHELL_PRINTF("%u %s %lu %lu %s %s passes %lu us %lu cycles %lu fp %08lx\n",
+        SHELL_PRINTF("%u %s %lu %lu %s %s passes %lu us %lu fp %08lx\n",
                      i, s_compute_op[w->op], (unsigned long)w->n,
                      (unsigned long)w->rows,
                      w->mode == TIKU_COMPUTE_MODE_AUTO
                          ? tiku_compute_provider_name() : "reference",
                      w->ssram ? "ssram" : "dtcm",
                      (unsigned long)w->passes, (unsigned long)w->us,
-                     (unsigned long)w->cycles, (unsigned long)w->fingerprint);
+                     (unsigned long)w->fingerprint);
     }
     SHELL_PRINTF("%s\n", tiku_compute_power_running() ? "running" : "done");
 }

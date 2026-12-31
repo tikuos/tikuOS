@@ -113,8 +113,8 @@ and 64 outputs:
 
 | | Helium | C |
 |---|---|---|
-| `tiku_nn_dense_s8()` | 78.8 µs, 1.96 µJ | 2,613 µs, 45.1 µJ |
-| `tiku_nn_dense_run()` | 41.9 µs, 1.15 µJ | 1,405 µs, 27.2 µJ |
+| `tiku_nn_dense_s8()` | 77.6 µs, 1.74 µJ | 2,505 µs, 38.0 µJ |
+| `tiku_nn_dense_run()` | 42.0 µs, 1.05 µJ | 1,300 µs, 22.0 µJ |
 
 Preparing it takes 204 µs with Helium, which six runs save. Convolution
 copies each window into scratch and runs it as a dense layer.
