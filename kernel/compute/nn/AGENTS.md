@@ -2,7 +2,7 @@
 
 The int8 operators of a neural network, on the compute service: a dense
 layer, a two-dimensional convolution, a depthwise convolution, maximum and
-average pooling. They run
+average pooling, and the sum of two tensors. They run
 on every chip, with the vector instructions the service has there, and give
 the same bytes on each.
 
@@ -10,6 +10,7 @@ the same bytes on each.
 tiku_nn_dense.h    status codes, the dense layer
 tiku_nn_conv.h     image shapes, windows, convolution, pooling
 tiku_nn_depthwise.h  convolution of each channel by itself
+tiku_nn_add.h      the sum of two tensors
 tiku_nn_check.h    span and overlap checks, for operators and model runners
 tiku_nn_window.h   what the image operators share: window parts, gathering
 ```
@@ -117,6 +118,15 @@ or a large power of two.
 Windows inside the image are read in place. Those that cross its edge are
 gathered in the scratch, one at a time or as many as it holds.
 
+## Sums
+
+`tiku_nn_add_s8()` adds two tensors value by value. Each value less its zero
+point is multiplied by 2^`left_shift` and scaled, the two are added, and the
+sum is scaled to the output. The arithmetic is TensorFlow Lite's, which uses
+a `left_shift` of 20. Scales have no positive power of two and the shift is
+at most 22, so no sum leaves an int32 and there is no range error. The output
+may be one of the inputs.
+
 ## Limits
 
 Sizes, strides, dilation and padding are at most 65,535, and the bytes of an
@@ -147,7 +157,8 @@ make -C TikuBench/tests/host/nonkernel nn compute-contract
 The host tests hold hand-computed layers and images, 2,000 random layers
 against rational arithmetic on both providers, prepared and not, 6,000
 random convolutions, 5,000 depthwise ones and 6,000 poolings against ones
-that look up each cell, and faults planted in the operators. The `nn` group of
+that look up each cell, sums of every pair of bytes, and faults planted in the
+operators. The `nn` group of
 the kernel suite runs the operators on a board, on the vector provider and
 in C.
 
@@ -181,7 +192,7 @@ convolutions, prepared:
 | 5 by 5 | 10 by 10 by 40, padded | 2.91 ms | 25.1 ms |
 | 3 by 3, 8 outputs a channel | 48 by 48 by 1, stride 2, padded | 2.53 ms | 13.4 ms |
 
-Pooling:
+A sum of 4,096 values takes 0.51 ms with Helium and 6.89 ms in C. Pooling:
 
 | Window, stride | Image | Helium | C |
 |---|---|---|---|

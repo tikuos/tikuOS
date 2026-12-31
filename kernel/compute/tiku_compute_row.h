@@ -138,6 +138,33 @@ void tiku_compute_layer_cells_s8(int run, const tiku_compute_layer_s8_t *layer,
                                  const int8_t *from, size_t step, uint32_t count,
                                  int8_t *out);
 
+/** @brief A value's scale: a multiplier in units of 2^-31 and a power of two from
+ *         -31 to 0. */
+typedef struct {
+    int32_t offset;             /**< added to the value first, -127 to 128 */
+    int32_t multiplier;         /**< not negative */
+    int32_t shift;
+} tiku_compute_operand_t;
+
+/** @brief How the bytes of two tensors add up. */
+typedef struct {
+    tiku_compute_operand_t a, b;
+    int32_t left;               /**< a power of two for both first, 0 to 22 */
+    int32_t multiplier, shift;  /**< the scale of the sum, as an operand's */
+    int32_t output_offset;      /**< -128 to 127, added after scaling */
+    int32_t min, max;           /**< the outputs' bounds, inside int8 */
+} tiku_compute_sum_t;
+
+/**
+ * @brief Add @p n bytes of two tensors: each byte plus its offset, times 2^left,
+ *        scaled; their sum scaled, plus the output offset, bounded.
+ *
+ * A scaling is that of a layer's output.  No sum leaves an int32_t.
+ * @param out  May be @p a or @p b, and overlaps them in no other way.
+ */
+void tiku_compute_sums_s8(int run, const tiku_compute_sum_t *how, const int8_t *a,
+                          const int8_t *b, int8_t *out, uint32_t n);
+
 /** @brief The largest sum that fits an int32_t after a layer's @p shift, or -1
  *         for a multiplier or a shift out of range. */
 int32_t tiku_compute_layer_largest(int32_t multiplier, int8_t shift);

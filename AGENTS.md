@@ -139,7 +139,7 @@ per-platform semantics and the NVM region layout.
 | Working on | Read |
 |------------|------|
 | shared arithmetic and its vector providers | `kernel/compute/AGENTS.md` |
-| int8 dense, convolution, depthwise and pooling | `kernel/compute/nn/AGENTS.md` |
+| int8 dense, convolution, depthwise, pooling and sums | `kernel/compute/nn/AGENTS.md` |
 | the VFS, nodes, watch, rules, persist cells | `kernel/vfs/AGENTS.md` |
 | memory tiers, NVM region, `/data`, layout knobs, the medium descriptor | `kernel/memory/AGENTS.md` |
 | worker threads, the worker contract, a second core and its pause | `kernel/threads/AGENTS.md` |

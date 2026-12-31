@@ -21,7 +21,7 @@ tiku_compute_check.h     the argument checks every call starts with
 tiku_compute_ref.c       reference C for every operation
 tiku_compute_internal.h  what a provider implements; programs do not include it
 sources.mk               the source list, for firmware and host builds
-nn/                      int8 dense, convolution, depthwise and pooling (nn/AGENTS.md)
+nn/                      int8 operators of a neural network (nn/AGENTS.md)
 arch/common/compute/     the Helium provider, for Cortex-M55 and Cortex-M85
 arch/esp32p4/compute/    the ESP32-P4 provider
 ```
@@ -156,6 +156,7 @@ that has checked its whole tensor. The operator calls
   several windows in one call.
 - `tiku_compute_layer_cells_s8()` runs a ready layer whose outputs each take
   one channel of a window: a depthwise convolution.
+- `tiku_compute_sums_s8()` adds two tensors of different scales.
 
 The MVE provider computes four rows a pass, so the input is read once for
 all of them. For a layer that is not ready it folds the zero point into the
@@ -295,8 +296,8 @@ board's 5 V input:
 The layer figures are those of `tiku_nn_dense_s8()`, its checks included,
 and of `tiku_nn_dense_run()`. The MVE provider is about 260 bytes of code for
 the signed calls, 2,050 for the layers, 2,700 for a depthwise layer, 570 for
-the windows of a pooling and 1,000 for the byte calls, of which the linker
-keeps those a program uses. Figures of convolution, depthwise convolution and
+the windows of a pooling, 190 for sums and 1,000 for the byte calls, of which
+the linker keeps those a program uses. Figures of convolution, depthwise convolution and
 pooling are in `nn/AGENTS.md`.
 
 `power compute`, in an image built with `TIKU_AMBIQ_POWER_PROBE_COMPUTE=1`,

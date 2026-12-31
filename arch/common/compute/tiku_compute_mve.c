@@ -677,6 +677,42 @@ void tiku_compute_impl_layer_cells_s8(const tiku_compute_layer_s8_t *layer,
     }
 }
 
+/** @brief @p v scaled as an operand of tiku_compute_sums_s8(). */
+static inline int32x4_t operand(int32x4_t v, int32_t multiplier, int32x4_t shift)
+{
+    v = vqrdmulhq_n_s32(v, multiplier);
+    v = vqaddq_s32(v, vshrq_n_s32(vandq_s32(v, shift), 31));
+    return vrshlq_s32(v, shift);
+}
+
+void tiku_compute_impl_sums_s8(const tiku_compute_sum_t *how, const int8_t *a,
+                               const int8_t *b, int8_t *out, uint32_t n)
+{
+    const int32x4_t shift_a = vdupq_n_s32(how->a.shift);
+    const int32x4_t shift_b = vdupq_n_s32(how->b.shift);
+    const int32x4_t shift = vdupq_n_s32(how->shift);
+    const int32x4_t low = vdupq_n_s32(how->min), high = vdupq_n_s32(how->max);
+    const int32_t offset_a = how->a.offset, offset_b = how->b.offset;
+    const int32_t scale_a = how->a.multiplier, scale_b = how->b.multiplier;
+    const int32_t multiplier = how->multiplier, offset = how->output_offset;
+    const int32_t up = how->left;
+    int32_t left;
+
+    for (left = (int32_t)n; left > 0; left -= 4) {
+        const mve_pred16_t p = vctp32q((uint32_t)left);
+        int32x4_t x = vldrbq_z_s32(a, p), y = vldrbq_z_s32(b, p);
+
+        a += 4;
+        b += 4;
+        x = vshlq_r_s32(vaddq_n_s32(x, offset_a), up);
+        y = vshlq_r_s32(vaddq_n_s32(y, offset_b), up);
+        x = vaddq_s32(operand(x, scale_a, shift_a), operand(y, scale_b, shift_b));
+        x = vaddq_n_s32(operand(x, multiplier, shift), offset);
+        vstrbq_p_s32(out, vminq_s32(vmaxq_s32(x, low), high), p);
+        out += 4;
+    }
+}
+
 int64_t tiku_compute_impl_dot_s16(const int16_t *a, const int16_t *b, uint32_t n,
                                  tiku_compute_op_t op)
 {

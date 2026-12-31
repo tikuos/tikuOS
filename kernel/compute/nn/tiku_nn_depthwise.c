@@ -228,23 +228,22 @@ tiku_nn_status_t tiku_nn_depthwise_s8(const tiku_nn_depthwise_t *m,
     void *scratch, size_t scratch_bytes)
 {
     const size_t need = tiku_nn_depthwise_scratch_size(m);
+    const size_t n = tiku_nn_shape_size(tiku_nn_depthwise_shape(m));
     const size_t skip = -(uintptr_t)scratch & (_Alignof(int32_t) - 1U);
     tiku_nn_depthwise_ready_t ready;
     int32_t *constants;
     size_t used;
     tiku_nn_status_t rc;
-    if (!need || output_capacity < tiku_nn_shape_size(tiku_nn_depthwise_shape(m)) ||
-        !tiku_nn_span(output, output_capacity, 1)) {
+    if (!need || output_capacity < n || !tiku_nn_span(output, n, 1)) {
         return TIKU_NN_ERR_PARAM;
     }
     if (!scratch || scratch_bytes < need) {
         return TIKU_NN_ERR_SCRATCH;
     }
     /* Before the constants are written: they must not lie over the input. */
-    rc = tiku_nn_protect(input, input_bytes, 1, scratch, scratch_bytes, output,
-                         output_capacity);
+    rc = tiku_nn_protect(input, input_bytes, 1, scratch, need, output, n);
     if (rc) { return rc; }
-    if (tiku_nn_overlap(scratch, need, output, output_capacity)) {
+    if (tiku_nn_overlap(scratch, need, output, n)) {
         return TIKU_NN_ERR_OVERLAP;
     }
     constants = (int32_t *)(void *)((int8_t *)scratch + skip);
@@ -252,5 +251,5 @@ tiku_nn_status_t tiku_nn_depthwise_s8(const tiku_nn_depthwise_t *m,
     if (rc) { return rc; }
     used = skip + m->rows.outputs * sizeof(int32_t);
     return tiku_nn_depthwise_run(&ready, input, input_bytes, output, output_capacity,
-                                 (int8_t *)scratch + used, scratch_bytes - used);
+                                 (int8_t *)scratch + used, need - used);
 }

@@ -194,6 +194,16 @@ void tiku_compute_layer_cells_s8(int run, const tiku_compute_layer_s8_t *layer,
     }
 }
 
+void tiku_compute_sums_s8(int run, const tiku_compute_sum_t *how, const int8_t *a,
+                          const int8_t *b, int8_t *out, uint32_t n)
+{
+    if (run) {
+        tiku_compute_impl_sums_s8(how, a, b, out, n);
+    } else {
+        tiku_compute_ref_sums_s8(how, a, b, out, n);
+    }
+}
+
 /** @brief Validate a reduction and its disjoint result before publication. */
 CHECK_INLINE tiku_compute_status_t dot_spans(const void *a, const void *b,
                                               uint32_t n, uintptr_t size,

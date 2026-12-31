@@ -218,6 +218,24 @@ void tiku_compute_ref_layer_cells_s8(const tiku_compute_layer_s8_t *layer,
     }
 }
 
+void tiku_compute_ref_sums_s8(const tiku_compute_sum_t *how, const int8_t *a,
+                              const int8_t *b, int8_t *out, uint32_t n)
+{
+    const int32_t unit = (int32_t)1 << how->left;
+    uint32_t i;
+    for (i = 0; i < n; ++i) {
+        int32_t v = tiku_compute_ref_scale((a[i] + how->a.offset) * unit,
+                                           how->a.multiplier, (int8_t)how->a.shift) +
+                    tiku_compute_ref_scale((b[i] + how->b.offset) * unit,
+                                           how->b.multiplier, (int8_t)how->b.shift);
+        v = tiku_compute_ref_scale(v, how->multiplier, (int8_t)how->shift);
+        /* A sum is at most 2^31 less 2^23, so the offset fits as well. */
+        v += how->output_offset;
+        v = v < how->min ? how->min : v;
+        out[i] = (int8_t)(v > how->max ? how->max : v);
+    }
+}
+
 /** @brief The smaller of @p v and 255. */
 static uint8_t cap(uint32_t v)
 {
