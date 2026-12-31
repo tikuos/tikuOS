@@ -11,6 +11,7 @@
  */
 #include "tiku_nn_dense.h"
 #include "tiku_nn_check.h"
+#include "tiku_nn_window.h"
 #include <kernel/compute/tiku_compute_row.h>
 #include <string.h>
 
@@ -74,6 +75,7 @@ NN_INLINE void describe(tiku_compute_layer_s8_t *rows, const tiku_nn_dense_t *m,
     rows->min = m->activation_min;
     rows->max = m->activation_max;
     rows->ready = constants != NULL;
+    rows->right = 0;
 }
 
 tiku_nn_status_t tiku_nn_dense_check(const tiku_nn_dense_t *m,
@@ -125,6 +127,26 @@ tiku_nn_status_t tiku_nn_dense_s8(const tiku_nn_dense_t *m,
     return TIKU_NN_OK;
 }
 
+tiku_nn_status_t tiku_nn_constant(int64_t bias, int64_t sum, uint64_t magnitude,
+                                  int32_t zero_point, int32_t high,
+                                  int32_t *constant)
+{
+    /* How far an input lies above and below its zero point, at most. */
+    const int32_t above = INT8_MAX - zero_point;
+    const int32_t below = zero_point - INT8_MIN;
+    const int64_t positive = ((int64_t)magnitude + sum) / 2;
+    const int64_t negative = (int64_t)magnitude - positive;
+    if (high < 0) {
+        return TIKU_NN_ERR_PARAM;
+    }
+    if (bias + positive * above + negative * below > high ||
+        bias - positive * below - negative * above < -(int64_t)high - 1) {
+        return TIKU_NN_ERR_RANGE;
+    }
+    *constant = (int32_t)(bias - zero_point * sum);
+    return TIKU_NN_OK;
+}
+
 /**
  * @brief Check row @p r for every input and give its constant, the sum for an
  *        input of zeros.
@@ -134,26 +156,15 @@ static tiku_nn_status_t prepare_row(int run, const tiku_nn_dense_t *m, uint32_t 
 {
     const int8_t *weights = m->weights + (size_t)r * m->stride;
     const uint32_t q = m->quant_count == 1 ? 0 : r;
-    const int32_t high = tiku_compute_layer_largest(m->multiplier[q], m->shift[q]);
-    const int64_t bias = m->bias != NULL ? m->bias[r] : 0;
-    /* How far an input lies above and below its zero point, at most. */
-    const int32_t above = INT8_MAX - m->input_zero_point;
-    const int32_t below = m->input_zero_point - INT8_MIN;
-    int64_t sum, positive, negative;
     uint64_t magnitude;
     int8_t least;
-    sum = tiku_compute_row_extent_s8(run, weights, m->inputs, &magnitude, &least);
-    if (high < 0 || least == INT8_MIN) {
-        return TIKU_NN_ERR_PARAM;
-    }
-    positive = ((int64_t)magnitude + sum) / 2;
-    negative = (int64_t)magnitude - positive;
-    if (bias + positive * above + negative * below > high ||
-        bias - positive * below - negative * above < -(int64_t)high - 1) {
-        return TIKU_NN_ERR_RANGE;
-    }
-    *constant = (int32_t)(bias - m->input_zero_point * sum);
-    return TIKU_NN_OK;
+    const int64_t sum = tiku_compute_row_extent_s8(run, weights, m->inputs,
+                                                   &magnitude, &least);
+    return least == INT8_MIN ? TIKU_NN_ERR_PARAM :
+           tiku_nn_constant(m->bias != NULL ? m->bias[r] : 0, sum, magnitude,
+                            m->input_zero_point,
+                            tiku_compute_layer_largest(m->multiplier[q], m->shift[q]),
+                            constant);
 }
 
 tiku_nn_status_t tiku_nn_dense_prepare(tiku_nn_dense_ready_t *ready,

@@ -183,6 +183,41 @@ int32_t tiku_compute_ref_scale(int32_t value, int32_t multiplier, int8_t shift)
     return (int32_t)scaled;
 }
 
+void tiku_compute_ref_layer_cells_s8(const tiku_compute_layer_s8_t *layer,
+                                     const tiku_compute_cells_t *k,
+                                     uint32_t times, const int8_t *from,
+                                     size_t step, uint32_t count, int8_t *out)
+{
+    const uint32_t outputs = k->channels * times;
+    uint32_t c, y, x;
+    for (; count != 0; --count, from += step) {
+        for (c = 0; c < outputs; ++c) {
+            const uint32_t q = layer->each ? c : 0U;
+            const int8_t *row = from + (times == 1U ? c : c / times);
+            const int8_t *w = layer->weights + c;
+            /* A ready layer's sum fits; the parts of it are added modulo 2^32. */
+            uint32_t sum = (uint32_t)layer->bias[c];
+            int32_t value;
+            for (y = k->rows; y != 0; --y, row += k->down) {
+                const int8_t *cell = row;
+                for (x = k->cells; x != 0; --x, cell += k->across) {
+                    sum += (uint32_t)(*cell * *w);
+                    w += layer->stride;
+                }
+            }
+            value = sum <= INT32_MAX ? (int32_t)sum : -(int32_t)~sum - 1;
+            value = (int32_t)tiku_compute_ref_scale(value, layer->multiplier[q],
+                                                    layer->shift[q]);
+            /* At most 128 is added, to a value that may be an int32's bound. */
+            value = value > INT32_MAX - 128 ? INT32_MAX - 128 : value;
+            value = value < INT32_MIN + 128 ? INT32_MIN + 128 : value;
+            value += layer->output_offset;
+            value = value < layer->min ? layer->min : value;
+            *out++ = (int8_t)(value > layer->max ? layer->max : value);
+        }
+    }
+}
+
 /** @brief The smaller of @p v and 255. */
 static uint8_t cap(uint32_t v)
 {

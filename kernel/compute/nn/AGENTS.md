@@ -1,14 +1,17 @@
 # kernel/compute/nn/
 
 The int8 operators of a neural network, on the compute service: a dense
-layer, a two-dimensional convolution, maximum and average pooling. They run
+layer, a two-dimensional convolution, a depthwise convolution, maximum and
+average pooling. They run
 on every chip, with the vector instructions the service has there, and give
 the same bytes on each.
 
 ```
 tiku_nn_dense.h    status codes, the dense layer
 tiku_nn_conv.h     image shapes, windows, convolution, pooling
+tiku_nn_depthwise.h  convolution of each channel by itself
 tiku_nn_check.h    span and overlap checks, for operators and model runners
+tiku_nn_window.h   what the image operators share: window parts, gathering
 ```
 
 The operators come with the compute service (`sources.mk`) and need no
@@ -96,6 +99,26 @@ one run of the input, as those of 1 by 1 filters, are read in place.
   `tiku_nn_dense_s8()` instead, and checks every sum. It takes that path too
   when the output is too small for the constants to fit the scratch.
 
+## Depthwise convolution
+
+`tiku_nn_depthwise.h` gives every output channel a window of weights over one
+input channel. The outputs are a multiple of the input channels, and output
+`o` reads channel `o / (outputs / channels)`. The weights of a cell lie
+together, `weights[cell * stride + o]`, the order of a TensorFlow Lite filter.
+Scaling, bias, zero points and activation are those of a dense output.
+
+It has the prepared pair, `tiku_nn_depthwise_prepare()` and
+`tiku_nn_depthwise_run()`, and `tiku_nn_depthwise_s8()`, which prepares the
+layer in its scratch at each call. There is no path for a layer that some
+image could overflow: both refuse it with `TIKU_NN_ERR_RANGE`. A 3 by 3
+window comes to at most 291,465, so that takes a bias near the end of an int32
+or a large power of two.
+
+Windows inside the image are read in place. Those that cross its edge are
+gathered in the scratch, one at a time or as many as it holds.
+
+## Limits
+
 Sizes, strides, dilation and padding are at most 65,535, and the bytes of an
 image fit a `uint32_t` and a `size_t`. The scratch of `tiku_nn_conv2d_s8()`
 holds the output, one input patch and one row of outputs. Pooling needs no
@@ -123,9 +146,10 @@ make -C TikuBench/tests/host/nonkernel nn compute-contract
 
 The host tests hold hand-computed layers and images, 2,000 random layers
 against rational arithmetic on both providers, prepared and not, 6,000
-random convolutions and as many poolings against ones that look up each
-cell, and faults planted in the operators. The `nn` group of the kernel suite runs dense,
-convolution and pooling on a board, on the vector provider and in C.
+random convolutions, 5,000 depthwise ones and 6,000 poolings against ones
+that look up each cell, and faults planted in the operators. The `nn` group of
+the kernel suite runs the operators on a board, on the vector provider and
+in C.
 
 On the TikuComputer-Apollo's Apollo510 at 96 MHz, a dense layer of 256 inputs
 and 64 outputs:
@@ -146,7 +170,18 @@ prepared, with a scale for each channel and scratch for a row of windows:
 | 64 of 1 by 1 by 64 | 8 by 8 | 1.00 ms, 23.3 µJ | 26.0 ms, 433 µJ |
 | 32 of 1 by 1 by 16 | 16 by 8 | 0.67 ms, 12.4 µJ | 11.8 ms, 193 µJ |
 
-`tiku_nn_conv2d_s8()` takes 3 to 18% longer than these with Helium. Pooling:
+`tiku_nn_conv2d_s8()` takes 3 to 18% longer than these with Helium. Depthwise
+convolutions, prepared:
+
+| Window | Image, stride | Helium | C |
+|---|---|---|---|
+| 3 by 3 | 16 by 16 by 16, padded | 1.31 ms | 12.3 ms |
+| 3 by 3 | 25 by 5 by 64, padded | 2.03 ms | 24.0 ms |
+| 3 by 3 | 16 by 16 by 24, stride 2, padded | 0.44 ms | 4.54 ms |
+| 5 by 5 | 10 by 10 by 40, padded | 2.91 ms | 25.1 ms |
+| 3 by 3, 8 outputs a channel | 48 by 48 by 1, stride 2, padded | 2.53 ms | 13.4 ms |
+
+Pooling:
 
 | Window, stride | Image | Helium | C |
 |---|---|---|---|

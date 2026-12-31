@@ -470,6 +470,213 @@ uint32_t tiku_compute_impl_layer_s8(const tiku_compute_layer_s8_t *layer,
     return end;
 }
 
+/** @brief scale() for shifts all below 0. */
+static inline int32x4_t scale_right(int32x4_t v, int32x4_t multiplier,
+                                    int32x4_t shift)
+{
+    v = vqrdmulhq_s32(v, multiplier);
+    v = vqaddq_s32(v, vshrq_n_s32(v, 31));
+    return vrshlq_s32(v, shift);
+}
+
+/** @brief Scale @p n sums as the outputs of a ready layer from output @p at.
+ *         Constant @p each and @p right_only make loops of their own. */
+static inline __attribute__((always_inline)) void
+scale_part(const tiku_compute_layer_s8_t *layer, int each, int right_only,
+           uint32_t at, const int32_t *sums, uint32_t n, int8_t *out)
+{
+    const int32_t *bias = layer->bias + at;
+    const int32_t *multipliers = layer->multiplier + (each ? at : 0U);
+    const int8_t *shifts = layer->shift + (each ? at : 0U);
+    const int32_t offset = layer->output_offset;
+    const int32x4_t low = vdupq_n_s32(layer->min), high = vdupq_n_s32(layer->max);
+    const int32x4_t zero = vdupq_n_s32(0);
+    int32x4_t multiplier = vdupq_n_s32(*multipliers);
+    int32x4_t shift = vdupq_n_s32(*shifts);
+    int32_t left;
+
+    for (left = (int32_t)n; left > 0; left -= 4) {
+        const mve_pred16_t p = vctp32q((uint32_t)left);
+        int32x4_t v = vldrwq_z_s32(sums, p), constants = vldrwq_z_s32(bias, p);
+
+        sums += 4;
+        bias += 4;
+        v = vaddq_s32(v, constants);
+        if (each) {
+            multiplier = vldrwq_z_s32(multipliers, p);
+            shift = vldrbq_z_s32(shifts, p);
+            multipliers += 4;
+            shifts += 4;
+        }
+        v = right_only ? scale_right(v, multiplier, shift) :
+            scale(v, multiplier, vmaxq_s32(shift, zero), vminq_s32(shift, zero));
+        v = vminq_s32(vmaxq_s32(vqaddq_n_s32(v, offset), low), high);
+        vstrbq_p_s32(out, v, p);
+        out += 4;
+    }
+}
+
+static void scale_sums(const tiku_compute_layer_s8_t *layer, uint32_t at,
+                       const int32_t *sums, uint32_t n, int8_t *out)
+{
+    if (layer->each && layer->right) {
+        scale_part(layer, 1, 1, at, sums, n, out);
+    } else if (layer->each) {
+        scale_part(layer, 1, 0, at, sums, n, out);
+    } else {
+        scale_part(layer, 0, layer->right, at, sums, n, out);
+    }
+}
+
+/** @brief Sums of eight channels: the even ones and the odd ones. */
+typedef struct { int32x4_t even, odd; } sums8_t;
+
+/** @brief Eight bytes as int16, all of them or those of @p p. */
+static inline int16x8_t load8(const int8_t *from, int all, mve_pred16_t p)
+{
+    return all ? vldrbq_s16(from) : vldrbq_z_s16(from, p);
+}
+
+/* Two products of a channel fit an int16, a third may not: they are added two at
+ * a time and then to int32 lanes.  An addition takes half the time after a load
+ * or a product, so the last two are widened while the next ones are formed. */
+/** @brief The sums of a window's products for eight channels, or with @p one for
+ *         eight outputs of one channel.  Constant @p one and @p all make code of
+ *         their own, constant @p rows and @p cells code without a loop. */
+static inline __attribute__((always_inline)) sums8_t
+window8(size_t across, size_t down, uint32_t rows, uint32_t cells,
+        const int8_t *row, const int8_t *w, size_t stride, int one, int all,
+        mve_pred16_t p)
+{
+    int32x4_t even = vdupq_n_s32(0), odd = even, half;
+    int16x8_t last = vdupq_n_s16(0), a, b, c;
+    uint32_t y, x;
+
+#pragma GCC unroll 3
+    for (y = 0U; y < rows; ++y) {
+        const int8_t *cell = row;
+        for (x = cells; x > 1U; x -= 2U) {
+            a = load8(w, all, p);
+            w += stride;
+            half = vmovlbq_s16(last);
+            if (one) {
+                a = vmulq_n_s16(a, *cell);
+                cell += across;
+                even = vaddq_s32(even, half);
+                b = load8(w, all, p);
+                w += stride;
+                half = vmovltq_s16(last);
+                last = vmlaq_n_s16(a, b, *cell);
+                odd = vaddq_s32(odd, half);
+            } else {
+                b = load8(cell, all, p);
+                cell += across;
+                even = vaddq_s32(even, half);
+                a = vmulq_s16(a, b);
+                half = vmovltq_s16(last);
+                b = load8(w, all, p);
+                w += stride;
+                odd = vaddq_s32(odd, half);
+                c = load8(cell, all, p);
+                b = vmulq_s16(b, c);
+                last = vaddq_s16(a, b);
+            }
+            cell += across;
+        }
+        if (x != 0U) {
+            a = load8(w, all, p);
+            w += stride;
+            half = vmovlbq_s16(last);
+            if (one) {
+                a = vmulq_n_s16(a, *cell);
+            } else {
+                b = load8(cell, all, p);
+                a = vmulq_s16(a, b);
+            }
+            even = vaddq_s32(even, half);
+            half = vmovltq_s16(last);
+            last = a;
+            odd = vaddq_s32(odd, half);
+        }
+        row += down;
+    }
+    return (sums8_t){vaddq_s32(even, vmovlbq_s16(last)),
+                     vaddq_s32(odd, vmovltq_s16(last))};
+}
+
+/** @brief The sums of @p n channels of a window, or of @p n outputs of one
+ *         channel, eight at a time and in their order. */
+static inline __attribute__((always_inline)) void
+window_sums(const tiku_compute_cells_t *k, uint32_t rows, uint32_t cells,
+            const int8_t *from, const int8_t *w, size_t stride, int one, uint32_t n,
+            int32_t *sums)
+{
+    const size_t across = k->across, down = k->down;
+    uint32_t blocks;
+    int32x4x2_t pair;
+    sums8_t s;
+
+    for (blocks = n / 8U; blocks != 0U; --blocks) {
+        s = window8(across, down, rows, cells, from, w, stride, one, 1, 0);
+        pair.val[0] = s.even;
+        pair.val[1] = s.odd;
+        vst2q_s32(sums, pair);
+        sums += 8;
+        w += 8;
+        from += one ? 0 : 8;
+    }
+    if (n % 8U != 0U) {
+        s = window8(across, down, k->rows, k->cells, from, w, stride, one, 0,
+                    vctp16q(n % 8U));
+        pair.val[0] = s.even;
+        pair.val[1] = s.odd;
+        vst2q_s32(sums, pair);
+    }
+}
+
+/** @brief The sums held between the products and the scaling. */
+#define CELL_SUMS 64U
+
+void tiku_compute_impl_layer_cells_s8(const tiku_compute_layer_s8_t *layer,
+                                      const tiku_compute_cells_t *k,
+                                      uint32_t times, const int8_t *from,
+                                      size_t step, uint32_t count, int8_t *out)
+{
+    const uint32_t outputs = k->channels * times;
+    /* A part is some channels, or some outputs of one channel. */
+    const uint32_t part = times == 1U ? outputs : times;
+    int32_t sums[CELL_SUMS];
+
+    tiku_compute_note(TIKU_COMPUTE_DOT_S8, outputs * layer->inputs * count, 0);
+    for (; count != 0U; --count) {
+        const int8_t *channel = from;
+        uint32_t done = 0U, begin = 0U, at;
+
+        for (at = 0U; at < outputs; at += done) {
+            const int8_t *w = layer->weights + at;
+
+            if (at - begin == part) {           /* the next channel */
+                begin = at;
+                channel++;
+            }
+            done = begin + part - at;
+            done = done < CELL_SUMS ? done : CELL_SUMS;
+            if (times != 1U) {
+                window_sums(k, k->rows, k->cells, channel, w, layer->stride, 1,
+                            done, sums);
+            } else if (k->rows == 3U && k->cells == 3U) {
+                window_sums(k, 3U, 3U, from + at, w, layer->stride, 0, done, sums);
+            } else {
+                window_sums(k, k->rows, k->cells, from + at, w, layer->stride, 0,
+                            done, sums);
+            }
+            scale_sums(layer, at, sums, done, out + at);
+        }
+        from += step;
+        out += outputs;
+    }
+}
+
 int64_t tiku_compute_impl_dot_s16(const int16_t *a, const int16_t *b, uint32_t n,
                                  tiku_compute_op_t op)
 {

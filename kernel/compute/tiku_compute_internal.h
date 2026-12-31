@@ -40,6 +40,11 @@ void tiku_compute_ref_cells_max_s8(const tiku_compute_cells_t *cells,
 void tiku_compute_ref_cells_mean_s8(const tiku_compute_cells_t *cells,
                                     const int8_t *from, size_t step,
                                     uint32_t count, int8_t *out);
+/** @brief tiku_compute_layer_cells_s8() in C. */
+void tiku_compute_ref_layer_cells_s8(const tiku_compute_layer_s8_t *layer,
+                                     const tiku_compute_cells_t *cells,
+                                     uint32_t times, const int8_t *from,
+                                     size_t step, uint32_t count, int8_t *out);
 /** @brief @p value by a multiplier and a shift, rounded as a layer's output. */
 int32_t tiku_compute_ref_scale(int32_t value, int32_t multiplier, int8_t shift);
 /** @brief tiku_compute_layer_s8() one row at a time. */
@@ -112,6 +117,10 @@ void tiku_compute_impl_cells_max_s8(const tiku_compute_cells_t *cells,
 void tiku_compute_impl_cells_mean_s8(const tiku_compute_cells_t *cells,
                                      const int8_t *from, size_t step,
                                      uint32_t count, int8_t *out);
+void tiku_compute_impl_layer_cells_s8(const tiku_compute_layer_s8_t *layer,
+                                      const tiku_compute_cells_t *cells,
+                                      uint32_t times, const int8_t *from,
+                                      size_t step, uint32_t count, int8_t *out);
 uint64_t tiku_compute_impl_sum_u8(const uint8_t *x, uint32_t n);
 uint64_t tiku_compute_impl_dot_u8(const uint8_t *x, const uint8_t *y, uint32_t n);
 #define TIKU_COMPUTE_NATIVE_HELIUM TIKU_COMPUTE_PROVIDER_MVE
@@ -124,6 +133,7 @@ uint64_t tiku_compute_impl_dot_u8(const uint8_t *x, const uint8_t *y, uint32_t n
 #define tiku_compute_impl_fill_s8      tiku_compute_ref_fill_s8
 #define tiku_compute_impl_cells_max_s8  tiku_compute_ref_cells_max_s8
 #define tiku_compute_impl_cells_mean_s8 tiku_compute_ref_cells_mean_s8
+#define tiku_compute_impl_layer_cells_s8 tiku_compute_ref_layer_cells_s8
 #define tiku_compute_impl_add_u8       tiku_compute_ref_add_u8
 #define tiku_compute_impl_mul_u8       tiku_compute_ref_mul_u8
 #define tiku_compute_impl_scale_add_u8 tiku_compute_ref_scale_add_u8

@@ -41,13 +41,14 @@ NN_INLINE tiku_nn_status_t tiku_nn_protect(const void *p, uint64_t n,
     return TIKU_NN_OK;
 }
 
-/** @brief Protect dense parameters after shape validation. */
-NN_INLINE tiku_nn_status_t tiku_nn_protect_rows(const tiku_nn_dense_t *m,
-    void *out, size_t on, void *work, size_t wn)
+/** @brief Protect @p weights bytes of weights, the scales and the bias of a layer
+ *         after shape validation. */
+NN_INLINE tiku_nn_status_t tiku_nn_protect_layer(const tiku_nn_dense_t *m,
+    uint64_t weights, void *out, size_t on, void *work, size_t wn)
 {
     tiku_nn_status_t rc;
 #define READABLE(p,n,a) do { rc = tiku_nn_protect(p,n,a,out,on,work,wn); if (rc) { return rc; } } while (0)
-    READABLE(m->weights,(uint64_t)(m->outputs-1U) * m->stride + m->inputs,1);
+    READABLE(m->weights,weights,1);
     READABLE(m->multiplier,(uint64_t)m->quant_count * sizeof(int32_t),_Alignof(int32_t));
     READABLE(m->shift,m->quant_count,1);
     if (m->bias != NULL) {
@@ -55,5 +56,21 @@ NN_INLINE tiku_nn_status_t tiku_nn_protect_rows(const tiku_nn_dense_t *m,
     }
 #undef READABLE
     return TIKU_NN_OK;
+}
+
+/** @brief Protect dense parameters: a row of weights for each output. */
+NN_INLINE tiku_nn_status_t tiku_nn_protect_rows(const tiku_nn_dense_t *m,
+    void *out, size_t on, void *work, size_t wn)
+{
+    return tiku_nn_protect_layer(m,(uint64_t)(m->outputs-1U) * m->stride + m->inputs,
+                                 out,on,work,wn);
+}
+
+/** @brief Protect depthwise parameters: a row of weights for each cell. */
+NN_INLINE tiku_nn_status_t tiku_nn_protect_cells(const tiku_nn_dense_t *m,
+    void *out, size_t on, void *work, size_t wn)
+{
+    return tiku_nn_protect_layer(m,(uint64_t)(m->inputs-1U) * m->stride + m->outputs,
+                                 out,on,work,wn);
 }
 #endif

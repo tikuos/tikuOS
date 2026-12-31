@@ -55,6 +55,8 @@ typedef struct {
     int ready;                  /**< 1: the bias holds the offset's part,
                                  *   input_offset is 0 and inputs is not; no
                                  *   row can be refused */
+    int right;                  /**< for tiku_compute_layer_cells_s8(), 1: every
+                                 *   shift is below 0; 0 is correct for any */
 } tiku_compute_layer_s8_t;
 
 /**
@@ -120,6 +122,21 @@ void tiku_compute_cells_max_s8(int run, const tiku_compute_cells_t *cells,
 void tiku_compute_cells_mean_s8(int run, const tiku_compute_cells_t *cells,
                                 const int8_t *from, size_t step, uint32_t count,
                                 int8_t *out);
+
+/**
+ * @brief A ready layer whose outputs each take one channel: output o of a window
+ *        is the sum over its cells of the cell's byte o / @p times by weight
+ *        cell * stride + o, scaled as a layer's output.
+ * @param layer  inputs is the cells of a window.
+ * @param cells  The windows; @p layer has the outputs' bounds.
+ * @param times  Outputs for each channel.
+ * @param from   Window i starts at @p from + i * @p step, and its outputs at
+ *               @p out + i * channels * @p times.
+ */
+void tiku_compute_layer_cells_s8(int run, const tiku_compute_layer_s8_t *layer,
+                                 const tiku_compute_cells_t *cells, uint32_t times,
+                                 const int8_t *from, size_t step, uint32_t count,
+                                 int8_t *out);
 
 /** @brief The largest sum that fits an int32_t after a layer's @p shift, or -1
  *         for a multiplier or a shift out of range. */
