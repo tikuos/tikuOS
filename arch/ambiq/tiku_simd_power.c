@@ -16,7 +16,7 @@
 
 #include "tiku_simd_power.h"
 #include "tiku_power_ambiq.h"        /* STIMER timebase                       */
-#include "apollo510.h"               /* DWT                                   */
+#include "tiku_cpu_freq_boot_arch.h" /* tiku_ambiq_cycles()                   */
 #include <hal/tiku_simd.h>           /* the native (Helium) kernels           */
 #include <kernel/cpu/tiku_hang.h>    /* check-in while a probe blocks         */
 
@@ -205,13 +205,8 @@ tiku_simd_power_probe(unsigned kind, unsigned backend, unsigned tier,
     /* Primed before the measured window. */
     sp_prime(x, y, z, n);
 
-    /* DWT cycle counter: turned on here and left on, read across the
-     * window. */
-    CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
-    DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
-
     target = (uint32_t)(((uint64_t)ms * 32768u) / 1000u);
-    c0 = DWT->CYCCNT;
+    c0 = tiku_ambiq_cycles();
     t0 = tiku_ambiq_stimer_now();
     do {
         ret = sp_run_once(kind, backend, x, y, z, n);
@@ -219,7 +214,7 @@ tiku_simd_power_probe(unsigned kind, unsigned backend, unsigned tier,
         tiku_hang_checkin();
         dt = tiku_ambiq_stimer_now() - t0;
     } while (dt < target);
-    sp_cycles = DWT->CYCCNT - c0;
+    sp_cycles = tiku_ambiq_cycles() - c0;
     dt = tiku_ambiq_stimer_now() - t0;
 
     sp_passes = i;

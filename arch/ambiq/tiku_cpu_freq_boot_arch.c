@@ -72,16 +72,15 @@ static unsigned long tiku_ambiq_core_hz(void) {
  * whose idle current falls 0.08 mA with them off).
  * It also clears PWRENDBG, the software request for the debug domain; a
  * debugger's own power-up request still powers the domain.
- * DEMCR.TRCENA stays set, as the boot loader leaves it: it keeps that domain,
- * and the cycle counter in it, on while the core is awake.  With the bit and
- * the request both cleared the core can stop a few milliseconds later, until
- * a debugger attaches; the idle current is the same either way.
+ * DEMCR.TRCENA is left as the boot loader sets it, which keeps the domain
+ * powered until the first deep sleep.
  * Each user powers its block up itself:
  *   - OTP:    hp_trims_load() and tiku_cpu_freq_ambiq_hp_probe() raise
  *             PWRENOTP around their INFO1 reads and restore it after.
  *   - crypto: tiku_crypto_arch_hold() raises PWRENCRYPTO, with PWRENOTP while
  *             the CryptoCell starts.
- *   - trace:  every DWT user sets DEMCR.TRCENA before reading CYCCNT.
+ *   - debug:  tiku_ambiq_cycles() powers the domain for the cycle counter.
+ *             No other code touches the DWT.
  *   - TPIU and ETB: no tikuOS code uses them.
  * The boot ROM and the upper MRAM bank stay powered: MRAM writes go through
  * the boot ROM, so powering them down faults the next NVM write.
@@ -602,7 +601,57 @@ void tiku_cpu_freq_ambiq_init(unsigned int cpu_freq) {
     s_core_hz = tiku_ambiq_core_hz();
 }
 
+/*---------------------------------------------------------------------------*/
+/* CYCLE COUNTER                                                             */
+/*---------------------------------------------------------------------------*/
+
+static uint8_t s_cycles_on;             /* tiku_ambiq_cycles() started it */
+static uint32_t s_cycles;               /* the count the last stop left */
+
+/** @brief Set the debug domain's request and wait, bounded, for its status. */
+static void ambiq_debug_power(uint32_t on, uint32_t spin) {
+    PWRCTRL->DEVPWREN_b.PWRENDBG = on;
+    while (PWRCTRL->DEVPWRSTATUS_b.PWRSTDBG != on && --spin != 0u) {
+    }
+}
+
+uint32_t tiku_ambiq_cycles(void) {
+    uint32_t primask, now;
+
+    /* Masked throughout: a thread switched out between the test and the read
+     * could come back after an idle that powered the counter down. */
+    __asm__ volatile ("mrs %0, primask" : "=r" (primask));
+    __asm__ volatile ("cpsid i" ::: "memory");
+    if (s_cycles_on == 0u) {
+        /* The DWT is reached only once its domain reports power: an access
+         * while it powers up can stop the core until a debugger attaches. */
+        ambiq_debug_power(1u, 1000u);
+        CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+        DWT->CYCCNT = s_cycles;
+        DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
+        s_cycles_on = 1u;
+    }
+    now = DWT->CYCCNT;
+    __asm__ volatile ("msr primask, %0" :: "r" (primask) : "memory");
+    return now;
+}
+
+/** @brief Stop the counter and power its domain down: it stays powered while
+ *         TRCENA is set, and goes off a poll after its request without it.  A
+ *         debugger keeps it powered. */
+static void cycles_release(void) {
+    if (s_cycles_on != 0u) {
+        s_cycles_on = 0u;
+        s_cycles = DWT->CYCCNT;
+        DWT->CTRL &= ~DWT_CTRL_CYCCNTENA_Msk;
+        CoreDebug->DEMCR &= ~CoreDebug_DEMCR_TRCENA_Msk;
+        __DSB();
+        ambiq_debug_power(0u, 16u);
+    }
+}
+
 void tiku_cpu_boot_ambiq_power_wfi_enter(void) {
+    cycles_release();
     __asm__ volatile ("wfi");
 }
 
@@ -709,6 +758,8 @@ static uint32_t ambiq_ssram_unheld(void) {
 void tiku_cpu_boot_ambiq_power_deep_enter(void) {
     uint32_t cpdlp, ovr = 0u, i;
     int busy = 0;
+
+    cycles_release();
 
     /* AmbiqSuite sleeps deep from LP mode only with the OTP off; 250 MHz
      * mode would also need its power-switch overrides cleared. */

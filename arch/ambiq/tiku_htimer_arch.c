@@ -18,6 +18,7 @@
 #include "tiku_htimer_config.h"
 #include "kernel/timers/tiku_htimer.h"
 #include "apollo510.h"       /* CMSIS register map (STIMER, MCUCTRL) */
+#include "tiku_cpu_freq_boot_arch.h"  /* tiku_ambiq_cycles() */
 
 /**
  * @defgroup HTIMER_REGS STIMER and NVIC register accessors
@@ -511,44 +512,26 @@ static int stimer_verify_counting(void) {
     return stimer_counter() != c0;
 }
 
-/* The trace enable and the DWT cycle counter; a host model defines its own. */
-#ifndef TIKU_AMBIQ_DEMCR_PTR
-#define TIKU_AMBIQ_DEMCR_PTR   ((volatile uint32_t *)0xE000EDFCUL)
-#define TIKU_AMBIQ_DWTCTL_PTR  ((volatile uint32_t *)0xE0001000UL)
-#define TIKU_AMBIQ_CYCCNT_PTR  ((volatile uint32_t *)0xE0001004UL)
-#endif
-
 /**
  * @brief Measure the actual LFRC rate against the DWT cycle counter.
  *
  * The datasheet gives the LFRC as "approximately 900 Hz (uncalibrated)".
- * Times 4 LFRC counts against DWT CYCCNT at the known core clock, enabling
- * TRCENA/CYCCNT for the measurement and restoring both.
+ * Times 4 LFRC counts against the cycle counter at the known core clock.
  *
  * @return measured Hz, or 900 when the result is outside 500..2000 Hz
  */
 static uint32_t stimer_lfrc_calibrate(void) {
-    volatile uint32_t *demcr  = TIKU_AMBIQ_DEMCR_PTR;
-    volatile uint32_t *dwtctl = TIKU_AMBIQ_DWTCTL_PTR;
-    volatile uint32_t *cyccnt = TIKU_AMBIQ_CYCCNT_PTR;
-    uint32_t demcr0 = *demcr, ctl0 = *dwtctl;
     uint32_t c0, cyc0, cyc1, hz, spin;
     unsigned long core = tiku_cpu_ambiq_clock_get_hz();
-
-    *demcr |= (1u << 24);            /* TRCENA   */
-    *dwtctl |= 1u;                   /* CYCCNTENA */
 
     spin = 8000000u;                                 /* edge-align */
     c0 = stimer_counter();
     while (stimer_counter() == c0 && --spin != 0u) { }
-    cyc0 = *cyccnt;
+    cyc0 = tiku_ambiq_cycles();
     c0 = stimer_counter();
     spin = 32000000u;                                /* 4 counts ~ 4.4 ms */
     while ((uint32_t)(stimer_counter() - c0) < 4u && --spin != 0u) { }
-    cyc1 = *cyccnt;
-
-    *dwtctl = ctl0;
-    *demcr  = demcr0;
+    cyc1 = tiku_ambiq_cycles();
 
     hz = (cyc1 != cyc0)
              ? (uint32_t)(((uint64_t)core * 4u) / (uint32_t)(cyc1 - cyc0))

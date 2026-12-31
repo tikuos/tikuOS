@@ -32,27 +32,42 @@ enum tiku_bench_backend {
 
 static uint8_t s_backend = TIKU_BENCH_HTIMER;
 
-#if defined(PLATFORM_RP2350) || defined(PLATFORM_AMBIQ)
+/* The core cycle counter: Ambiq's port starts it whenever a read finds it
+ * off; RP2350's stays on from tiku_bench_init(). */
+#if defined(PLATFORM_AMBIQ)
+#include <arch/ambiq/tiku_cpu_freq_boot_arch.h>
+#define BENCH_HAS_CYCLES 1
+#define bench_cycles_start() ((void)0)
+#define bench_cycles()       tiku_ambiq_cycles()
+#elif defined(PLATFORM_RP2350)
+#define BENCH_HAS_CYCLES 1
 static volatile uint32_t *const s_demcr =
     (volatile uint32_t *)(uintptr_t)TIKU_DEMCR_ADDR;
 static volatile uint32_t *const s_dwt_ctrl =
     (volatile uint32_t *)(uintptr_t)TIKU_DWT_CTRL_ADDR;
 static volatile uint32_t *const s_dwt_cyccnt =
     (volatile uint32_t *)(uintptr_t)TIKU_DWT_CYCCNT_ADDR;
+#define bench_cycles()       (*s_dwt_cyccnt)
+
+/** @brief Start the DWT cycle counter from zero. */
+static void bench_cycles_start(void)
+{
+    *s_demcr |= TIKU_DEMCR_TRCENA;
+    *s_dwt_cyccnt = 0u;
+    *s_dwt_ctrl |= TIKU_DWT_CYCCNTENA;
+}
 #endif
 
 void
 tiku_bench_init(void)
 {
     s_backend = TIKU_BENCH_HTIMER;
-#if defined(PLATFORM_RP2350) || defined(PLATFORM_AMBIQ)
-    *s_demcr |= TIKU_DEMCR_TRCENA;
-    *s_dwt_cyccnt = 0u;
-    *s_dwt_ctrl |= TIKU_DWT_CYCCNTENA;
-    if ((*s_dwt_ctrl & TIKU_DWT_CYCCNTENA) != 0u) {
-        uint32_t before = *s_dwt_cyccnt;
+#if defined(BENCH_HAS_CYCLES)
+    bench_cycles_start();
+    {
+        uint32_t before = bench_cycles();
         __asm__ volatile ("nop\n\tnop\n\tnop\n\tnop" ::: "memory");
-        if (*s_dwt_cyccnt != before) {
+        if (bench_cycles() != before) {
             s_backend = TIKU_BENCH_DWT;
         }
     }
@@ -62,9 +77,9 @@ tiku_bench_init(void)
 tiku_bench_time_t
 tiku_bench_now(void)
 {
-#if defined(PLATFORM_RP2350) || defined(PLATFORM_AMBIQ)
+#if defined(BENCH_HAS_CYCLES)
     if (s_backend == TIKU_BENCH_DWT) {
-        return *s_dwt_cyccnt;
+        return bench_cycles();
     }
 #endif
     return (tiku_bench_time_t)tiku_htimer_arch_now();
@@ -97,7 +112,7 @@ tiku_bench_hz(void)
     if (s_backend != TIKU_BENCH_DWT) {
         return (uint32_t)TIKU_HTIMER_ARCH_SECOND;
     }
-#if defined(PLATFORM_RP2350) || defined(PLATFORM_AMBIQ)
+#if defined(BENCH_HAS_CYCLES)
     /* The DWT counts core cycles at the clock tiku_cpu_mclk_hz() reports.
      * TIKU_MAIN_CPU_HZ is the boot frequency, used when that returns 0. */
     {

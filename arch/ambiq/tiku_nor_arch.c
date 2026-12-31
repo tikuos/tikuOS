@@ -21,6 +21,7 @@
 #include "tiku_nor_arch.h"
 #include "tiku_gpio_arch.h"      /* tiku_ambiq_gpio_pad_config(), gpio_set  */
 #include "tiku_cpu_common.h"     /* tiku_cpu_ambiq_delay_us()               */
+#include "tiku_cpu_freq_boot_arch.h"  /* tiku_ambiq_cycles()           */
 #include "apollo510.h"           /* CMSIS register map -- defs only         */
 #include <kernel/cpu/tiku_hang.h>   /* check-ins during long waits          */
 #include <shell/tiku_shell_io.h>  /* norbench reports via SHELL_PRINTF */
@@ -536,24 +537,6 @@ extern unsigned long tiku_cpu_ambiq_clock_get_hz(void);
 #define NORB_BUF    32768u
 static uint8_t s_norb_buf[NORB_BUF] __attribute__((aligned(32)));
 
-/** @brief Save DEMCR and DWT_CTRL, start CYCCNT and return its value. */
-static uint32_t norb_cyc_begin(uint32_t *demcr0, uint32_t *ctl0)
-{
-    volatile uint32_t *demcr  = (volatile uint32_t *)0xE000EDFCUL;
-    volatile uint32_t *dwtctl = (volatile uint32_t *)0xE0001000UL;
-    volatile uint32_t *cyccnt = (volatile uint32_t *)0xE0001004UL;
-    *demcr0 = *demcr; *ctl0 = *dwtctl;
-    *demcr |= (1u << 24);
-    *dwtctl |= 1u;
-    return *cyccnt;
-}
-
-/** @brief Current DWT cycle count. */
-static uint32_t norb_cyc_now(void)
-{
-    return *(volatile uint32_t *)0xE0001004UL;
-}
-
 /** @brief Print a bandwidth leg: KB, microseconds, MB/s and the verdict. */
 static void norb_report(const char *leg, uint32_t bytes, uint32_t cyc,
                         int exact)
@@ -614,7 +597,7 @@ int tiku_nor_xip_probe(uint32_t *out)
 
 void tiku_nor_bench_run(void)
 {
-    uint32_t demcr0, ctl0, t0, cyc;
+    uint32_t t0, cyc;
     uint32_t base = TIKU_NOR_SCRATCH_ADDR;
     uint32_t i, off;
     uint32_t erases_before = s_erases;
@@ -629,10 +612,9 @@ void tiku_nor_bench_run(void)
                  tiku_nor_clock_hz(), s_octal ? "octal DDR" : "serial",
                  (unsigned long)base, NORB_SPAN / 1024u);
 
-    (void)norb_cyc_begin(&demcr0, &ctl0);
 
     /* Prepare: erase only the test span unless a full sector was requested. */
-    t0 = norb_cyc_now();
+    t0 = tiku_ambiq_cycles();
     for (off = 0u; off < NORB_SPAN;
          off += s_sector_leg ? NORB_SPAN : 4096u) {
         if (tiku_nor_erase(base + off, !s_sector_leg, 0) != TIKU_NOR_OK) {
@@ -640,7 +622,7 @@ void tiku_nor_bench_run(void)
             return;
         }
     }
-    cyc = norb_cyc_now() - t0;
+    cyc = tiku_ambiq_cycles() - t0;
     exact = 1;
     if (tiku_nor_read(base, s_norb_buf, NORB_SPAN) != TIKU_NOR_OK) {
         exact = 0;
@@ -654,12 +636,12 @@ void tiku_nor_bench_run(void)
     for (i = 0u; i < NORB_SPAN; i++) {
         s_norb_buf[i] = norb_pat(base + i);
     }
-    t0 = norb_cyc_now();
+    t0 = tiku_ambiq_cycles();
     if (tiku_nor_program(base, s_norb_buf, NORB_SPAN) != TIKU_NOR_OK) {
         SHELL_PRINTF("  page-program  FAILED\n");
         return;
     }
-    cyc = norb_cyc_now() - t0;
+    cyc = tiku_ambiq_cycles() - t0;
     for (i = 0u; i < NORB_SPAN; i++) { s_norb_buf[i] = 0u; }
     exact = (tiku_nor_read(base, s_norb_buf, NORB_SPAN) == TIKU_NOR_OK);
     for (i = 0u; i < NORB_SPAN; i++) {
@@ -669,9 +651,9 @@ void tiku_nor_bench_run(void)
 
     /* Sequential PIO read of the whole span. */
     for (i = 0u; i < NORB_SPAN; i++) { s_norb_buf[i] = 0u; }
-    t0 = norb_cyc_now();
+    t0 = tiku_ambiq_cycles();
     exact = (tiku_nor_read(base, s_norb_buf, NORB_SPAN) == TIKU_NOR_OK);
-    cyc = norb_cyc_now() - t0;
+    cyc = tiku_ambiq_cycles() - t0;
     for (i = 0u; i < NORB_SPAN; i++) {
         if (s_norb_buf[i] != norb_pat(base + i)) { exact = 0; }
     }
@@ -680,7 +662,7 @@ void tiku_nor_bench_run(void)
     /* 512 B reads at pseudo-random offsets inside the span. */
     exact = 1;
     off = 0u;
-    t0 = norb_cyc_now();
+    t0 = tiku_ambiq_cycles();
     for (i = 0u; i < 8u; i++) {
         off = (off + 1741u) % (NORB_SPAN - 512u);
         off &= ~3u;
@@ -695,7 +677,7 @@ void tiku_nor_bench_run(void)
             }
         }
     }
-    cyc = norb_cyc_now() - t0;
+    cyc = tiku_ambiq_cycles() - t0;
     norb_report("random512", 8u * 512u, cyc, exact);
 
     /* DMA read: the engine moves device -> SRAM with no per-chunk command
@@ -703,9 +685,9 @@ void tiku_nor_bench_run(void)
      * the buffer is cleaned before and invalidated after. */
     for (i = 0u; i < NORB_SPAN; i++) { s_norb_buf[i] = 0u; }
     tiku_cpu_dcache_clean(s_norb_buf, NORB_SPAN);
-    t0 = norb_cyc_now();
+    t0 = tiku_ambiq_cycles();
     exact = (tiku_nor_dma_read(base, s_norb_buf, NORB_SPAN) == TIKU_NOR_OK);
-    cyc = norb_cyc_now() - t0;
+    cyc = tiku_ambiq_cycles() - t0;
     tiku_cpu_dcache_invalidate(s_norb_buf, NORB_SPAN);
     for (i = 0u; i < NORB_SPAN; i++) {
         if (s_norb_buf[i] != norb_pat(base + i)) { exact = 0; }
@@ -721,9 +703,9 @@ void tiku_nor_bench_run(void)
         const volatile uint8_t *ap =
             (const volatile uint8_t *)(TIKU_NOR_XIP_BASE + base);
         exact = 1;
-        t0 = norb_cyc_now();
+        t0 = tiku_ambiq_cycles();
         for (i = 0u; i < NORB_SPAN; i++) { s_norb_buf[i] = ap[i]; }
-        cyc = norb_cyc_now() - t0;
+        cyc = tiku_ambiq_cycles() - t0;
         for (i = 0u; i < NORB_SPAN; i++) {
             if (s_norb_buf[i] != norb_pat(base + i)) { exact = 0; }
         }
@@ -734,9 +716,9 @@ void tiku_nor_bench_run(void)
     }
 
     /* Subsector erase, inside the sector already spent above. */
-    t0 = norb_cyc_now();
+    t0 = tiku_ambiq_cycles();
     exact = (tiku_nor_erase(base, 1, 0) == TIKU_NOR_OK);
-    cyc = norb_cyc_now() - t0;
+    cyc = tiku_ambiq_cycles() - t0;
     if (exact && tiku_nor_read(base, s_norb_buf, 4096u) == TIKU_NOR_OK) {
         for (i = 0u; i < 4096u; i++) {
             if (s_norb_buf[i] != 0xFFu) { exact = 0; }
@@ -749,12 +731,6 @@ void tiku_nor_bench_run(void)
     SHELL_PRINTF("  erase commands this run: %lu (total %lu)\n",
                  (unsigned long)(s_erases - erases_before),
                  (unsigned long)s_erases);
-
-    {   /* restore the DWT state saved at the start */
-        volatile uint32_t *demcr  = (volatile uint32_t *)0xE000EDFCUL;
-        volatile uint32_t *dwtctl = (volatile uint32_t *)0xE0001000UL;
-        *dwtctl = ctl0; *demcr = demcr0;
-    }
 }
 
 uint32_t tiku_nor_scan_turnaround(uint32_t addr, const uint8_t *want,

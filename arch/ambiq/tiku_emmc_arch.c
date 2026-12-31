@@ -21,6 +21,7 @@
 #include "tiku_emmc_arch.h"
 #include "tiku_gpio_arch.h"
 #include "tiku_cpu_common.h"
+#include "tiku_cpu_freq_boot_arch.h"     /* the cycle counter                */
 #include "apollo510.h"
 #include "hal/tiku_cpu.h"                /* dcache clean/invalidate: DMA     */
 #include <kernel/cpu/tiku_hang.h>
@@ -190,28 +191,13 @@ static uint8_t s_ext[TIKU_EMMC_BLOCK_SIZE] __attribute__((aligned(4)));
 /* CYCLE CLOCK                                                               */
 /*---------------------------------------------------------------------------*/
 
-/* DWT CYCCNT times the init steps, the data-phase deadlines and the bench. */
 extern unsigned long tiku_cpu_ambiq_clock_get_hz(void);
 
-/* DEMCR and the DWT's control and cycle-count words; a host model defines
- * these to words of its own. */
-#ifndef TIKU_AMBIQ_DWT_DEMCR
-#define TIKU_AMBIQ_DWT_DEMCR  (*(volatile uint32_t *)0xE000EDFCUL)
-#define TIKU_AMBIQ_DWT_CTRL   (*(volatile uint32_t *)0xE0001000UL)
-#define TIKU_AMBIQ_DWT_CYCCNT (*(volatile uint32_t *)0xE0001004UL)
-#endif
-
-/** @brief Start the DWT cycle counter (TRCENA, CYCCNTENA). */
-static void cyc_enable(void)
-{
-    TIKU_AMBIQ_DWT_DEMCR |= (1u << 24);     /* TRCENA                      */
-    TIKU_AMBIQ_DWT_CTRL  |= 1u;             /* CYCCNTENA                   */
-}
-
-/** @brief Read the DWT cycle counter. */
+/** @brief The cycle counter, which times the init steps, the data-phase
+ *         deadlines and the bench. */
 static inline uint32_t cyc_now(void)
 {
-    return TIKU_AMBIQ_DWT_CYCCNT;
+    return tiku_ambiq_cycles();
 }
 
 /** @brief Convert cycles to microseconds at the current core clock. */
@@ -253,7 +239,7 @@ uint32_t tiku_emmc_scratch_lba(void)
 #define EMMC_CHUNK_US  2000000u          /* max wire time in one command     */
 
 /*
- * Spin ceiling behind the time budgets: a loop bounded only by DWT CYCCNT
+ * Spin ceiling behind the time budgets: a loop bounded only by the counter
  * never ends if the counter stops, and a debug probe detaching or a
  * low-power transition can stop it.  The largest budget, 8 s, is about 800k
  * iterations at the backoff's 10 us floor, so four million is above any real
@@ -939,7 +925,6 @@ tiku_emmc_err_t tiku_emmc_init_at(unsigned width, uint32_t hz)
     uint32_t spins;
     uint32_t t_start;
 
-    cyc_enable();
     t_start = cyc_now();
     s_ladder_us = 0u;
     s_init_us   = 0u;
@@ -1219,7 +1204,6 @@ tiku_emmc_err_t tiku_emmc_sleep(void)
     s_op_us = 0u;   /* a refused op has no duration; never report a stale one */
     if (!s_up)    { return TIKU_EMMC_ERR_POWER; }
     if (s_asleep) { return TIKU_EMMC_OK; }
-    cyc_enable();
     t0 = cyc_now();
 
     /* Wait out any programming first: a card told to sleep mid-write may
@@ -1252,7 +1236,6 @@ tiku_emmc_err_t tiku_emmc_wake(void)
     s_op_us = 0u;
     if (!s_up)     { return TIKU_EMMC_ERR_POWER; }
     if (!s_asleep) { return TIKU_EMMC_OK; }
-    cyc_enable();
     t0 = cyc_now();
 
     trace("cmd5-awake");
@@ -1667,7 +1650,6 @@ void tiku_emmc_bench_run(void)
     span_blk   = (s_clock_hz < 1000000u) ? 128u : BENCH_BLOCKS;
     span_bytes = span_blk * TIKU_EMMC_BLOCK_SIZE;
 
-    cyc_enable();
     SHELL_PRINTF("emmcbench @ %u-bit, %lu Hz  (scratch LBA %lu, %lu KB span)\n",
                  s_bus_width, (unsigned long)s_clock_hz,
                  (unsigned long)base, (unsigned long)(span_bytes / 1024u));
@@ -1894,7 +1876,6 @@ static int      s_stg_xip;
 tiku_emmc_err_t tiku_emmc_stage_open(void)
 {
     if (!bench_workspace_open()) { return TIKU_EMMC_ERR_NOMEM; }
-    cyc_enable();
     s_stg_off = 0u;
     s_stg_src = 2166136261u;
     s_stg_rd  = 0u;
@@ -2007,7 +1988,6 @@ void tiku_emmc_stage_run(uint32_t mb, uint32_t src_lba)
     }
     if (!bench_workspace_open()) { bench_buf_refused("stage"); return; }
 
-    cyc_enable();
     /* XIP is turned off for the command-queue transfers and turned back on
      * after if it was on, which makes the staged image addressable. */
     xip_was = tiku_psram_xip_enabled();

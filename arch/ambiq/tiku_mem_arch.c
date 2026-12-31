@@ -19,6 +19,7 @@
 #include "tiku_mem_arch.h"
 #include "tiku_mpu_arch.h"  /* arch NVM window around the mirror restore */
 #include "tiku_cpu_common.h"  /* tiku_cpu_ambiq_delay_us (bench) */
+#include "tiku_cpu_freq_boot_arch.h"  /* tiku_ambiq_cycles (bench) */
 #include "tiku_mram_bench.h"  /* tiku_mem_nvm_bench_row_t */
 #include <hal/tiku_cpu.h>   /* tiku_cpu_dcache_clean / _invalidate */
 
@@ -300,15 +301,9 @@ void tiku_mem_arch_nvm_flush(void)
 /* MRAM PROGRAM-TIMING BENCHMARK                                             */
 /*---------------------------------------------------------------------------*/
 
-/* Raw DWT cycle counter (Cortex-M55), addressed directly as tiku_cpu_common.c
- * addresses SysTick.  SysTick reloads every kernel tick, too short a span to
- * time a program of up to milliseconds in one read, so the bench uses the
- * 32-bit DWT counter and calibrates its rate against the SysTick delay. */
-#ifndef TIKU_DWT_CTRL           /* a host model defines its own */
-#define TIKU_DWT_CTRL    (*(volatile uint32_t *)0xE0001000UL)
-#define TIKU_DWT_CYCCNT  (*(volatile uint32_t *)0xE0001004UL)
-#define TIKU_SCB_DEMCR   (*(volatile uint32_t *)0xE000EDFCUL)
-#endif
+/* SysTick reloads every kernel tick, too short a span to time a program of up
+ * to milliseconds in one read, so the bench uses the 32-bit cycle counter and
+ * calibrates its rate against the SysTick delay. */
 
 uint8_t tiku_mem_arch_nvm_bench(tiku_mem_nvm_bench_row_t *rows, uint8_t max,
                                 unsigned long *dwt_hz_out)
@@ -325,13 +320,9 @@ uint8_t tiku_mem_arch_nvm_bench(tiku_mem_nvm_bench_row_t *rows, uint8_t max,
     if (bench_off < TIKU_NVM_MIRROR_HDR_BYTES ||
         uninit_bytes() > bench_off - TIKU_NVM_MIRROR_HDR_BYTES) { return 0U; }
 
-    TIKU_SCB_DEMCR |= (1UL << 24);     /* TRCENA */
-    TIKU_DWT_CYCCNT = 0U;
-    TIKU_DWT_CTRL  |= 1UL;             /* CYCCNTENA */
-
-    c0 = TIKU_DWT_CYCCNT;
+    c0 = tiku_ambiq_cycles();
     tiku_cpu_ambiq_delay_us(5000u);    /* 5 ms */
-    c1 = TIKU_DWT_CYCCNT;
+    c1 = tiku_ambiq_cycles();
     if (dwt_hz_out) { *dwt_hz_out = (unsigned long)(c1 - c0) * 200UL; }
 
     for (i = 0U; i < nsizes && count < max; i++) {
@@ -355,11 +346,11 @@ uint8_t tiku_mem_arch_nvm_bench(tiku_mem_nvm_bench_row_t *rows, uint8_t max,
         for (r = 0U; r < 4U; r++) {    /* best-of-4 discards outliers */
             __asm__ volatile ("mrs %0, primask" : "=r"(primask));
             __asm__ volatile ("cpsid i" ::: "memory");
-            c0 = TIKU_DWT_CYCCNT;
+            c0 = tiku_ambiq_cycles();
             (void)NV_PROGRAM_MAIN2(AMBIQ_MRAM_PROGRAM_KEY, AMBIQ_MRAM_OP_PROGRAM,
                                    (uint32_t)(uintptr_t)g_nvm_snap,
                                    dst_word_off, words);
-            c1 = TIKU_DWT_CYCCNT;
+            c1 = tiku_ambiq_cycles();
             __asm__ volatile ("msr primask, %0" : : "r"(primask) : "memory");
             if ((c1 - c0) < best) { best = c1 - c0; }
         }

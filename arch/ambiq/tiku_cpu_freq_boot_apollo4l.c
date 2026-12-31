@@ -191,6 +191,12 @@ void tiku_cpu_boot_ambiq_power_wfi_enter(void) {
     __asm__ volatile ("wfi");
 }
 
+uint32_t tiku_ambiq_cycles(void) {
+    CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+    DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
+    return DWT->CYCCNT;
+}
+
 unsigned long tiku_cpu_ambiq_clock_get_hz(void) { return s_core_hz; }
 
 unsigned long tiku_cpu_ambiq_smclk_get_hz(void) { return s_core_hz; }

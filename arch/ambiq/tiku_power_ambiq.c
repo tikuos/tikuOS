@@ -25,7 +25,7 @@
 #include <arch/ambiq/tiku_timer_arch.h> /* tick rate, STIMER reclock          */
 #include <kernel/timers/tiku_clock.h>   /* tickless stretch (tick flag)       */
 #include <arch/ambiq/tiku_uart_arch.h>  /* console re-init (uart flag)        */
-#include <arch/ambiq/tiku_cpu_freq_boot_arch.h> /* SIMOBUCK enable (autorun) */
+#include <arch/ambiq/tiku_cpu_freq_boot_arch.h> /* SIMOBUCK enable, cycles   */
 
 /*---------------------------------------------------------------------------*/
 /* TIMEBASE -- the always-on STIMER                                          */
@@ -124,13 +124,8 @@ void tiku_ambiq_cache_geometry(uint32_t *i_bytes, uint32_t *d_bytes,
 /* CORE CLOCK MEASUREMENT                                                    */
 /*---------------------------------------------------------------------------*/
 
-/* DWT CYCCNT is a free-running 32-bit core-cycle counter with no reload: at
- * 96-250 MHz it wraps every 17-45 s, so a 16 ms window is unambiguous. */
-#define TIKU_SCB_DEMCR   (*(volatile uint32_t *)0xE000EDFCUL)
-#define TIKU_DWT_CTRL    (*(volatile uint32_t *)0xE0001000UL)
-#define TIKU_DWT_CYCCNT  (*(volatile uint32_t *)0xE0001004UL)
-#define TIKU_DWT_CYCCNTENA (1UL << 0)
-#define TIKU_SCB_TRCENA    (1UL << 24)
+/* The cycle counter is 32 bits and has no reload: at 96-250 MHz it wraps
+ * every 17-45 s, so a 16 ms window is unambiguous. */
 
 unsigned long tiku_ambiq_cpu_hz_measure(void)
 {
@@ -138,20 +133,16 @@ unsigned long tiku_ambiq_cpu_hz_measure(void)
     uint32_t freeze = 0u;
     uint32_t target = TIKU_AMBIQ_STIMER_HZ / 64u;    /* ~16 ms             */
 
-    /* TRCENA and the cycle counter are turned on and left on. */
-    TIKU_SCB_DEMCR |= TIKU_SCB_TRCENA;
-    TIKU_DWT_CTRL  |= TIKU_DWT_CYCCNTENA;
-    __DSB();
-    c0 = TIKU_DWT_CYCCNT;
+    c0 = tiku_ambiq_cycles();
     t0 = tiku_ambiq_stimer_now();
-    /* Returns 0 if CYCCNT does not advance within 100000 polls. */
-    if (TIKU_DWT_CYCCNT == c0) {
+    /* Returns 0 if the counter does not advance within 100000 polls. */
+    if (tiku_ambiq_cycles() == c0) {
         uint32_t guard = 0u;
-        while (TIKU_DWT_CYCCNT == c0 && guard < 100000u) { guard++; }
-        if (TIKU_DWT_CYCCNT == c0) {
+        while (tiku_ambiq_cycles() == c0 && guard < 100000u) { guard++; }
+        if (tiku_ambiq_cycles() == c0) {
             return 0ul;                  /* no DWT cycle counter */
         }
-        c0 = TIKU_DWT_CYCCNT;
+        c0 = tiku_ambiq_cycles();
         t0 = tiku_ambiq_stimer_now();
     }
     /* Returns 0 if the STIMER reads the same for 2000000 polls in a row:
@@ -167,7 +158,7 @@ unsigned long tiku_ambiq_cpu_hz_measure(void)
         }
         dt = now - t0;
     } while (dt < target);
-    c1 = TIKU_DWT_CYCCNT;
+    c1 = tiku_ambiq_cycles();
     if (dt == 0u) {
         return 0ul;
     }
@@ -501,15 +492,12 @@ void tiku_ambiq_power_autorun(void)
 
     (void)tiku_ambiq_sleep_probe(5000u, 0u);     /* SWD can attach here */
 
-    /* Step 2: SIMOBUCK on; crypto, OTP, NVM1 and ROM powered down;
-     * DWT_CTRL.CYCCNTENA and DEMCR.TRCENA cleared. */
+    /* Step 2: SIMOBUCK on; crypto, OTP, NVM1 and ROM powered down. */
     (void)tiku_cpu_freq_ambiq_simobuck_enable();
     PWRCTRL->DEVPWREN_b.PWRENCRYPTO = 0u;
     PWRCTRL->DEVPWREN_b.PWRENOTP    = 0u;
     PWRCTRL->MEMPWREN_b.PWRENNVM1   = 0u;
     PWRCTRL->MEMPWREN_b.PWRENROM    = 0u;
-    (*(volatile uint32_t *)0xE0001000UL) &= ~1UL;
-    (*(volatile uint32_t *)0xE000EDFCUL) &= ~(1UL << 24);
     (void)tiku_ambiq_spin_probe(2000u);          /* marker B: past step 2 */
 
     /* Reclock the counter and both timer clients together. */

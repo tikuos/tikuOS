@@ -65,7 +65,7 @@ void tiku_ambiq_cache_geometry(uint32_t *i_bytes, uint32_t *d_bytes,
  * @brief Measure the core clock in Hz by counting DWT CYCCNT cycles over a
  *        ~16 ms STIMER window.
  *
- * Leaves DEMCR.TRCENA and the cycle counter on.
+ * Leaves the cycle counter on until the kernel's next idle.
  *
  * @note Spins until the window elapses, or until the STIMER reads the same
  *       for 2000000 polls in a row.

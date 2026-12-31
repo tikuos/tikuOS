@@ -48,7 +48,8 @@ void tiku_cpu_boot_ambiq_init(void);
 void tiku_cpu_freq_ambiq_init(unsigned int cpu_freq);
 
 /**
- * @brief Idle the core with WFI until the next enabled interrupt.
+ * @brief Idle the core with WFI until the next enabled interrupt; call with
+ *        interrupts masked.
  *
  * The STIMER kernel tick, console UART RX and any other enabled IRQ wake it.
  */
@@ -63,6 +64,17 @@ void tiku_cpu_boot_ambiq_power_wfi_enter(void);
  * the OTP powered this is a plain WFI.
  */
 void tiku_cpu_boot_ambiq_power_deep_enter(void);
+
+/**
+ * @brief The core's cycle counter (DWT CYCCNT), started when it is off.
+ *
+ * On Apollo510 each idle of the kernel stops the counter, which saves about
+ * 60 uA, and the next call starts it from the same count: a difference across
+ * an idle leaves out the sleep and the time up to that call.
+ *
+ * @note Callable from threads and interrupt handlers.
+ */
+uint32_t tiku_ambiq_cycles(void);
 
 /**
  * @brief A driver's call before each deep sleep, with interrupts masked: it

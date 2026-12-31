@@ -21,6 +21,7 @@
 #include "tiku_psram_arch.h"
 #include "tiku_gpio_arch.h"      /* tiku_ambiq_gpio_pad_config()             */
 #include "tiku_cpu_common.h"     /* tiku_cpu_ambiq_delay_us()                */
+#include "tiku_cpu_freq_boot_arch.h"  /* tiku_ambiq_cycles()            */
 #include "hal/tiku_cpu.h"        /* D-cache clean and invalidate             */
 #include <kernel/cpu/tiku_hang.h>   /* check-in from the bench loops         */
 #include <shell/tiku_shell_io.h> /* bench reports via SHELL_PRINTF    */
@@ -1339,18 +1340,6 @@ extern unsigned long tiku_cpu_ambiq_clock_get_hz(void);
 #define BENCH_BUF   65536u
 static uint8_t s_bench_buf[BENCH_BUF] __attribute__((aligned(32)));
 
-/** @brief Enable DWT CYCCNT, saving DEMCR and DWT_CTRL; returns CYCCNT. */
-static uint32_t bench_cycles_begin(uint32_t *demcr0, uint32_t *ctl0)
-{
-    volatile uint32_t *demcr  = (volatile uint32_t *)0xE000EDFCUL;
-    volatile uint32_t *dwtctl = (volatile uint32_t *)0xE0001000UL;
-    volatile uint32_t *cyccnt = (volatile uint32_t *)0xE0001004UL;
-    *demcr0 = *demcr; *ctl0 = *dwtctl;
-    *demcr |= (1u << 24);
-    *dwtctl |= 1u;
-    return *cyccnt;
-}
-
 /** @brief Print one leg: KB moved, microseconds, MB/s and the verdict. */
 static void bench_report(const char *leg, uint32_t bytes, uint32_t cyc,
                          int exact)
@@ -1376,8 +1365,7 @@ static inline uint8_t bench_pat(uint32_t a)
 void tiku_psram_bench_run(void)
 {
     volatile uint8_t *ap = (volatile uint8_t *)TIKU_PSRAM_XIP_BASE;
-    uint32_t demcr0, ctl0, t0, t1, i, off;
-    volatile uint32_t *cyccnt = (volatile uint32_t *)0xE0001004UL;
+    uint32_t t0, t1, i, off;
     uint64_t sum, expect;
     int exact;
 
@@ -1387,12 +1375,10 @@ void tiku_psram_bench_run(void)
     }
     SHELL_PRINTF("psrambench @ io clock %lu Hz, span %lu KB\n",
                  tiku_psram_clock_hz(), (unsigned long)(BENCH_SPAN / 1024u));
-    t0 = bench_cycles_begin(&demcr0, &ctl0);
-    (void)t0;
 
     /* ---- leg 1: XIP sequential WRITE (CPU stores through the aperture) --- */
     (void)tiku_psram_xip_enable(1);
-    t0 = *cyccnt;
+    t0 = tiku_ambiq_cycles();
     for (off = 0u; off < BENCH_SPAN; off += 4u) {
         uint32_t a = off;
         uint32_t w = (uint32_t)bench_pat(a) |
@@ -1402,7 +1388,7 @@ void tiku_psram_bench_run(void)
         *(volatile uint32_t *)(ap + off) = w;
     }
     tiku_cpu_dcache_clean((const void *)ap, BENCH_SPAN);
-    t1 = *cyccnt;
+    t1 = tiku_ambiq_cycles();
     tiku_hang_checkin();
     tiku_cpu_dcache_invalidate((const void *)ap, BENCH_SPAN);
     exact = 1;
@@ -1422,13 +1408,13 @@ void tiku_psram_bench_run(void)
         for (c = 0u; c < 2u; c++) {
             uint32_t chunk = chunks[c];
             exact = 1;
-            t0 = *cyccnt;
+            t0 = tiku_ambiq_cycles();
             for (off = 0u; off < BENCH_SPAN; off += chunk) {
                 if (tiku_psram_dma(off, s_bench_buf, chunk, 0)
                         != TIKU_PSRAM_OK) { exact = 0; break; }
                 tiku_hang_checkin();
             }
-            t1 = *cyccnt;
+            t1 = tiku_ambiq_cycles();
             /* verify the last tile, untimed */
             tiku_cpu_dcache_invalidate(s_bench_buf, chunk);
             sum = 0u; expect = 0u;
@@ -1447,13 +1433,13 @@ void tiku_psram_bench_run(void)
         s_bench_buf[i] = (uint8_t)~bench_pat(i % 16384u);
     }
     tiku_cpu_dcache_clean(s_bench_buf, BENCH_BUF);
-    t0 = *cyccnt;
+    t0 = tiku_ambiq_cycles();
     for (off = 0u; off < BENCH_SPAN; off += BENCH_BUF) {
         if (tiku_psram_dma(off, s_bench_buf, BENCH_BUF, 1)
                 != TIKU_PSRAM_OK) { break; }
         tiku_hang_checkin();
     }
-    t1 = *cyccnt;
+    t1 = tiku_ambiq_cycles();
     exact = off == BENCH_SPAN;
     if (exact) {
         if (tiku_psram_xip_enable(1) != TIKU_PSRAM_OK) {
@@ -1491,13 +1477,13 @@ void tiku_psram_bench_run(void)
             /* Each call moves BENCH_BUF in segments of seg bytes, and the
              * loop covers the whole span, so the bytes reported are the bytes
              * moved. */
-            t0 = *cyccnt;
+            t0 = tiku_ambiq_cycles();
             for (off = 0u; off < BENCH_SPAN; off += BENCH_BUF) {
                 if (tiku_psram_cq_xfer(off, s_bench_buf, BENCH_BUF,
                         seg, 1) != TIKU_PSRAM_OK) { exact = 0; break; }
                 tiku_hang_checkin();
             }
-            t1 = *cyccnt;
+            t1 = tiku_ambiq_cycles();
             bench_report((c2 == 0u) ? "cq-wr16k" : "cq-wr64k",
                          BENCH_SPAN, t1 - t0, exact);
         }
@@ -1505,7 +1491,7 @@ void tiku_psram_bench_run(void)
          * overwriting the last in the 64 KB buffer; the checksum covers the
          * final buffer only, as in dma-read. */
         exact = 1;
-        t0 = *cyccnt;
+        t0 = tiku_ambiq_cycles();
         for (off = 0u; off < BENCH_SPAN; off += (64u * 16384u)) {
             uint32_t k2;
             for (k2 = 0u; k2 < 64u; k2 += 4u) {
@@ -1516,7 +1502,7 @@ void tiku_psram_bench_run(void)
             }
             tiku_hang_checkin();
         }
-        t1 = *cyccnt;
+        t1 = tiku_ambiq_cycles();
         tiku_cpu_dcache_invalidate(s_bench_buf, BENCH_BUF);
         sum = 0u; expect = 0u;
         for (i = 0u; i < BENCH_BUF; i++) {
@@ -1531,13 +1517,13 @@ void tiku_psram_bench_run(void)
     (void)tiku_psram_xip_enable(1);
     tiku_cpu_dcache_invalidate((const void *)ap, BENCH_SPAN);
     sum = 0u;
-    t0 = *cyccnt;
+    t0 = tiku_ambiq_cycles();
     for (off = 0u; off < BENCH_SPAN; off += 4u) {
         uint32_t w = *(volatile uint32_t *)(ap + off);
         sum += (w & 0xFFu) + ((w >> 8) & 0xFFu) +
                ((w >> 16) & 0xFFu) + (w >> 24);
     }
-    t1 = *cyccnt;
+    t1 = tiku_ambiq_cycles();
     tiku_hang_checkin();
     /* Legs 3 and 3b wrote the inverted pattern in BENCH_BUF tiles. */
     expect = 0u;
@@ -1551,7 +1537,7 @@ void tiku_psram_bench_run(void)
         uint32_t lcg = 0x2026u, n_reads = 2048u, r;
         static uint8_t tmp[512];
         sum = 0u;
-        t0 = *cyccnt;
+        t0 = tiku_ambiq_cycles();
         for (r = 0u; r < n_reads; r++) {
             uint32_t a;
             lcg = lcg * 1103515245u + 12345u;
@@ -1561,7 +1547,7 @@ void tiku_psram_bench_run(void)
             sum += tmp[0] + tmp[511];
             tiku_hang_checkin();
         }
-        t1 = *cyccnt;
+        t1 = tiku_ambiq_cycles();
         bench_report("random512", n_reads * 512u, t1 - t0, -1);
         SHELL_PRINTF("  (random leg: %lu reads of 512 B across the full"
                      " 64 MB; latency %lu us/read)\n",
@@ -1570,13 +1556,6 @@ void tiku_psram_bench_run(void)
                                       tiku_cpu_ambiq_clock_get_hz()) / n_reads));
     }
     (void)tiku_psram_xip_enable(0);
-
-    /* restore the DWT state saved at the start */
-    {
-        volatile uint32_t *demcr  = (volatile uint32_t *)0xE000EDFCUL;
-        volatile uint32_t *dwtctl = (volatile uint32_t *)0xE0001000UL;
-        *dwtctl = ctl0; *demcr = demcr0;
-    }
     SHELL_PRINTF("psrambench done\n");
 }
 
