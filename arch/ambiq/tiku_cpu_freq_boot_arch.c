@@ -602,10 +602,11 @@ void tiku_cpu_freq_ambiq_init(unsigned int cpu_freq) {
 }
 
 /*---------------------------------------------------------------------------*/
-/* CYCLE COUNTER                                                             */
+/* CYCLE COUNTER AND VECTOR UNIT                                             */
 /*---------------------------------------------------------------------------*/
 
 static uint8_t s_cycles_on;             /* tiku_ambiq_cycles() started it */
+static volatile uint8_t s_vector_held;  /* tiku_ambiq_vector_hold() raised it */
 static uint32_t s_cycles;               /* the count the last stop left */
 
 /** @brief Set the debug domain's request and wait, bounded, for its status. */
@@ -650,8 +651,37 @@ static void cycles_release(void) {
     }
 }
 
+/** @brief The FP/MVE unit's level in PWRMODCTL.CPDLPSTATE. */
+#define AMBIQ_ELP_MSK      PWRMODCTL_CPDLPSTATE_ELPSTATE_Msk
+#define AMBIQ_ELP(level)   ((level) << PWRMODCTL_CPDLPSTATE_ELPSTATE_Pos)
+
+void tiku_ambiq_vector_hold(void) {
+    uint32_t v;
+
+    if (s_vector_held != 0u) {
+        return;
+    }
+    /* An interrupt's hold between the read and the write stores the same
+     * values, so neither needs masking. */
+    v = PWRMODCTL->CPDLPSTATE;
+    if ((v & AMBIQ_ELP_MSK) == AMBIQ_ELP(2u)) {
+        s_vector_held = 1u;
+        PWRMODCTL->CPDLPSTATE = (v & ~AMBIQ_ELP_MSK) | AMBIQ_ELP(1u);
+    }
+}
+
+/** @brief End a hold. */
+static void vector_release(void) {
+    if (s_vector_held != 0u) {
+        s_vector_held = 0u;
+        PWRMODCTL->CPDLPSTATE =
+            (PWRMODCTL->CPDLPSTATE & ~AMBIQ_ELP_MSK) | AMBIQ_ELP(2u);
+    }
+}
+
 void tiku_cpu_boot_ambiq_power_wfi_enter(void) {
     cycles_release();
+    vector_release();
     __asm__ volatile ("wfi");
 }
 
@@ -760,6 +790,7 @@ void tiku_cpu_boot_ambiq_power_deep_enter(void) {
     int busy = 0;
 
     cycles_release();
+    vector_release();
 
     /* AmbiqSuite sleeps deep from LP mode only with the OTP off; 250 MHz
      * mode would also need its power-switch overrides cleared. */

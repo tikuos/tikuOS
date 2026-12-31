@@ -27,12 +27,20 @@ void tiku_compute_ref_add_s32(const int32_t *a, const int32_t *b,
 #define TIKU_COMPUTE_NATIVE TIKU_COMPUTE_PROVIDER_P4
 #elif defined(__ARM_FEATURE_MVE) && (__ARM_FEATURE_MVE & 1)
 #define TIKU_COMPUTE_NATIVE TIKU_COMPUTE_PROVIDER_MVE
+#define TIKU_COMPUTE_NATIVE_MVE 1
 #else
 #define TIKU_COMPUTE_NATIVE TIKU_COMPUTE_PROVIDER_REFERENCE
 #define tiku_compute_impl_dot_s8(a, b, n, op)  tiku_compute_ref_dot_s8(a, b, n)
 #define tiku_compute_impl_dot_s16(a, b, n, op) tiku_compute_ref_dot_s16(a, b, n)
 #define tiku_compute_impl_add_s32(a, b, out, n) \
     tiku_compute_ref_add_s32(a, b, out, n)
+#endif
+
+#if TIKU_COMPUTE_NATIVE_MVE
+/** @brief Ready the vector unit for a run of calls; called once per run. */
+void tiku_compute_impl_begin(void);
+#else
+#define tiku_compute_impl_begin() ((void)0)
 #endif
 
 #if TIKU_COMPUTE_TRACE

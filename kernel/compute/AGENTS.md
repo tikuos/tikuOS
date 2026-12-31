@@ -12,6 +12,7 @@ tiku_compute.h           status types, the provider, the mode, call counts
 tiku_compute_dot.h       int8 and int16 dot products
 tiku_compute_vector.h    saturating int32 addition
 tiku_compute_matrix.h    int8 matrix times vector
+tiku_compute_row.h       unchecked int8 rows, for an operator that checks once
 tiku_compute.c           the calls: argument checks, then the provider
 tiku_compute_ref.c       reference C for every operation
 tiku_compute_internal.h  what a provider implements; programs do not include it
@@ -42,6 +43,13 @@ vector provider can execute scalar tails or fallbacks.
 An MVE instruction faults until CPACR grants access to CP10 and CP11, so
 the start-up code of each port with MVE grants it.
 
+On the Apollo510 the vector unit rests in retention, and the core drops it
+there whenever no vector instruction ran for a moment; the next one then
+waits about 150 cycles. A call on the MVE provider asks the port to keep
+the unit on (`tiku_ambiq_vector_hold()`) and the kernel's next idle ends
+that. The unit adds about 60 µA at the TikuComputer-Apollo's 5 V input
+while it is held.
+
 The P4 provider checks the complete operands against the PIE-accessible
 0x40000000–0x4fffffff window. Operands outside it, including LP SRAM,
 and calls with PIE disabled use reference arithmetic. Unaligned operands
@@ -53,8 +61,12 @@ accumulator; int8 reductions use at most 33,554,416. The entry vector
 state is restored unless it was already dirty.
 
 MVE int8 reductions use at most 131,056 products per int32 accumulator
-and combine chunks in int64. Int16 reductions accumulate in int64.
-Both accelerated providers handle incomplete vectors with scalar code.
+and combine chunks in int64. Int16 reductions accumulate in int64. The
+last vector of an MVE loop runs under a predicate that leaves out the
+lanes past the end, so a call of any length runs no scalar arithmetic. The
+P4 provider handles incomplete vectors with scalar code. The Makefile
+compiles the MVE provider at `-O2` without `ivopts`, where GCC 15 forms
+tail-predicated hardware loops.
 No hardware-loop instruction encoding is added by the P4 provider.
 
 ## Mode and counts
@@ -68,7 +80,8 @@ No hardware-loop instruction encoding is added by the P4 provider.
 
 `write /sys/compute/mode reference` compares both providers in one image.
 The mode is read once a call: a matrix call finishes on the provider it
-started with. Rejected calls, and matrix calls without rows or columns, are
+started with, and a run of rows on the one `tiku_compute_rows_begin()`
+returned. A run counts as one call. Rejected calls, and matrix calls without rows or columns, are
 not counted.
 `tiku_compute_provider(op)` reports the provider that runs an operation in
 the present mode, and `TIKU_COMPUTE_PROVIDER_UNKNOWN` for an unknown
@@ -89,6 +102,18 @@ the usable length to the target's address space. Matrix row stride counts
 int8 elements. It must be at least the column count for nonempty work.
 Row padding contributes to the input span but is not read by arithmetic.
 The last row needs its column elements, without trailing padding.
+
+## Rows
+
+`tiku_compute_row_dot_s8()` is the int8 dot product without argument checks,
+for an operator that has checked its whole tensor. The operator calls
+`tiku_compute_rows_begin()` once and passes its result to every row. The
+matrix call and the dense layer of TikuKits work this way.
+
+At 96 MHz on the Apollo510 a row of 256 elements takes 113 cycles and the
+checks of `tiku_compute_dot_s8()` about 90. The MVE provider is faster than
+reference C from 3 elements when the vector unit is on and from 22 when it
+has to wake, so the service has no length below which it uses C.
 
 ## Buffers and errors
 
@@ -162,7 +187,7 @@ sums check numerical results. Mutated providers exercise the tests for
 tails, result width, saturation, stride and overlap errors.
 
 Host PIE and MVE instruction models exercise the production provider
-control flow. They do not execute the target instructions. TikuBench's
+control flow, for MVE at every length from 0 to 67 elements. They do not execute the target instructions. TikuBench's
 `compute-p4`, `compute-mve`, `ml-dense` and `ml-chain` categories provide
 board tests. The P4 compute, dense and model categories pass on the
 FireBeetle 2. `compute-mve` passes on the Apollo510 of the
@@ -177,9 +202,16 @@ staging. These timings include scalar tails and shared-wrapper checks where
 applicable, with counter updates disabled. They are workload measurements,
 not a guarantee for other lengths, alignments or memory locations.
 
-On the Apollo510 at 96 MHz, an int8 reduction of 16,384 SRAM elements
-took 79.5 µs through the shared MVE call and 1,198 µs through the shared
-reference call. A 64-row matrix of 256 columns took 235 µs and 1,217 µs.
-Measured at the board's 5 V input, the energy above idle fell from
-20.1 µJ to 1.77 µJ for the reduction and from 20.4 µJ to 3.52 µJ for the
-matrix. The MVE provider adds 304 bytes of code.
+On the TikuComputer-Apollo's Apollo510 at 96 MHz, with operands in tightly
+coupled memory, both modes of one image, and energy above idle at the
+board's 5 V input:
+
+| Call | MVE | Reference |
+|---|---|---|
+| int8 dot, 16,384 elements | 45.1 µs, 1.49 µJ | 1,197 µs, 23.8 µJ |
+| int8 dot, 256 elements | 2.32 µs, 0.054 µJ | 20.1 µs, 0.40 µJ |
+| int8 matrix, 64 rows of 256 | 77.5 µs, 2.15 µJ | 1,222 µs, 24.0 µJ |
+| int16 dot, 8,192 elements | 45.0 µs, 1.53 µJ | 685 µs, 12.7 µJ |
+| int32 add, 4,096 elements | 76.9 µs, 2.28 µJ | 826 µs, 14.9 µJ |
+
+The MVE provider is about 250 bytes of code.

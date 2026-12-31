@@ -12,17 +12,19 @@
 #include "tiku_compute_dot.h"
 #include "tiku_compute_vector.h"
 #include "tiku_compute_matrix.h"
+#include "tiku_compute_row.h"
 #include "tiku_compute_internal.h"
 #include <stddef.h>
+
+/* The checks fold to a few compares once inlined with their constants, which
+ * -Os does not do by itself: smaller than the calls, and 150 cycles less a
+ * dot product on a Cortex-M55. */
+#define CHECK_INLINE static inline __attribute__((always_inline))
 
 static volatile uint8_t s_mode;                /* tiku_compute_mode_t */
 static uint32_t s_calls[2];                    /* by reference C, by vectors */
 
-/**
- * @brief Choose the provider of one call and count the call.
- * @return 1 for the vector provider, 0 for reference C.
- */
-static int choose(void)
+int tiku_compute_rows_begin(void)
 {
     int vector = s_mode == TIKU_COMPUTE_MODE_AUTO &&
                  TIKU_COMPUTE_NATIVE != TIKU_COMPUTE_PROVIDER_REFERENCE;
@@ -32,6 +34,9 @@ static int choose(void)
 #else
     (void)__atomic_fetch_add(&s_calls[vector], 1U, __ATOMIC_RELAXED);
 #endif
+    if (vector) {
+        tiku_compute_impl_begin();
+    }
     return vector;
 }
 
@@ -46,53 +51,61 @@ static int64_t dot_s8(const int8_t *a, const int8_t *b, uint32_t n,
     return tiku_compute_ref_dot_s8(a, b, n);
 }
 
-/** @brief Check natural alignment and representable byte and address extents. */
-static tiku_compute_status_t span(const void *ptr, uint64_t bytes,
-                                  uintptr_t alignment)
+int64_t tiku_compute_row_dot_s8(int run, const int8_t *a, const int8_t *b,
+                                uint32_t n)
+{
+    return dot_s8(a, b, n, TIKU_COMPUTE_DOT_S8, run);
+}
+
+/** @brief Check natural alignment, and that @p n elements of @p size bytes fit
+ *         in a byte count and below the top of the address range. */
+CHECK_INLINE tiku_compute_status_t span(const void *ptr, uint64_t n,
+                                         uintptr_t size, uintptr_t alignment)
 {
     uintptr_t base = (uintptr_t)ptr;
-    if (bytes == 0) {
+    uintptr_t room = UINTPTR_MAX - base;
+
+    if (n == 0) {
         return TIKU_COMPUTE_OK;
     }
     if (ptr == NULL || base % alignment != 0) {
         return TIKU_COMPUTE_ERR_PARAM;
     }
-    if (bytes > SIZE_MAX || bytes > UINTPTR_MAX ||
-        bytes > UINTPTR_MAX - base) {
-        return TIKU_COMPUTE_ERR_RANGE;
-    }
-    return TIKU_COMPUTE_OK;
+#if SIZE_MAX < UINTPTR_MAX
+    room = room > SIZE_MAX ? SIZE_MAX : room;
+#endif
+    return n > room / size ? TIKU_COMPUTE_ERR_RANGE : TIKU_COMPUTE_OK;
 }
 
-/** @brief Test overlap of two validated byte spans. */
-static int overlap(const void *a, uint64_t an, const void *b, uint64_t bn)
+/** @brief Test overlap of two validated, nonempty byte spans. */
+CHECK_INLINE int overlap(const void *a, uintptr_t an, const void *b,
+                          uintptr_t bn)
 {
     uintptr_t ap = (uintptr_t)a;
     uintptr_t bp = (uintptr_t)b;
-    return an != 0 && bn != 0 && ap < bp + (uintptr_t)bn &&
-           bp < ap + (uintptr_t)an;
+    return ap < bp + bn && bp < ap + an;
 }
 
 /** @brief Validate a reduction and its disjoint result before publication. */
-static tiku_compute_status_t dot_spans(const void *a, const void *b,
-                                       uint32_t n, uintptr_t element_size,
-                                       uintptr_t alignment, int64_t *result)
+CHECK_INLINE tiku_compute_status_t dot_spans(const void *a, const void *b,
+                                              uint32_t n, uintptr_t size,
+                                              int64_t *result)
 {
-    uint64_t bytes = (uint64_t)n * element_size;
-    tiku_compute_status_t status = span(result, sizeof(*result), _Alignof(int64_t));
+    tiku_compute_status_t status = span(result, 1, sizeof(*result),
+                                        _Alignof(int64_t));
     if (status != TIKU_COMPUTE_OK) {
         return status;
     }
-    status = span(a, bytes, alignment);
+    status = span(a, n, size, size);
     if (status != TIKU_COMPUTE_OK) {
         return status;
     }
-    status = span(b, bytes, alignment);
+    status = span(b, n, size, size);
     if (status != TIKU_COMPUTE_OK) {
         return status;
     }
-    if (overlap(a, bytes, result, sizeof(*result)) ||
-        overlap(b, bytes, result, sizeof(*result))) {
+    if (n != 0 && (overlap(a, n * size, result, sizeof(*result)) ||
+                   overlap(b, n * size, result, sizeof(*result)))) {
         return TIKU_COMPUTE_ERR_OVERLAP;
     }
     return TIKU_COMPUTE_OK;
@@ -143,10 +156,10 @@ tiku_compute_provider_t tiku_compute_provider(tiku_compute_op_t op)
 tiku_compute_status_t tiku_compute_dot_s8(const int8_t *a, const int8_t *b,
                                          uint32_t n, int64_t *result)
 {
-    tiku_compute_status_t status = dot_spans(a, b, n, sizeof(*a),
-                                             _Alignof(int8_t), result);
+    tiku_compute_status_t status = dot_spans(a, b, n, sizeof(*a), result);
     if (status == TIKU_COMPUTE_OK) {
-        *result = dot_s8(a, b, n, TIKU_COMPUTE_DOT_S8, choose());
+        *result = dot_s8(a, b, n, TIKU_COMPUTE_DOT_S8,
+                         tiku_compute_rows_begin());
     }
     return status;
 }
@@ -154,12 +167,11 @@ tiku_compute_status_t tiku_compute_dot_s8(const int8_t *a, const int8_t *b,
 tiku_compute_status_t tiku_compute_dot_s16(const int16_t *a, const int16_t *b,
                                           uint32_t n, int64_t *result)
 {
-    tiku_compute_status_t status = dot_spans(a, b, n, sizeof(*a),
-                                             _Alignof(int16_t), result);
+    tiku_compute_status_t status = dot_spans(a, b, n, sizeof(*a), result);
     if (status != TIKU_COMPUTE_OK) {
         return status;
     }
-    if (choose()) {
+    if (tiku_compute_rows_begin()) {
         *result = tiku_compute_impl_dot_s16(a, b, n, TIKU_COMPUTE_DOT_S16);
     } else {
         tiku_compute_note(TIKU_COMPUTE_DOT_S16, 0, n);
@@ -171,24 +183,24 @@ tiku_compute_status_t tiku_compute_dot_s16(const int16_t *a, const int16_t *b,
 tiku_compute_status_t tiku_compute_add_s32(const int32_t *a, const int32_t *b,
                                           int32_t *dst, uint32_t n)
 {
-    uint64_t bytes = (uint64_t)n * sizeof(*a);
-    tiku_compute_status_t status = span(a, bytes, _Alignof(int32_t));
+    uintptr_t bytes = n * (uintptr_t)sizeof(*a);
+    tiku_compute_status_t status = span(a, n, sizeof(*a), _Alignof(int32_t));
     if (status != TIKU_COMPUTE_OK) {
         return status;
     }
-    status = span(b, bytes, _Alignof(int32_t));
+    status = span(b, n, sizeof(*b), _Alignof(int32_t));
     if (status != TIKU_COMPUTE_OK) {
         return status;
     }
-    status = span(dst, bytes, _Alignof(int32_t));
+    status = span(dst, n, sizeof(*dst), _Alignof(int32_t));
     if (status != TIKU_COMPUTE_OK) {
         return status;
     }
-    if ((dst != a && overlap(a, bytes, dst, bytes)) ||
-        (dst != b && overlap(b, bytes, dst, bytes))) {
+    if (n != 0 && ((dst != a && overlap(a, bytes, dst, bytes)) ||
+                   (dst != b && overlap(b, bytes, dst, bytes)))) {
         return TIKU_COMPUTE_ERR_OVERLAP;
     }
-    if (choose()) {
+    if (tiku_compute_rows_begin()) {
         tiku_compute_impl_add_s32(a, b, dst, n);
     } else {
         tiku_compute_note(TIKU_COMPUTE_ADD_S32, 0, n);
@@ -202,15 +214,14 @@ tiku_compute_status_t tiku_compute_matvec_s8(const int8_t *matrix,
                                             uint32_t rows, uint32_t cols,
                                             uint32_t stride, int64_t *out)
 {
-    uint64_t matrix_bytes;
-    uint64_t out_bytes = (uint64_t)rows * sizeof(*out);
+    uint64_t extent;
     uint32_t r;
-    int chosen;
+    int run;
     tiku_compute_status_t status;
     if (rows == 0) {
         return TIKU_COMPUTE_OK;
     }
-    status = span(out, out_bytes, _Alignof(int64_t));
+    status = span(out, rows, sizeof(*out), _Alignof(int64_t));
     if (status != TIKU_COMPUTE_OK) {
         return status;
     }
@@ -223,23 +234,23 @@ tiku_compute_status_t tiku_compute_matvec_s8(const int8_t *matrix,
     if (stride < cols) {
         return TIKU_COMPUTE_ERR_PARAM;
     }
-    matrix_bytes = (uint64_t)(rows - 1U) * stride + cols;
-    status = span(matrix, matrix_bytes, _Alignof(int8_t));
+    extent = (uint64_t)(rows - 1U) * stride + cols;
+    status = span(matrix, extent, 1, 1);
     if (status != TIKU_COMPUTE_OK) {
         return status;
     }
-    status = span(vector, cols, _Alignof(int8_t));
+    status = span(vector, cols, 1, 1);
     if (status != TIKU_COMPUTE_OK) {
         return status;
     }
-    if (overlap(matrix, matrix_bytes, out, out_bytes) ||
-        overlap(vector, cols, out, out_bytes)) {
+    if (overlap(matrix, (uintptr_t)extent, out, rows * sizeof(*out)) ||
+        overlap(vector, cols, out, rows * sizeof(*out))) {
         return TIKU_COMPUTE_ERR_OVERLAP;
     }
-    chosen = choose();
+    run = tiku_compute_rows_begin();
     for (r = 0; r < rows; ++r) {
         out[r] = dot_s8(matrix + (size_t)r * stride, vector, cols,
-                        TIKU_COMPUTE_MATVEC_S8, chosen);
+                        TIKU_COMPUTE_MATVEC_S8, run);
     }
     return TIKU_COMPUTE_OK;
 }

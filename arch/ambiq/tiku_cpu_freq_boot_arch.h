@@ -77,6 +77,15 @@ void tiku_cpu_boot_ambiq_power_deep_enter(void);
 uint32_t tiku_ambiq_cycles(void);
 
 /**
+ * @brief Keep the FP/MVE unit powered until the kernel's next idle.
+ *
+ * Apollo510 only.  The unit otherwise drops into retention whenever the core
+ * leaves it unused for a moment, and the next vector instruction waits about
+ * 150 cycles for it.  Threads and interrupt handlers may call this.
+ */
+void tiku_ambiq_vector_hold(void);
+
+/**
  * @brief A driver's call before each deep sleep, with interrupts masked: it
  *        powers its peripheral down when nothing needs it.
  * @return 1 while the peripheral is busy and needs its clocks through the

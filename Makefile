@@ -2787,6 +2787,9 @@ ifneq ($(filter 1,$(TIKU_COMPUTE_ENABLE) $(TIKU_KIT_ML_DENSE_ENABLE)),)
 include kernel/compute/sources.mk
 SRCS += $(TIKU_COMPUTE_SRCS)
 CFLAGS += $(TIKU_COMPUTE_FLAGS)
+# The Helium loops: GCC forms tail-predicated hardware loops at -O2, and with
+# ivopts off it steps the pointers in the loads.
+$(BUILD_DIR)/arch/common/compute/tiku_compute_mve.o: CFLAGS += -O2 -fno-ivopts
 endif
 SRCS += kernel/cpu/tiku_common.c
 SRCS += kernel/cpu/tiku_watchdog.c
