@@ -29,4 +29,38 @@ int tiku_compute_rows_begin(void);
 int64_t tiku_compute_row_dot_s8(int run, const int8_t *a, const int8_t *b,
                                 uint32_t n);
 
+/** @brief The rows of a fully connected int8 layer. */
+typedef struct {
+    const int8_t *weights;      /**< one row for each output */
+    uint32_t stride;            /**< elements from one row to the next */
+    uint32_t inputs;            /**< elements of a row that count */
+    const int32_t *bias;        /**< one for each row, or NULL for zeros */
+    int32_t input_offset;       /**< -127 to 128: the inputs' zero point, negated */
+    const int32_t *multiplier;  /**< for each row, or one for all */
+    const int8_t *shift;        /**< a power of two, as the multiplier */
+    int each;                   /**< 1: a multiplier and a shift for each row */
+    int32_t output_offset;      /**< -128 to 127, added after scaling */
+    int32_t min;                /**< the outputs' bounds, inside int8 */
+    int32_t max;
+} tiku_compute_layer_s8_t;
+
+/**
+ * @brief Compute out[r] for the rows of a layer from @p r up to @p end.
+ *
+ * sum = bias + the sum of weight * (x + input_offset).  An output is sum * 2^shift
+ * for a positive shift, * multiplier / 2^31 to nearest with ties up, * 2^shift for
+ * a negative one with ties away from zero, + output_offset, bounded.
+ * @return @p end, or the first row that has a weight of -128, a multiplier below
+ *         0, a shift outside -31 to 30, or a sum that, shifted left too, does not
+ *         fit an int32_t.  Outputs from that row on hold any value.
+ * @note The caller has checked every span, and the other fields' ranges.
+ */
+uint32_t tiku_compute_layer_s8(int run, const tiku_compute_layer_s8_t *layer,
+                               const int8_t *x, int8_t *out, uint32_t r,
+                               uint32_t end);
+
+/** @brief The largest sum that fits an int32_t after a layer's @p shift, or -1
+ *         for a multiplier or a shift out of range. */
+int32_t tiku_compute_layer_largest(int32_t multiplier, int8_t shift);
+
 #endif

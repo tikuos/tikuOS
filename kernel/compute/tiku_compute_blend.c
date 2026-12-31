@@ -62,7 +62,7 @@ static tiku_compute_status_t sum_spans(const uint8_t *x, const uint8_t *y,
  * assigns to, or empty.  A vector provider of these calls runs every element
  * in vectors. */
 #define RUN(op, out, name, ...) do {                                    \
-    if (tiku_compute_run_begin(TIKU_COMPUTE_NATIVE_U8)) {               \
+    if (tiku_compute_run_begin(TIKU_COMPUTE_NATIVE_HELIUM)) {               \
         tiku_compute_note(op, n, 0);                                    \
         out tiku_compute_impl_##name(__VA_ARGS__);                      \
     } else {                                                            \

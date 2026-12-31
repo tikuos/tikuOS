@@ -42,6 +42,40 @@ void tiku_compute_ref_add_s32(const int32_t *a, const int32_t *b,
     }
 }
 
+int64_t tiku_compute_ref_row_s8(const int8_t *w, const int8_t *x,
+                                int32_t offset, uint32_t n, int8_t *least)
+{
+    int64_t sum = 0;
+    int8_t low = *least;
+    uint32_t i;
+    for (i = 0; i < n; ++i) {
+        sum += w[i] * (x[i] + offset);
+        low = w[i] < low ? w[i] : low;
+    }
+    *least = low;
+    return sum;
+}
+
+int32_t tiku_compute_ref_scale(int32_t value, int32_t multiplier, int8_t shift)
+{
+    int64_t wide = value;
+    int64_t product;
+    int64_t scaled;
+    if (shift > 0) {
+        wide *= INT64_C(1) << shift;
+    }
+    product = wide * multiplier + (INT64_C(1) << 30);
+    scaled = product >= 0 ? product / (INT64_C(1) << 31) :
+             -((-product + (INT64_C(1) << 31) - 1) / (INT64_C(1) << 31));
+    if (shift < 0) {
+        unsigned int right = (unsigned int)(-(int)shift);
+        int64_t magnitude = scaled < 0 ? -scaled : scaled;
+        magnitude = (magnitude + (INT64_C(1) << (right - 1U))) >> right;
+        scaled = scaled < 0 ? -magnitude : magnitude;
+    }
+    return (int32_t)scaled;
+}
+
 /** @brief The smaller of @p v and 255. */
 static uint8_t cap(uint32_t v)
 {

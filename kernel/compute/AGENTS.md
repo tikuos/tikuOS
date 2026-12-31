@@ -13,7 +13,7 @@ tiku_compute.h           status types, the provider, the mode, call counts
 tiku_compute_dot.h       int8 and int16 dot products
 tiku_compute_vector.h    saturating int32 addition
 tiku_compute_matrix.h    int8 matrix times vector
-tiku_compute_row.h       unchecked int8 rows, for an operator that checks once
+tiku_compute_row.h       unchecked int8 rows and layers, for operators
 tiku_compute_blend.h     unsigned bytes: add, multiply, scale, lookup, sums
 tiku_compute.c           the signed calls, the mode and the counts
 tiku_compute_blend.c     the unsigned byte calls
@@ -127,17 +127,31 @@ int8 elements. It must be at least the column count for nonempty work.
 Row padding contributes to the input span but is not read by arithmetic.
 The last row needs its column elements, without trailing padding.
 
-## Rows
+## Rows and layers
 
-`tiku_compute_row_dot_s8()` is the int8 dot product without argument checks,
-for an operator that has checked its whole tensor. The operator calls
-`tiku_compute_rows_begin()` once and passes its result to every row. The
-matrix call and the dense layer of TikuKits work this way.
+`tiku_compute_row.h` has the calls without argument checks, for an operator
+that has checked its whole tensor. The operator calls
+`tiku_compute_rows_begin()` once and passes its result to every call.
 
-At 96 MHz on the Apollo510 a row of 256 elements takes 113 cycles and the
-checks of `tiku_compute_dot_s8()` about 90. The MVE provider is faster than
-reference C from 3 elements when the vector unit is on and from 22 when it
-has to wake, so the service has no length below which it uses C.
+- `tiku_compute_row_dot_s8()` is one int8 dot product.
+- `tiku_compute_layer_s8()` takes rows of int8 weights to int8 outputs: the
+  sum with the bias and the input's zero point, the scaling with double
+  rounding, the output's zero point and its bounds. It returns the first
+  row it cannot compute: a weight of -128, a scale out of range, or a sum
+  that does not fit an int32. The dense layer of TikuKits is this call
+  between its checks and its publication.
+
+The MVE provider computes four rows a pass, so the input is read once for
+all of them, and it folds the zero point into the same accumulators as one
+more product. A group that may hold a refused row goes through the scalar
+rows, which find it. Rows longer than 65,792 elements take the scalar
+path too, with their products on the provider.
+
+At 96 MHz on the Apollo510 a row of 256 elements takes 113 cycles as a dot
+product and 130 as part of a layer; the checks of `tiku_compute_dot_s8()`
+take about 90. The MVE provider is faster than reference C from 3 elements
+when the vector unit is on and from 22 when it has to wake, so the service
+has no length below which it uses C.
 
 ## Buffers and errors
 
@@ -236,6 +250,8 @@ board's 5 V input:
 | int8 dot, 16,384 elements | 45.1 µs, 1.49 µJ | 1,197 µs, 23.8 µJ |
 | int8 dot, 256 elements | 2.32 µs, 0.054 µJ | 20.1 µs, 0.40 µJ |
 | int8 matrix, 64 rows of 256 | 77.5 µs, 2.15 µJ | 1,222 µs, 24.0 µJ |
+| int8 layer, 256 inputs to 64 outputs | 89.0 µs, 2.13 µJ | 2,453 µs, 42.1 µJ |
+| int8 layer, 32 inputs to 16 outputs | 14.1 µs, 0.28 µJ | 191 µs, 2.87 µJ |
 | int16 dot, 8,192 elements | 45.0 µs, 1.53 µJ | 685 µs, 12.7 µJ |
 | int32 add, 4,096 elements | 76.9 µs, 2.28 µJ | 826 µs, 14.9 µJ |
 | byte add, 16,384 elements | 77.0 µs, 2.17 µJ | 1,880 µs, 31.9 µJ |
@@ -244,8 +260,9 @@ board's 5 V input:
 | byte lookup, 16,384 elements | 173 µs, 4.07 µJ | 1,368 µs, 26.7 µJ |
 | byte sum, 16,384 elements | 23.9 µs, 0.77 µJ | 1,368 µs, 23.1 µJ |
 
-The MVE provider is about 250 bytes of code for the signed calls and 960
-for the byte calls, of which the linker keeps those a program uses. `power compute`, in an image built
+The layer figures are those of `tiku_kits_ml_dense_s8()`, its checks
+included. The MVE provider is about 250 bytes of code for the signed calls,
+900 for the layer and 960 for the byte calls, of which the linker keeps those a program uses. `power compute`, in an image built
 with `TIKU_AMBIQ_POWER_PROBE_COMPUTE=1`, runs these windows: `add` queues a
 call, `run <ms>` runs each queued call in both modes after 5 s asleep, and
 `show` prints passes, time and cycles.
