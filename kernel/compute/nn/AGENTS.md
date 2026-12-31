@@ -2,15 +2,16 @@
 
 The int8 operators of a neural network, on the compute service: a dense
 layer, a two-dimensional convolution, a depthwise convolution, maximum and
-average pooling, and the sum of two tensors. They run
-on every chip, with the vector instructions the service has there, and give
-the same bytes on each.
+average pooling, the sum of two tensors, and softmax. They run on every chip,
+with the vector instructions the service has there, and give the same bytes on
+each. Softmax is C on every chip.
 
 ```
 tiku_nn_dense.h    status codes, the dense layer
 tiku_nn_conv.h     image shapes, windows, convolution, pooling
 tiku_nn_depthwise.h  convolution of each channel by itself
 tiku_nn_add.h      the sum of two tensors
+tiku_nn_softmax.h  the shares of a row of scores
 tiku_nn_check.h    span and overlap checks, for operators and model runners
 tiku_nn_window.h   what the image operators share: window parts, gathering
 ```
@@ -127,6 +128,16 @@ a `left_shift` of 20. Scales have no positive power of two and the shift is
 at most 22, so no sum leaves an int32 and there is no range error. The output
 may be one of the inputs.
 
+## Softmax
+
+`tiku_nn_softmax_s8()` turns each row of scores into shares that sum to about
+one: `exp(score)` over the sum of the row's. The output has a scale of 1/256
+and a zero point of -128. The arithmetic is TensorFlow Lite Micro's, in
+integers; the host test holds each output within 0.505 of the real share. A
+row has at most 4,095 scores, so that the sum fits an int32. The scale of the
+scores is given times 2^26, as a multiplier and a shift to the left. The
+output may be the input.
+
 ## Limits
 
 Sizes, strides, dilation and padding are at most 65,535, and the bytes of an
@@ -157,8 +168,8 @@ make -C TikuBench/tests/host/nonkernel nn compute-contract
 The host tests hold hand-computed layers and images, 2,000 random layers
 against rational arithmetic on both providers, prepared and not, 6,000
 random convolutions, 5,000 depthwise ones and 6,000 poolings against ones
-that look up each cell, sums of every pair of bytes, and faults planted in the
-operators. The `nn` group of
+that look up each cell, sums of every pair of bytes, 20,000 rows of softmax
+against the exponential function, and faults planted in the operators. The `nn` group of
 the kernel suite runs the operators on a board, on the vector provider and
 in C.
 
