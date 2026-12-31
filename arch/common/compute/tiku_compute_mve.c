@@ -105,8 +105,16 @@ int64_t tiku_compute_impl_extent_s8(const int8_t *w, uint32_t n,
 /** @brief Four sums as the lanes of a vector. */
 static inline int32x4_t lanes(int32_t a, int32_t b, int32_t c, int32_t d)
 {
+#if defined(__arm__)
+    /* The intrinsics for this go through the stack. */
+    int32x4_t v;
+    __asm__("vmov %q0[2], %q0[0], %1, %3\n\tvmov %q0[3], %q0[1], %2, %4"
+            : "=&w" (v) : "r" (a), "r" (b), "r" (c), "r" (d));
+    return v;
+#else
     return vcreateq_s32((uint32_t)a | (uint64_t)(uint32_t)b << 32,
                         (uint32_t)c | (uint64_t)(uint32_t)d << 32);
+#endif
 }
 
 /**
@@ -191,34 +199,76 @@ row_products(const int8_t *a, const int8_t *b, const int8_t *c, const int8_t *d,
     return lanes(sum_a, sum_b, sum_c, sum_d);
 }
 
-/** @brief The rows of a ready layer, four a pass; the last pass repeats its
- *         first row to fill itself. */
-static void ready_rows(const tiku_compute_layer_s8_t *layer, const int8_t *x,
-                       int8_t *out, uint32_t r, uint32_t end)
+void tiku_compute_impl_copy_s8(int8_t *to, size_t to_step, const int8_t *from,
+                               size_t from_step, uint32_t n, uint32_t count)
+{
+    for (; count != 0U; --count) {
+        const int8_t *in = from;
+        int8_t *out = to;
+        int32_t left;
+
+        for (left = (int32_t)n; left > 0; left -= 16) {
+            mve_pred16_t p = vctp8q((uint32_t)left);
+            vstrbq_p_s8(out, vldrbq_z_s8(in, p), p);
+            in += 16;
+            out += 16;
+        }
+        to += to_step;
+        from += from_step;
+    }
+}
+
+void tiku_compute_impl_fill_s8(int8_t *to, size_t to_step, int8_t value,
+                               uint32_t n, uint32_t count)
+{
+    const int8x16_t values = vdupq_n_s8(value);
+
+    for (; count != 0U; --count) {
+        int8_t *out = to;
+        int32_t left;
+
+        for (left = (int32_t)n; left > 0; left -= 16) {
+            vstrbq_p_s8(out, values, vctp8q((uint32_t)left));
+            out += 16;
+        }
+        to += to_step;
+    }
+}
+
+/** @brief Rows @p r to @p end of a ready layer for each input: four rows a
+ *         pass, and the last pass repeats its first row to fill itself.  The
+ *         outputs of two inputs are @p width bytes apart.  A constant @p count
+ *         of 1 makes a loop of its own. */
+static inline __attribute__((always_inline)) void
+ready_rows(const tiku_compute_layer_s8_t *layer, const int8_t *x, size_t step,
+           uint32_t count, int8_t *out, size_t width, uint32_t r, uint32_t end)
 {
     const uint32_t n = layer->inputs;
     const size_t stride = layer->stride;
     const int each = layer->each;
-    const int8_t *w = layer->weights + r * stride;
     const int32_t *bias = layer->bias + r;
     const int32_t *multipliers = layer->multiplier + r;
     const int8_t *shifts = layer->shift + r;
+    const int8_t *a = layer->weights + r * stride;
     const int32_t offset = layer->output_offset;
     const int32x4_t low = vdupq_n_s32(layer->min), high = vdupq_n_s32(layer->max);
     const int32x4_t zero = vdupq_n_s32(0);
     int32x4_t multiplier = vdupq_n_s32(layer->multiplier[0]);
     int32x4_t shift = vdupq_n_s32(layer->shift[0]);
-    int32_t left;
+    int32_t rows;
 
-    tiku_compute_note(TIKU_COMPUTE_DOT_S8, (end - r) * n, 0);
+    tiku_compute_note(TIKU_COMPUTE_DOT_S8, (end - r) * n * count, 0);
     out += r;
-    for (left = (int32_t)(end - r); left > 0; left -= 4) {
-        const mve_pred16_t p = vctp32q((uint32_t)left);
-        const int8_t *b = left > 1 ? w + stride : w;
-        const int8_t *c = left > 2 ? b + stride : w;
-        const int8_t *d = left > 3 ? c + stride : w;
-        int32x4_t v = vaddq_s32(row_products(w, b, c, d, x, n),
-                                vldrwq_z_s32(bias, p));
+    for (rows = (int32_t)(end - r); rows > 0; rows -= 4) {
+        const mve_pred16_t p = vctp32q((uint32_t)rows);
+        const int8_t *b = rows > 1 ? a + stride : a;
+        const int8_t *c = rows > 2 ? b + stride : a;
+        const int8_t *d = rows > 3 ? c + stride : a;
+        const int32x4_t constants = vldrwq_z_s32(bias, p);
+        const int8_t *in = x;
+        int8_t *to = out;
+        int32x4_t left, right;
+        uint32_t i;
 
         if (each) {
             multiplier = vldrwq_z_s32(multipliers, p);
@@ -226,13 +276,29 @@ static void ready_rows(const tiku_compute_layer_s8_t *layer, const int8_t *x,
             multipliers += 4;
             shifts += 4;
         }
-        v = scale(v, multiplier, vmaxq_s32(shift, zero), vminq_s32(shift, zero));
-        v = vminq_s32(vmaxq_s32(vqaddq_n_s32(v, offset), low), high);
-        vstrbq_p_s32(out, v, p);
+        left = vmaxq_s32(shift, zero);
+        right = vminq_s32(shift, zero);
+        for (i = count; i != 0U; --i) {
+            int32x4_t v = vaddq_s32(row_products(a, b, c, d, in, n), constants);
+
+            v = scale(v, multiplier, left, right);
+            v = vminq_s32(vmaxq_s32(vqaddq_n_s32(v, offset), low), high);
+            vstrbq_p_s32(to, v, p);
+            in += step;
+            to += width;
+        }
         out += 4;
         bias += 4;
-        w = d + stride;
+        a = d + stride;
     }
+}
+
+void tiku_compute_impl_layer_inputs_s8(const tiku_compute_layer_s8_t *layer,
+                                       const int8_t *x, size_t step,
+                                       uint32_t count, int8_t *out,
+                                       uint32_t rows)
+{
+    ready_rows(layer, x, step, count, out, rows, 0U, rows);
 }
 
 /* Four rows a pass, which reads the input once for all of them; the last rows
@@ -253,7 +319,7 @@ uint32_t tiku_compute_impl_layer_s8(const tiku_compute_layer_s8_t *layer,
     int32x4_t shift = vdupq_n_s32(layer->shift[0]);
 
     if (layer->ready) {
-        ready_rows(layer, x, out, r, end);
+        ready_rows(layer, x, 0U, 1U, out, 0U, r, end);
         return end;
     }
     if (n > ROW_S8_BLOCK || (!layer->each && tiku_compute_layer_largest(

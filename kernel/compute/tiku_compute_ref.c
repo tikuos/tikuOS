@@ -82,6 +82,31 @@ int64_t tiku_compute_ref_extent_s8(const int8_t *w, uint32_t n,
     return sum;
 }
 
+void tiku_compute_ref_copy_s8(int8_t *to, size_t to_step, const int8_t *from,
+                              size_t from_step, uint32_t n, uint32_t count)
+{
+    uint32_t i;
+    for (; count != 0; --count) {
+        for (i = 0; i < n; ++i) {
+            to[i] = from[i];
+        }
+        to += to_step;
+        from += from_step;
+    }
+}
+
+void tiku_compute_ref_fill_s8(int8_t *to, size_t to_step, int8_t value,
+                              uint32_t n, uint32_t count)
+{
+    uint32_t i;
+    for (; count != 0; --count) {
+        for (i = 0; i < n; ++i) {
+            to[i] = value;
+        }
+        to += to_step;
+    }
+}
+
 int32_t tiku_compute_ref_scale(int32_t value, int32_t multiplier, int8_t shift)
 {
     int64_t wide = value;

@@ -146,6 +146,11 @@ that has checked its whole tensor. The operator calls
   `tiku_nn_dense_prepare()` makes one.
 - `tiku_compute_row_extent_s8()` gives what that check needs of a row: the
   sum of its weights, the sum of their magnitudes, and the smallest.
+- `tiku_compute_layer_inputs_s8()` runs a ready layer on several inputs, a
+  fixed step apart: the windows of a convolution, or the vectors of a matrix
+  product.
+- `tiku_compute_runs_copy_s8()` and `tiku_compute_runs_fill_s8()` copy and
+  fill runs of bytes at a step, to gather such windows.
 
 The MVE provider computes four rows a pass, so the input is read once for
 all of them. For a layer that is not ready it folds the zero point into the
@@ -161,7 +166,7 @@ order GCC chose it took 16. Loops are aligned to 8 bytes, without which the
 place of a loop in the image changed that by a cycle.
 
 At 96 MHz on the Apollo510 a row of 256 elements takes 113 cycles as a dot
-product, 117 as part of a layer and 62 as part of a ready one; the checks of
+product, 114 as part of a layer and 62 as part of a ready one; the checks of
 `tiku_compute_dot_s8()` take about 90. The MVE provider is faster than reference C from 3 elements
 when the vector unit is on and from 22 when it has to wake, so the service
 has no length below which it uses C.
@@ -277,8 +282,9 @@ board's 5 V input:
 
 The layer figures are those of `tiku_nn_dense_s8()`, its checks included,
 and of `tiku_nn_dense_run()`. The MVE provider is about 260 bytes of code for
-the signed calls, 1,520 for the layers and 1,000 for the byte calls, of which
-the linker keeps those a program uses.
+the signed calls, 2,050 for the layers and 1,000 for the byte calls, of which
+the linker keeps those a program uses. Figures of convolution are in
+`nn/AGENTS.md`.
 
 `power compute`, in an image built with `TIKU_AMBIQ_POWER_PROBE_COMPUTE=1`,
 runs these windows: `add` queues a call, `run <ms>` runs each queued call in

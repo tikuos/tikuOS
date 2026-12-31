@@ -122,6 +122,44 @@ uint32_t tiku_compute_layer_s8(int run, const tiku_compute_layer_s8_t *layer,
     return tiku_compute_layer_rows(run, layer, x, out, r, end);
 }
 
+void tiku_compute_layer_inputs_s8(int run, const tiku_compute_layer_s8_t *layer,
+                                  const int8_t *x, size_t step, uint32_t count,
+                                  int8_t *out, uint32_t rows)
+{
+#if TIKU_COMPUTE_NATIVE_MVE
+    if (run) {
+        tiku_compute_impl_layer_inputs_s8(layer, x, step, count, out, rows);
+        return;
+    }
+#endif
+    for (; count != 0; --count) {
+        (void)tiku_compute_layer_rows(run, layer, x, out, 0, rows);
+        x += step;
+        out += rows;
+    }
+}
+
+void tiku_compute_runs_copy_s8(int run, int8_t *to, size_t to_step,
+                               const int8_t *from, size_t from_step, uint32_t n,
+                               uint32_t count)
+{
+    if (run) {
+        tiku_compute_impl_copy_s8(to, to_step, from, from_step, n, count);
+    } else {
+        tiku_compute_ref_copy_s8(to, to_step, from, from_step, n, count);
+    }
+}
+
+void tiku_compute_runs_fill_s8(int run, int8_t *to, size_t to_step, int8_t value,
+                               uint32_t n, uint32_t count)
+{
+    if (run) {
+        tiku_compute_impl_fill_s8(to, to_step, value, n, count);
+    } else {
+        tiku_compute_ref_fill_s8(to, to_step, value, n, count);
+    }
+}
+
 /** @brief Validate a reduction and its disjoint result before publication. */
 CHECK_INLINE tiku_compute_status_t dot_spans(const void *a, const void *b,
                                               uint32_t n, uintptr_t size,

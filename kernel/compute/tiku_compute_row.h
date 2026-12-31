@@ -12,6 +12,7 @@
 #ifndef TIKU_COMPUTE_ROW_H_
 #define TIKU_COMPUTE_ROW_H_
 #include "tiku_compute.h"
+#include <stddef.h>
 
 /**
  * @brief Choose the provider for a run of rows and count the run as one call.
@@ -72,6 +73,29 @@ typedef struct {
 uint32_t tiku_compute_layer_s8(int run, const tiku_compute_layer_s8_t *layer,
                                const int8_t *x, int8_t *out, uint32_t r,
                                uint32_t end);
+
+/**
+ * @brief The outputs of a ready layer for several inputs.
+ *
+ * Input i starts at @p x + i * @p step, and its outputs at @p out + i * @p rows.
+ * @param rows   The layer's rows, one for each output of an input.
+ * @param count  Inputs; they may overlap one another, and not the outputs.
+ */
+void tiku_compute_layer_inputs_s8(int run, const tiku_compute_layer_s8_t *layer,
+                                  const int8_t *x, size_t step, uint32_t count,
+                                  int8_t *out, uint32_t rows);
+
+/**
+ * @brief Copy @p count runs of @p n bytes, from one to the next @p to_step
+ *        bytes in @p to and @p from_step bytes in @p from.
+ */
+void tiku_compute_runs_copy_s8(int run, int8_t *to, size_t to_step,
+                               const int8_t *from, size_t from_step, uint32_t n,
+                               uint32_t count);
+
+/** @brief Set @p count runs of @p n bytes, @p to_step bytes apart, to @p value. */
+void tiku_compute_runs_fill_s8(int run, int8_t *to, size_t to_step, int8_t value,
+                               uint32_t n, uint32_t count);
 
 /** @brief The largest sum that fits an int32_t after a layer's @p shift, or -1
  *         for a multiplier or a shift out of range. */

@@ -66,6 +66,9 @@ without scratch.
   power of two gets there sooner.
 - The model runner of TikuKits does not prepare its layers.
 
+A convolution is prepared the same way, with one constant for each output
+channel: `tiku_nn_conv2d_prepare()`, then `tiku_nn_conv2d_run()`.
+
 ## Convolution and pooling
 
 `tiku_nn_conv.h` works on one image of int8 values with channels inside width
@@ -79,9 +82,23 @@ maximum and out of the average's divisor; a window without an input sample
 is refused. An average rounds to nearest with ties away from zero, and the
 activation bounds apply after it.
 
+A convolution gathers its windows side by side in the scratch and runs the
+filters over them as a prepared layer with several inputs. Windows that are
+one run of the input, as those of 1 by 1 filters, are read in place.
+
+- `tiku_nn_conv2d_run()` needs scratch for one window, or none when they are
+  read in place (`tiku_nn_conv2d_run_scratch_size()`). With room for more, up
+  to a row of outputs, it gathers more at a time and is faster: a 3 by 3 by
+  16 convolution takes about 12% longer with 1 KB than with 2.3 KB for all 16.
+- `tiku_nn_conv2d_s8()` prepares the convolution in its scratch at every
+  call. When some image could overflow a sum it runs each window as
+  `tiku_nn_dense_s8()` instead, and checks every sum. It takes that path too
+  when the output is too small for the constants to fit the scratch.
+
 Sizes, strides, dilation and padding are at most 65,535, and the bytes of an
-image fit a `uint32_t` and a `size_t`. Convolution scratch holds the output,
-one input patch and one row of outputs; pooling scratch holds the output. A
+image fit a `uint32_t` and a `size_t`. The scratch of `tiku_nn_conv2d_s8()`
+holds the output, one input patch and one row of outputs; pooling scratch
+holds the output. A
 size query returns zero for a window that does not fit its image.
 
 ## Errors
@@ -104,8 +121,9 @@ make -C TikuBench/tests/host/nonkernel nn compute-contract
 ```
 
 The host tests hold hand-computed layers and images, 2,000 random layers
-against rational arithmetic on both providers, prepared and not, and faults
-planted in the operators. The `nn` group of the kernel suite runs dense,
+against rational arithmetic on both providers, prepared and not, 6,000
+random convolutions against one that looks up each cell, and faults planted
+in the operators. The `nn` group of the kernel suite runs dense,
 convolution and pooling on a board, on the vector provider and in C.
 
 On the TikuComputer-Apollo's Apollo510 at 96 MHz, a dense layer of 256 inputs
@@ -116,5 +134,16 @@ and 64 outputs:
 | `tiku_nn_dense_s8()` | 77.6 µs, 1.74 µJ | 2,505 µs, 38.0 µJ |
 | `tiku_nn_dense_run()` | 42.0 µs, 1.05 µJ | 1,300 µs, 22.0 µJ |
 
-Preparing it takes 204 µs with Helium, which six runs save. Convolution
-copies each window into scratch and runs it as a dense layer.
+Preparing it takes 204 µs with Helium, which six runs save. Convolutions,
+prepared, with a scale for each channel and scratch for a row of windows:
+
+| Filters | Image, stride | Helium | C |
+|---|---|---|---|
+| 16 of 3 by 3 by 16 | 16 by 16, padded | 1.90 ms, 48.5 µJ | 51.5 ms, 866 µJ |
+| 16 of 3 by 3 by 32 | 8 by 8, padded | 0.79 ms, 21.5 µJ | 24.0 ms, 405 µJ |
+| 8 of 3 by 3 by 3 | 32 by 32, stride 2 | 0.59 ms, 11.7 µJ | 7.07 ms, 119 µJ |
+| 64 of 1 by 1 by 64 | 8 by 8 | 1.00 ms, 23.3 µJ | 26.0 ms, 433 µJ |
+| 32 of 1 by 1 by 16 | 16 by 8 | 0.67 ms, 12.4 µJ | 11.8 ms, 193 µJ |
+
+`tiku_nn_conv2d_s8()` takes 3 to 18% longer than these with Helium. Pooling
+is in C on every chip.
