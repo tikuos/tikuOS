@@ -27,6 +27,32 @@ between the cores around it: the P4's SHA and AES engines
 workers call holds a worker lock of its own, as `kernel/crypto` does for
 public-key operations.
 
+## Floating-point and vector state on Cortex-M
+
+A worker has floating-point state from its first floating-point or vector
+instruction, a call of the compute service included, until it ends. A switch
+then saves 51 words (204 bytes) on its stack, against 17 words (68 bytes)
+without that state; leave the difference in the worker's stack size. An
+interrupt puts 26 words on the stack of a context that has the state and 8 on
+one that has not.
+
+The switch branches around the instructions that save and restore S16 to S31.
+On the Apollo510 one that is only made conditional wakes the resting vector
+unit, for 1.3 µs, even when its condition fails. Cycles there from
+`tiku_thread_yield()` to the return of the next worker's:
+
+| Workers with the state | 96 MHz | 250 MHz | Vector unit kept on |
+|---|---|---|---|
+| none | 340 | 340 | 340 |
+| one of the two | 490 | 672 | 357 |
+| both | 640 | 1,004 | 379 |
+
+An interrupt whose handler leaves the unit alone takes 47 cycles from its
+trigger to its return, over a context with the state or without: the state is
+saved at the handler's first such instruction. With one vector instruction in
+the handler it takes 188 cycles at 96 MHz and 370 at 250 MHz, 55 with the unit
+on, and 25 more over a context with the state.
+
 ## Cores
 
 `TIKU_THREADS_MAX` (`tiku_thread.h`) bounds concurrent worker slots (4 by
@@ -131,7 +157,9 @@ one-core images byte-identical.
   (two cores as two host threads under ThreadSanitizer: posts, calls, wait
   queues, the worker lock, budgets, online changes, stacks reused after an
   exit, pauses and idle hooks),
-  `test_sched_model_threads`.
+  `test_sched_model_threads`; and `test_thread_switch_fp`
+  (`TikuBench/tests/host/python`): the Cortex-M switch issues no
+  floating-point instruction for a worker without that state.
 - Boards, from RAM: the P4 and S31 kernel tests with `TIKU_CPU_CORES=2`
   (`tools/esp32p4_ram.py --kernel-test [--fault-check]`,
   `tools/esp32s31_ram.py --kernel-test`).

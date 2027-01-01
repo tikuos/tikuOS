@@ -21,17 +21,17 @@
  * @brief EPU (FP/MVE) state in low-power modes: PWRMODCTL ELPSTATE[5:4].
  *
  * 1 keeps the unit on with its clock stopped (the CMSIS SystemInit choice);
- * 2, the default, retains its state with the unit powered down.
+ * 2, the default, retains its state with the unit powered down, also while
+ * the core runs: the next FP/MVE instruction then waits about 1.3 us.
  *
- * @note 3 (off) fails the build: it discards FP/MVE register state, which
- *       this hard-float kernel keeps across sleeps.
+ * @note 3 (off) fails the build: with CPPWR.SU10 clear, its reset value, the
+ *       core takes it as 1 while it runs and as 2 while it sleeps.
  */
 #ifndef TIKU_AMBIQ_ELP_STATE
 #define TIKU_AMBIQ_ELP_STATE 2u
 #endif
 _Static_assert(TIKU_AMBIQ_ELP_STATE <= 2u,
-               "TIKU_AMBIQ_ELP_STATE=3 (EPU OFF) discards FP/MVE register state "
-               "and this build is hard-float -- it boot-loops the board");
+               "TIKU_AMBIQ_ELP_STATE is 0, 1 or 2");
 
 /*---------------------------------------------------------------------------*/
 /* LINKER-SCRIPT SYMBOLS                                                     */
@@ -176,12 +176,10 @@ void tiku_ambiq_reset_handler(void) {
 
     /* The EPU (FP/MVE) sleep state and the ARMv8.1-M low-overhead-branch
      * extension (SCB.CCR.LOB, used by the M55's loop instructions).
-     * ELPSTATE sets what the FP/MVE unit does when the core enters a
-     * low-power state: 1 keeps it on with the clock stopped, which avoids a
-     * power-up stall on wake; 2, the default, powers it down with its state
-     * retained, which lowers idle current.  3 (off) discards FP/MVE
-     * registers that the hard-float kernel holds across sleeps; the
-     * _Static_assert above refuses it, and so does `power cpdlp elp 3`. */
+     * ELPSTATE sets what the FP/MVE unit does while it has no instruction
+     * and while the core sleeps: 1 keeps it on with the clock stopped, which
+     * avoids a power-up stall; 2, the default, powers it down with its state
+     * retained, which lowers idle current. */
     {
         /* PWRMODCTL.CPDLPSTATE */
         volatile uint32_t *cpdlpstate = (volatile uint32_t *)0xE001E300U;

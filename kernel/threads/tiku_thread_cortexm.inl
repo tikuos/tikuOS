@@ -208,6 +208,9 @@ extern uint32_t *tiku_thread_switch(uint32_t *old_sp);
  * Saves the outgoing software frame on its PSP stack (S16-S31 first when the
  * FP frame is live), asks the policy layer for the next sp, then unwinds the
  * incoming thread the same way; EXC_RETURN in the frame tells which it is.
+ *
+ * @note The S16-S31 instructions are branched around, not made conditional:
+ *       one that fails its condition still wakes a resting vector unit.
  */
 __attribute__((naked))
 void TIKU_THREAD_ARCH_PENDSV(void)
@@ -216,14 +219,16 @@ void TIKU_THREAD_ARCH_PENDSV(void)
         ".syntax unified                 \n"
         "mrs    r0, psp                  \n"
         "tst    lr, #0x10                \n"   /* FP frame live?        */
-        "it     eq                       \n"
-        "vstmdbeq r0!, {s16-s31}         \n"
+        "bne    1f                       \n"
+        "vstmdb r0!, {s16-s31}           \n"
+        "1:                              \n"
         "stmdb  r0!, {r4-r11, lr}        \n"
         "bl     " TIKU_THREAD_STR(TIKU_THREAD_ARCH_SWITCH) "\n"
         "ldmia  r0!, {r4-r11, lr}        \n"
         "tst    lr, #0x10                \n"
-        "it     eq                       \n"
-        "vldmiaeq r0!, {s16-s31}         \n"
+        "bne    2f                       \n"
+        "vldmia r0!, {s16-s31}           \n"
+        "2:                              \n"
         "msr    psp, r0                  \n"
         "bx     lr                       \n");
 }

@@ -1025,13 +1025,14 @@ void tiku_shell_cmd_power(uint8_t argc, const char *argv[])
      * CPDLPSTATE decides what the core power domain does when the PE enters a
      * low-power state (WFI).  Three independent fields, each ON / ON-clock-off
      * / RET / OFF:
-     *   CLPSTATE  the core itself          -- not written at boot (= ON)
+     *   CLPSTATE  the core itself          -- not written at boot (OFF
+     *                                         after a reset)
      *   ELPSTATE  the FP/MVE extension     -- boot sets TIKU_AMBIQ_ELP_STATE
      *                                         (default 2, RET)
-     *   RLPSTATE  the core's RAM           -- never written (= ON); OFF would
-     *                                         lose TCM, so this verb refuses it
-     * ELP level 1 avoids the power-up stall on wake; level 2 trades wake
-     * latency for power; level 3 is refused (hard-float). */
+     *   RLPSTATE  the core's RAM           -- as CLPSTATE; deep sleep sets
+     *                                         ON, and this verb refuses it
+     * ELP level 1 avoids the power-up stall; level 2 trades about 1.3 us a
+     * power-up for current; level 3 is refused. */
     if (tiku_cmd_streq(argv[1], "cpdlp")) {
         static const char *const lp[4] = { "ON", "ON-clk-off", "RET", "OFF" };
         uint32_t v;
@@ -1043,13 +1044,12 @@ void tiku_shell_cmd_power(uint8_t argc, const char *argv[])
             }
             v = PWRMODCTL->CPDLPSTATE;
             if (tiku_cmd_streq(argv[2], "elp")) {
-                /* ELP=OFF discards the FP/MVE register state on every
-                 * low-power entry.  This build is hard-float: the kernel holds
-                 * live floating-point context across sleeps, so losing it
-                 * corrupts whatever was interrupted. */
+                /* With CPPWR.SU10 clear the core keeps the FP/MVE registers
+                 * under ELP=OFF too: it is level 1 while the core runs and
+                 * level 2 while it sleeps. */
                 if (nv == 3u) {
-                    SHELL_PRINTF("cpdlp: refusing ELP=OFF -- discards FP/MVE "
-                                 "state, and this build is hard-float\n");
+                    SHELL_PRINTF("cpdlp: refusing ELP=OFF; it is level 1 "
+                                 "awake and level 2 asleep\n");
                     return;
                 }
                 v = (v & ~(3u << 4)) | (nv << 4);

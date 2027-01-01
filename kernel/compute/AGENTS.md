@@ -49,11 +49,13 @@ An MVE instruction faults until CPACR grants access to CP10 and CP11, so
 the start-up code of each port with MVE grants it.
 
 On the Apollo510 the vector unit rests in retention, and the core drops it
-there whenever no vector instruction ran for a moment; the next one then
-waits about 150 cycles. A call on the MVE provider asks the port to keep
-the unit on (`tiku_ambiq_vector_hold()`) and the kernel's next idle ends
-that. The unit adds about 60 µA at the TikuComputer-Apollo's 5 V input
-while it is held.
+there as soon as it has no instruction; the next one then waits 133 cycles
+at 96 MHz and 315 at 250 MHz, about 1.3 µs. A call on the MVE provider asks
+the port to keep the unit on (`tiku_ambiq_vector_hold()`) and the kernel's
+next idle ends that. While it is held the unit adds about 35 µA at the
+TikuComputer-Apollo's 5 V input at 96 MHz and 90 µA at 250 MHz. Asking for
+it to be off lowers the current no further, and its registers keep their
+values then too, so nothing powers it on first use.
 
 The P4 provider checks the complete operands against the PIE-accessible
 0x40000000–0x4fffffff window. Operands outside it, including LP SRAM,

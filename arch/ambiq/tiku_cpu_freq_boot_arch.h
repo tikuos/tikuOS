@@ -79,9 +79,9 @@ uint32_t tiku_ambiq_cycles(void);
 /**
  * @brief Keep the FP/MVE unit powered until the kernel's next idle.
  *
- * Apollo510 only.  The unit otherwise drops into retention whenever the core
- * leaves it unused for a moment, and the next vector instruction waits about
- * 150 cycles for it.  Threads and interrupt handlers may call this.
+ * Apollo510 only.  The unit otherwise drops into retention as soon as it has
+ * no instruction, and the next FP or vector instruction waits about 1.3 us
+ * for it.  Threads and interrupt handlers may call this.
  */
 void tiku_ambiq_vector_hold(void);
 
