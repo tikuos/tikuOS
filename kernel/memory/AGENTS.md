@@ -239,12 +239,14 @@ above it, because each use fills one before reading it and finishes within
 one operation.  `TIKU_RETAINED` data is in DTCM, before `.uninit`: DTCM stays
 powered in deep sleep and keeps its contents across a warm reset.
 
-## Copies and fills
+## Copies, fills and sums
 
 On the Apollo510 and 510B `memcpy`, `memmove`, `memset` and `memcmp` are
 `arch/common/tiku_string_cortexm.S`, by words; the library's newlib-nano has
 them by bytes.  They keep the vector unit out: a word copy from tightly
-coupled memory is as fast.  Cycles at 96 MHz, before and after:
+coupled memory is as fast.  The CRC-32 of `tiku_nvm_mirror.h` runs on the
+vector unit there from 48 bytes (`arch/common/tiku_crc32_mve.c`) and on the
+CRC module of the MSP430.  Cycles at 96 MHz, before and after:
 
 | Bytes | 16 | 64 | 512 | 4,096 |
 |---|---|---|---|---|
@@ -252,6 +254,14 @@ coupled memory is as fast.  Cycles at 96 MHz, before and after:
 | copy from an odd address | 99, 71 | 243, 94 | 1,587, 318 | 12,339, 2,110 |
 | fill | 154, 77 | 490, 77 | 3,626, 175 | 28,714, 959 |
 | compare | 224, 76 | 752, 160 | 5,680, 944 | 45,104, 7,216 |
+
+| Bytes | 16 | 64 | 256 | 4,096 |
+|---|---|---|---|---|
+| CRC-32 | 282, 229 | 1,002, 370 | 3,882, 694 | 61,482, 7,174 |
+
+Each commit of `.uninit` copies and compares the whole image, and sums it
+when it changed.  With 1.7 KB of it a commit takes 48 µs at 96 MHz when
+nothing changed (258 µs by bytes) and 0.55 ms when something did (0.95 ms).
 
 A word is loaded from any address and stored to an aligned one.  Device
 memory refuses an unaligned load, so a driver moves data to and from
@@ -265,6 +275,7 @@ slots, a cut after every byte, the ring's pace, on four media), `nvm-sync`
 (each hook at its own interval, the flagged ones when the supply fails),
 `tfs-wear` (the worst line over a thousand `/data` replaces and creates, on
 three media) and the `memory-host` suite.  Board: the `filestore`
-sweep after a fresh flash, `libc-m` (the four calls at every alignment), `filestore --only refusal,layout
+sweep after a fresh flash, `libc-m` (the four calls at every alignment),
+`persist` (the CRC-32 against a sum bit by bit), `filestore --only refusal,layout
 --allow-destructive`, `linkcarve`, `persist-cells` (MSP430).  Guide:
 `TikuBench/docs/MEMORY_LAYOUT.md`.

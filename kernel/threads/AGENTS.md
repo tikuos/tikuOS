@@ -30,7 +30,8 @@ public-key operations.
 ## Floating-point and vector state on Cortex-M
 
 A worker has floating-point state from its first floating-point or vector
-instruction, a call of the compute service included, until it ends. A switch
+instruction until it ends. The compute service has them, and on the Apollo510
+so do ChaCha20 above 64 bytes, Poly1305 and a CRC-32 from 48 bytes. A switch
 then saves 51 words (204 bytes) on its stack, against 17 words (68 bytes)
 without that state; leave the difference in the worker's stack size. An
 interrupt puts 26 words on the stack of a context that has the state and 8 on

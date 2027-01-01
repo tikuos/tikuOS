@@ -2246,6 +2246,11 @@ else
 # Apollo510 and 510B (Cortex-M55) device and CPU backends.
 # memcpy, memmove, memset and memcmp by words; newlib-nano's go byte by byte.
 ASM_SRCS += arch/common/tiku_string_cortexm.S
+# CRC-32 by the vector unit's carry-less products.
+SRCS += arch/common/tiku_crc32_mve.c
+CFLAGS += -DTIKU_CRC32_UNIT=1
+$(BUILD_DIR)/arch/common/tiku_crc32_mve.o: CFLAGS += $(TIKU_VECTOR_CFLAGS) \
+    -O2 -fno-ivopts -fno-schedule-insns -fno-schedule-insns2 -falign-loops=8
 SRCS += arch/ambiq/tiku_adc_arch.c
 SRCS += arch/ambiq/tiku_timer_arch.c
 ifeq ($(TIKU_THREADS_ENABLE),1)
