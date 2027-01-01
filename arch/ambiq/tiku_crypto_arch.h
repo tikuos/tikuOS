@@ -27,6 +27,6 @@
 #define TIKU_CRYPTO_ARCH_AES_MIN    48u  /**< 32 B 1.8 to 2.0, 64 B 2.9 to 2.0 */
 #define TIKU_CRYPTO_ARCH_AEAD_MIN   1u   /**< GCM of 16 B 4.1 to 2.5 uJ     */
 #define TIKU_CRYPTO_ARCH_CMAC_MIN   32u  /**< 16 B 1.8 to 2.2, 32 B 2.4 to 2.3 */
-#define TIKU_CRYPTO_ARCH_CHACHA_MIN 768u /**< 512 B 4.9 to 5.4, 1 KB 8.9 to 7.9 */
+#define TIKU_CRYPTO_ARCH_CHACHA_MIN 1200u /**< 1 KB 3.2 to 3.4, 1.5 KB 4.7 to 4.2 */
 
 #endif /* TIKU_AMBIQ_CRYPTO_ARCH_H_ */

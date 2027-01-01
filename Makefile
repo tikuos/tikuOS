@@ -2735,6 +2735,14 @@ include kernel/crypto/crypto.mk
 ifneq ($(TIKU_PLATFORM),msp430)
 $(BUILD_DIR)/kernel/crypto/sw/tiku_crypto_sw_pk.o: CFLAGS += -O2
 endif
+# ChaCha20 and Poly1305 run on the vector unit where there is one.
+ifneq ($(TIKU_VECTOR_CFLAGS),)
+KCRYPTO_SRCS += arch/common/crypto/tiku_chacha20_mve.c
+KCRYPTO_SRCS += arch/common/crypto/tiku_poly1305_mve.c
+CFLAGS += -DTIKU_CRYPTO_VECTOR=1
+$(BUILD_DIR)/arch/common/crypto/%.o: CFLAGS += $(TIKU_VECTOR_CFLAGS) \
+    -O2 -fno-ivopts -fno-schedule-insns -fno-schedule-insns2 -falign-loops=8
+endif
 ifeq ($(TIKU_CRYPTO_ENABLE),1)
 SRCS += $(KCRYPTO_SRCS)
 SRCS += kernel/crypto/tiku_crypto_random.c kernel/crypto/tiku_crypto_keys.c

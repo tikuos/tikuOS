@@ -35,6 +35,12 @@
 #define TIKU_CRYPTO_SHA256_BLOCK 0
 #endif
 
+/* 1 when the port runs ChaCha20 and Poly1305 on a vector unit (Cortex-M55,
+ * Cortex-M85). */
+#ifndef TIKU_CRYPTO_VECTOR
+#define TIKU_CRYPTO_VECTOR 0
+#endif
+
 #if defined(PLATFORM_NORDIC)
 #include <arch/nordic/tiku_crypto_arch.h>
 #define TIKU_CRYPTO_HW 1

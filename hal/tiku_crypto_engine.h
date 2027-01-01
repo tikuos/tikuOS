@@ -169,6 +169,38 @@ void tiku_crypto_arch_aes_clear(void);
 void tiku_crypto_arch_sha256_block(uint32_t state[8], const uint8_t *block);
 
 /*---------------------------------------------------------------------------*/
+/* CHACHA20 AND POLY1305 ON A VECTOR UNIT                                    */
+/*---------------------------------------------------------------------------*/
+
+/* A port with TIKU_CRYPTO_VECTOR has these two for the software provider,
+ * which calls them from the lengths given here. */
+#define TIKU_CRYPTO_ARCH_CHACHA20_MIN  65u   /**< more than one block */
+#define TIKU_CRYPTO_ARCH_POLY1305_MIN  256u
+
+/**
+ * @brief Mix ChaCha20's key stream into @p len bytes, at any address.
+ *
+ * @param state  The sixteen words the first block starts from; its counter is
+ *               changed
+ * @param in     The input
+ * @param out    Gets the output; may be @p in
+ * @param len    At least 1
+ */
+void tiku_crypto_arch_chacha20_mix(uint32_t state[16], const uint8_t *in,
+                                   uint8_t *out, size_t len);
+
+/**
+ * @brief Run groups of four whole blocks into a Poly1305 sum.
+ *
+ * @param h       The sum, four words and a fifth of a few bits, low first
+ * @param r       The key's first half, with its bits cleared, as words
+ * @param data    64 bytes a group, at any address
+ * @param groups  At least 1
+ */
+void tiku_crypto_arch_poly1305(uint32_t h[5], const uint32_t r[4],
+                               const uint8_t *data, size_t groups);
+
+/*---------------------------------------------------------------------------*/
 /* MODULAR ARITHMETIC                                                        */
 /*---------------------------------------------------------------------------*/
 

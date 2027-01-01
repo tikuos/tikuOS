@@ -37,6 +37,12 @@ which port has what:
 - `TIKU_CRYPTO_SHA256_BLOCK`: the port has SHA-256's block function in
   assembly, which the software provider calls
   (`arch/msp430/tiku_sha256_arch.S`).
+- `TIKU_CRYPTO_VECTOR`: a vector unit runs ChaCha20 and Poly1305 for the
+  software provider (`arch/common/crypto/`, Cortex-M55 and Cortex-M85).
+  ChaCha20 takes messages above 64 bytes, four blocks at a time; Poly1305
+  takes those from 256 bytes, four blocks at a time, with the key's first
+  four powers.  On the TikuComputer-Apollo at 96 MHz it seals 4 KB in
+  0.46 ms and 11.6 µJ, where AES-GCM on the engine takes 0.31 ms and 9.3 µJ.
 - None: software.  The Nordic and ESP32-P4 engines are reached from the
   crypto kit (`TIKU_CRYPTO_HW`) and not from here.
 
@@ -97,6 +103,9 @@ AES-256-GCM and its 16-byte tag.  The AES key is HMAC-SHA256 of the bytes
   `test_crypto_ambiq.c` over a model of the CryptoCell; and
   `test_crypto_sw.c` again over a model of the MSP430's unit.  The mutation
   lists are `mutations/ambiq.py` and `mutations/msp430.py`.
+- Host, in `tests/host/python`: `test_chacha20.py` and `test_poly1305.py` run
+  the vector code on a model of its instructions, against the C version and
+  against Python's integers, each with planted faults.
 - Host, in `tests/host`: `test_basic_seal.c` for the BASIC words, and
   `tls_interop/` against OpenSSL.
 - Board: the kernel suite's `crypto-engine` category compares the engine

@@ -90,7 +90,7 @@ void tiku_crypto_sw_chacha20(const uint8_t key[32], const uint8_t nonce[12],
 
 /** @brief A Poly1305 tag in progress. */
 typedef struct {
-    uint32_t r[5], h[5];
+    uint32_t r[4], h[5];
     uint8_t  s[16];
 } tiku_crypto_sw_poly1305_t;
 
