@@ -20,6 +20,7 @@
 
 #include "tiku_basic.h"
 #include "tiku_basic_ext.h"           /* native builtin registry */
+#include "tiku_basic_module.h"        /* loadable native module ABI */
 #include <shell/tiku_shell.h>  /* device NVM label, before the config */
 #include "tiku_basic_config.h"
 #include <kernel/memory/tiku_mem.h>
@@ -130,7 +131,6 @@
 #include "tiku_basic_expr.inl"
 #include "tiku_basic_ext.inl"         /* registry impl (needs parse_expr) */
 #include "tiku_basic_ext_kits.inl"    /* native words bundled with BASIC */
-#include "tiku_basic_module.h"        /* loadable native module ABI */
 #include "tiku_basic_program.inl"
 #include "tiku_basic_stmt.inl"
 #include "tiku_basic_net.inl"

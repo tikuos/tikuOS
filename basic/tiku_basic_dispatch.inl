@@ -434,7 +434,7 @@ exec_stmt(const char **p)
                 basic_ext_tab[i].kind == 0u &&
                 match_kw(p, basic_ext_tab[i].name)) {
                 BASIC_RECLAIM_EXTERNAL();
-                basic_ext_tab[i].u.stmt(p);
+                basic_ext_run_stmt(&basic_ext_tab[i], p);
                 return;
             }
         }

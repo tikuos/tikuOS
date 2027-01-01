@@ -45,14 +45,16 @@ extern const uint8_t _binary_mod_demo_bin_end[];
  *
  * @param src  Mapped image bytes, at least a header long
  * @param len  Image length, or 0 for an installed image of unknown length
- * @return Non-zero when magic and ABI match and init_off is a valid entry
+ * @return Non-zero when magic matches, the ABI is known and init_off is a valid
+ *         entry
  */
 static int
 module_src_ok(const uint8_t *src, uint32_t len)
 {
     const tiku_module_header_t *h = (const tiku_module_header_t *)(uintptr_t)src;
 
-    if (h->magic != TIKU_MODULE_MAGIC || h->abi_version != TIKU_MODULE_ABI) {
+    if (h->magic != TIKU_MODULE_MAGIC || h->abi_version == 0u ||
+        h->abi_version > TIKU_MODULE_ABI) {
         return 0;
     }
     /* The entry must land past the header and inside the image, and follow
@@ -133,19 +135,41 @@ extern void tiku_rp2350_flash_program(uint32_t flash_offset,
 /** 1 once a module has been activated this boot. */
 static uint8_t module_activated;
 
-/* The service table passed to module_init(): the registry, parser and output
- * services tiku_basic_ext.h declares. */
-static const tiku_basic_syscalls_t module_syscalls = {
-    TIKU_MODULE_ABI,
-    tiku_basic_register_fn,
-    tiku_basic_register_strfn,
-    tiku_basic_register_stmt,
-    tiku_basic_ext_parse_expr,
-    tiku_basic_ext_parse_strexpr,
-    tiku_basic_ext_print,
-    tiku_basic_ext_error,
-    tiku_basic_ext_expect,
+/** The version of the module activated last, 1 to TIKU_MODULE_ABI. */
+static uint8_t module_version = 1u;
+
+#if TIKU_COMPUTE_ENABLE
+#define MODULE_COMPUTE  &tiku_compute_calls
+#else
+#define MODULE_COMPUTE  NULL
+#endif
+
+/* The service tables passed to module_init(), by the module's version: a
+ * module checks that the table names its own. */
+#define MODULE_SYSCALLS(version) {                                          \
+    .abi_version = (version),                                               \
+    .register_fn = tiku_basic_register_fn,                                  \
+    .register_strfn = tiku_basic_register_strfn,                            \
+    .register_stmt = tiku_basic_register_stmt,                              \
+    .parse_expr = tiku_basic_ext_parse_expr,                                \
+    .parse_strexpr = tiku_basic_ext_parse_strexpr,                          \
+    .print = tiku_basic_ext_print,                                          \
+    .error = tiku_basic_ext_error,                                          \
+    .expect = tiku_basic_ext_expect,                                        \
+    .add_fn = tiku_basic_module_add_fn,                                     \
+    .add_strfn = tiku_basic_module_add_strfn,                               \
+    .add_stmt = tiku_basic_module_add_stmt,                                 \
+    .compute = MODULE_COMPUTE                                               \
+}
+static const tiku_basic_syscalls_t module_syscalls[TIKU_MODULE_ABI] = {
+    MODULE_SYSCALLS(1u), MODULE_SYSCALLS(2u)
 };
+
+const tiku_basic_syscalls_t *
+tiku_basic_module_services(void)
+{
+    return &module_syscalls[module_version - 1u];
+}
 
 /**
  * @brief Activate the module: on a part with a RAM window copy the image in
@@ -219,7 +243,9 @@ module_activate(const uint8_t *src, uint32_t len)
 
     init = (tiku_module_init_fn)(uintptr_t)
            (TIKU_MODULE_EXEC_ADDR + hdr->init_off);
-    init(&module_syscalls);   /* from the RAM window, or in place in the slot */
+    /* From the RAM window, or in place in the slot. */
+    module_version = (uint8_t)hdr->abi_version;
+    init(tiku_basic_module_services());
     module_activated = 1u;
     return 0;
 }

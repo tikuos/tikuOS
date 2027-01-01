@@ -188,18 +188,69 @@ static long          basic_sub_result;
  * and the checkpoint, so registrations outlive a session.  Names are
  * uppercase and absent from the token table: stored (crunched) lines reach
  * them through match_kw()'s raw-text path at the dispatch fallthroughs. */
+/** A word's handler, by its kind and by who added it. */
+typedef union {
+    tiku_basic_ext_stmt_fn stmt;
+    tiku_basic_ext_nfn     nfn;
+    tiku_basic_ext_strfn   strfn;
+#if TIKU_BASIC_MODULE_ENABLE
+    tiku_module_stmt_fn    mod_stmt;
+    tiku_module_nfn        mod_nfn;
+    tiku_module_strfn      mod_strfn;
+#endif
+} basic_ext_handler_t;
+
 /** One registered native word. */
 typedef struct {
     char    name[TIKU_BASIC_EXT_NAME_MAX];   /**< "" = free slot */
     uint8_t kind;                            /**< 0 stmt, 1 num fn, 2 str fn */
     uint8_t arity;                           /**< numeric fns: 0..2 */
-    union {
-        tiku_basic_ext_stmt_fn stmt;
-        tiku_basic_ext_nfn     nfn;
-        tiku_basic_ext_strfn   strfn;
-    } u;
+    uint8_t module;                          /**< takes the service table */
+    basic_ext_handler_t u;
 } basic_ext_entry_t;
 static basic_ext_entry_t basic_ext_tab[TIKU_BASIC_EXT_MAX];
+
+/** @brief Run the handler of a statement word. */
+static void
+basic_ext_run_stmt(const basic_ext_entry_t *e, const char **p)
+{
+#if TIKU_BASIC_MODULE_ENABLE
+    if (e->module) {
+        e->u.mod_stmt(tiku_basic_module_services(), p);
+        return;
+    }
+#endif
+    e->u.stmt(p);
+}
+
+/** @brief Run the handler of a numeric word. */
+static int
+basic_ext_run_fn(const basic_ext_entry_t *e, const long *args, long *out)
+{
+#if TIKU_BASIC_MODULE_ENABLE
+    if (e->module) {
+        return e->u.mod_nfn(tiku_basic_module_services(), args,
+                            (int)e->arity, out);
+    }
+#endif
+    return e->u.nfn(args, (int)e->arity, out);
+}
+
+#if TIKU_BASIC_STRVARS_ENABLE
+/** @brief Run the handler of a string word. */
+static void
+basic_ext_run_strfn(const basic_ext_entry_t *e, const char **p, char *out,
+                    size_t cap)
+{
+#if TIKU_BASIC_MODULE_ENABLE
+    if (e->module) {
+        e->u.mod_strfn(tiku_basic_module_services(), p, out, cap);
+        return;
+    }
+#endif
+    e->u.strfn(p, out, cap);
+}
+#endif
 #endif
 
 #if TIKU_BASIC_ARRAYS_ENABLE

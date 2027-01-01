@@ -5040,7 +5040,9 @@ endif
 # reads the image through those symbols.
 ifeq ($(TIKU_BASIC_MODULE_ENABLE),1)
 $(MOD_BUILD)/mod_demo.elf: basic/modules/mod_demo.c \
-                        hal/tiku_module_layout.h \
+                           basic/tiku_basic_module.h basic/tiku_basic_ext.h \
+                           kernel/compute/tiku_compute_calls.h \
+                           hal/tiku_module_layout.h \
                            $(MOD_LDS)
 	@mkdir -p $(dir $@)
 	$(CC) $(MOD_CFLAGS) $(MOD_LDFLAGS) -T $(MOD_LDS) \

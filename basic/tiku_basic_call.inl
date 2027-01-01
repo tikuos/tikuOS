@@ -765,9 +765,7 @@ expr_call(const char **p, long *out_v)
                     break;
                 }
                 BASIC_RECLAIM_EXTERNAL();
-                if (basic_ext_tab[i].u.nfn(args,
-                                           (int)basic_ext_tab[i].arity,
-                                           &out) != 0) {
+                if (basic_ext_run_fn(&basic_ext_tab[i], args, &out) != 0) {
                     return 1;              /* handler raised via ext_error */
                 }
                 *out_v = out;

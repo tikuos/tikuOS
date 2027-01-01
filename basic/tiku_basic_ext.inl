@@ -86,55 +86,83 @@ basic_ext_slot(const char *name)
     return free_slot;
 }
 
-int
-tiku_basic_register_stmt(const char *name, tiku_basic_ext_stmt_fn fn)
+/** @brief Enter a word whose handler is not NULL.  @return 0, or -1 as
+ *         tiku_basic_register_stmt() */
+static int
+basic_ext_add(const char *name, uint8_t kind, uint8_t arity, uint8_t module,
+              basic_ext_handler_t handler)
 {
     int s;
-    if (fn == NULL || !basic_ext_name_ok(name, 0)) return -1;
+    if (arity > 2u || !basic_ext_name_ok(name, kind == 2u)) return -1;
     s = basic_ext_slot(name);
     if (s < 0) return -1;
     strncpy(basic_ext_tab[s].name, name, TIKU_BASIC_EXT_NAME_MAX - 1u);
     basic_ext_tab[s].name[TIKU_BASIC_EXT_NAME_MAX - 1u] = '\0';
-    basic_ext_tab[s].kind   = 0u;
-    basic_ext_tab[s].arity  = 0u;
-    basic_ext_tab[s].u.stmt = fn;
+    basic_ext_tab[s].kind   = kind;
+    basic_ext_tab[s].arity  = arity;
+    basic_ext_tab[s].module = module;
+    basic_ext_tab[s].u      = handler;
     return 0;
+}
+
+int
+tiku_basic_register_stmt(const char *name, tiku_basic_ext_stmt_fn fn)
+{
+    return fn == NULL ? -1
+        : basic_ext_add(name, 0u, 0u, 0u, (basic_ext_handler_t){ .stmt = fn });
 }
 
 int
 tiku_basic_register_fn(const char *name, uint8_t arity, tiku_basic_ext_nfn fn)
 {
-    int s;
-    if (fn == NULL || arity > 2u || !basic_ext_name_ok(name, 0)) return -1;
-    s = basic_ext_slot(name);
-    if (s < 0) return -1;
-    strncpy(basic_ext_tab[s].name, name, TIKU_BASIC_EXT_NAME_MAX - 1u);
-    basic_ext_tab[s].name[TIKU_BASIC_EXT_NAME_MAX - 1u] = '\0';
-    basic_ext_tab[s].kind  = 1u;
-    basic_ext_tab[s].arity = arity;
-    basic_ext_tab[s].u.nfn = fn;
-    return 0;
+    return fn == NULL ? -1
+        : basic_ext_add(name, 1u, arity, 0u,
+                        (basic_ext_handler_t){ .nfn = fn });
 }
 
 int
 tiku_basic_register_strfn(const char *name, tiku_basic_ext_strfn fn)
 {
 #if TIKU_BASIC_STRVARS_ENABLE
-    int s;
-    if (fn == NULL || !basic_ext_name_ok(name, 1)) return -1;
-    s = basic_ext_slot(name);
-    if (s < 0) return -1;
-    strncpy(basic_ext_tab[s].name, name, TIKU_BASIC_EXT_NAME_MAX - 1u);
-    basic_ext_tab[s].name[TIKU_BASIC_EXT_NAME_MAX - 1u] = '\0';
-    basic_ext_tab[s].kind    = 2u;
-    basic_ext_tab[s].arity   = 0u;
-    basic_ext_tab[s].u.strfn = fn;
-    return 0;
+    return fn == NULL ? -1
+        : basic_ext_add(name, 2u, 0u, 0u,
+                        (basic_ext_handler_t){ .strfn = fn });
 #else
     (void)name; (void)fn;
     return -1;                                    /* no strings in this build */
 #endif
 }
+
+#if TIKU_BASIC_MODULE_ENABLE
+int
+tiku_basic_module_add_stmt(const char *name, tiku_module_stmt_fn fn)
+{
+    return fn == NULL ? -1
+        : basic_ext_add(name, 0u, 0u, 1u,
+                        (basic_ext_handler_t){ .mod_stmt = fn });
+}
+
+int
+tiku_basic_module_add_fn(const char *name, uint8_t arity, tiku_module_nfn fn)
+{
+    return fn == NULL ? -1
+        : basic_ext_add(name, 1u, arity, 1u,
+                        (basic_ext_handler_t){ .mod_nfn = fn });
+}
+
+int
+tiku_basic_module_add_strfn(const char *name, tiku_module_strfn fn)
+{
+#if TIKU_BASIC_STRVARS_ENABLE
+    return fn == NULL ? -1
+        : basic_ext_add(name, 2u, 0u, 1u,
+                        (basic_ext_handler_t){ .mod_strfn = fn });
+#else
+    (void)name; (void)fn;
+    return -1;
+#endif
+}
+#endif
 
 #else  /* registry compiled out: every registration returns -1 */
 
@@ -158,6 +186,10 @@ tiku_basic_register_strfn(const char *name, tiku_basic_ext_strfn fn)
     (void)name; (void)fn;
     return -1;
 }
+
+#if TIKU_BASIC_MODULE_ENABLE
+#error "TIKU_BASIC_MODULE_ENABLE needs TIKU_BASIC_EXT_MAX above 0"
+#endif
 
 #endif /* TIKU_BASIC_EXT_MAX > 0 */
 

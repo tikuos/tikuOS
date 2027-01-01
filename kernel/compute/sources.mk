@@ -14,6 +14,7 @@
 TIKU_COMPUTE_TRACE ?= 0
 TIKU_COMPUTE_SRCS := kernel/compute/tiku_compute.c \
     kernel/compute/tiku_compute_blend.c kernel/compute/tiku_compute_ref.c \
+    kernel/compute/tiku_compute_calls.c \
     arch/common/compute/tiku_compute_mve.c \
     arch/common/compute/tiku_compute_mve_u8.c \
     kernel/compute/nn/tiku_nn_dense.c kernel/compute/nn/tiku_nn_conv.c \

@@ -17,6 +17,7 @@ tiku_compute_row.h       unchecked int8 rows and layers, for operators
 tiku_compute_blend.h     unsigned bytes: add, multiply, scale, lookup, sums
 tiku_compute.c           the signed calls, the mode and the counts
 tiku_compute_blend.c     the unsigned byte calls
+tiku_compute_calls.h/.c  the calls as a table, for loadable modules
 tiku_compute_check.h     the argument checks every call starts with
 tiku_compute_ref.c       reference C for every operation
 tiku_compute_internal.h  what a provider implements; programs do not include it
@@ -95,6 +96,14 @@ bytes therefore take whole vectors without a predicate and the rest in one
 step after the loop. The host instruction model cannot show this; the
 board tests run every length from 1 to 67.
 No hardware-loop instruction encoding is added by the P4 provider.
+
+## Loadable modules
+
+A module is compiled without vector instructions and is linked apart from
+the firmware. It reaches the service through `tiku_compute_calls_t`, the
+public calls as function pointers, which the BASIC loader hands to modules
+from version 2 of its interface (`basic/AGENTS.md`). A new call is added at
+the end of the table. The linker drops the table where nothing refers to it.
 
 ## Mode and counts
 

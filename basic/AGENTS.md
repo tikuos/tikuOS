@@ -82,11 +82,27 @@ on RP2350 (the refuse-NVM-arena guard keeps it off flash).
 
 A module is compiled separately at a fixed address, cannot link against
 firmware symbols, and reaches every service through the jump table passed
-to its entry point (`tiku_basic_module.h`, included by both builds).  The
-physical window (address, size, whether it executes from RAM) is
+to its entry point (`tiku_basic_module.h`, included by both builds).  A
+module has no writable memory, so a handler that needs a service gets the
+table as its first argument: add it with the table's `add_fn`, `add_strfn`
+or `add_stmt`.  Handlers added with `register_fn` and its companions get
+their own arguments alone.
+
+`TIKU_MODULE_ABI` is the version of the header and the table.  The loader
+runs images of every version up to its own and gives each a table that names
+the image's version; it refuses a later one.  A change to the table adds
+entries at its end and raises the version.
+
+| Version | Table |
+|---|---|
+| 1 | registration, parsing, output, errors |
+| 2 | `add_fn`, `add_strfn`, `add_stmt`, and `compute`, the calls of `kernel/compute`; `compute` is NULL in firmware without the service |
+
+The physical window (address, size, whether it executes from RAM) is
 `hal/tiku_module_layout.h`; the BASIC header keeps the ABI and loader
 settings.  `make TIKU_BASIC_MODULE_ENABLE=1` builds `modules/mod_demo.c`
-against `modules/mod_demo_<mcu>.ld`; the install takes the image from a
+against `modules/mod_demo_<mcu>.ld`, with `MODDOT` as the example of a
+handler that calls a service; the install takes the image from a
 `/data` file, writing the embedded copy there first when it is absent.
 Parts without a slot refuse the loader at compile time.
 `TikuBench/tests/host/kernel/test_kernel_layout.py` compiles the window for
