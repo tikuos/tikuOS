@@ -54,6 +54,7 @@ static uint8_t needs_zlp;
 static uint32_t frame_last;
 static tiku_clock_time_t frame_moved;
 static uint8_t frame_seen;
+static uint8_t link_down;       /* the last verdict was dead */
 
 #if (TIKU_MINIMAL + 0)
 #define link_now() ((tiku_clock_time_t)0)
@@ -61,12 +62,32 @@ static uint8_t frame_seen;
 #define link_now() tiku_clock_time()
 #endif
 
+/** @brief Read the frame counter until it leaves @p frame, at most
+ *         TIKU_JTAG_LINK_PROBE times.  @return Its last reading */
+static uint32_t frame_after(uint32_t frame)
+{
+    uint32_t n, next = frame;
+
+    for (n = 0; n < TIKU_JTAG_LINK_PROBE && next == frame; n++) {
+        next = TIKU_JTAG_READ(TIKU_JTAG_FRAM_NUM);
+    }
+    return next;
+}
+
 /** @brief Whether the host's frame counter has moved, and last did so within
  *         TIKU_JTAG_LINK_HORIZON ticks; reads and records the counter. */
 static int link_live(void)
 {
     uint32_t frame = TIKU_JTAG_READ(TIKU_JTAG_FRAM_NUM);
     tiku_clock_time_t now = link_now();
+
+    /* The counter is 11 bits of milliseconds: looked at again after a whole
+     * number of 2.048 s turns, a moving one reads as it did.  A link that was
+     * live is watched for a move before it is called dead. */
+    if (frame == frame_last && frame_seen && !link_down &&
+        (tiku_clock_time_t)(now - frame_moved) > TIKU_JTAG_LINK_HORIZON) {
+        frame = frame_after(frame);
+    }
 
     /* A kernel clock set back (clock init restarts the tick count) counts
      * as moved now, or the difference below would read as a dead link and
@@ -78,8 +99,9 @@ static int link_live(void)
         frame_last = frame;
         frame_moved = now;
     }
-    return frame_seen &&
-           (tiku_clock_time_t)(now - frame_moved) <= TIKU_JTAG_LINK_HORIZON;
+    link_down = !frame_seen ||
+           (tiku_clock_time_t)(now - frame_moved) > TIKU_JTAG_LINK_HORIZON;
+    return !link_down;
 }
 
 void tiku_usb_serial_jtag_init(void)
@@ -103,6 +125,7 @@ void tiku_usb_serial_jtag_init(void)
 #endif
     frame_last = TIKU_JTAG_READ(TIKU_JTAG_FRAM_NUM);
     frame_seen = 0;
+    link_down = 0;
     for (probe = 0; probe < TIKU_JTAG_LINK_PROBE; probe++) {
         if (link_live()) {
             break;
