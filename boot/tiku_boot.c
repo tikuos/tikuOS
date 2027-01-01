@@ -27,6 +27,7 @@
 #include <arch/esp32c61/tiku_xip_arch.h>
 #elif defined(PLATFORM_ESP32C3)
 #include <arch/esp32c3/tiku_flash_arch.h>
+#include <arch/esp32c3/tiku_sleep_arch.h>
 #include <arch/esp32c3/tiku_xip_arch.h>
 #include <services/console/tiku_usb_serial_jtag.h>
 #elif defined(PLATFORM_ESP32P4)
@@ -235,6 +236,9 @@ tiku_boot_init_memory(void)
      * region keeps its reset contents. */
     (void)tiku_xspi_init();
 #elif defined(PLATFORM_ESP32C61) || defined(PLATFORM_ESP32C3)
+#if defined(PLATFORM_ESP32C3)
+    tiku_esp32c3_sleep_boot();
+#endif
     /* The flash starts first: tiku_mem_init() restores the durable mirror
      * from it. */
     (void)tiku_flash_init();

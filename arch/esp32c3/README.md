@@ -63,9 +63,16 @@ the image again.
 An image whose tests reset the chip before the scheduler runs builds with
 `EXTRA_CFLAGS=-DTIKU_ESP32C3_START_GUARD=0`.
 
+## Sleep
+
+Every idle mode is `wfi`.  Light and deep sleep stop the PLL, and the USB
+console with it, so the chip enters them on request only: `power nap <ms>
+[pin]` keeps all state and returns, and `power off <ms>` loses SRAM and wakes
+by a reset (`tiku_sleep_arch.c`).  A wake that does not come is followed by a
+reset of the whole chip, 2 s late.
+
 ## Not in this port
 
 ADC, I2C and 1-Wire have stubs that return an error.  There is no driver for
-the knob or the LED, no light or deep sleep (every idle mode is `wfi`), and no
-radio.  The SPI master and the display backend have been run against models on
-the host and not on the board.
+the knob or the LED, and no radio.  The sleeps, the SPI master and the display
+backend have been run against models on the host and not on the board.

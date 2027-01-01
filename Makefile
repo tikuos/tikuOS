@@ -2779,6 +2779,7 @@ SRCS += arch/esp32c3/tiku_nvm_region_esp32c3.c
 SRCS += arch/esp32c3/tiku_trng_arch.c
 SRCS += arch/esp32c3/tiku_fault_arch.c
 SRCS += arch/esp32c3/tiku_xip_arch.c
+SRCS += arch/esp32c3/tiku_sleep_arch.c
 # The display: interfaces/display over the LCDkit's round panel.  Its frame,
 # 115,200 bytes of SRAM, is the program's to allocate.
 TIKU_DISPLAY_ENABLE ?= $(if $(filter esp32c3_lcdkit,$(BOARD)),1,0)

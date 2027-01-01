@@ -68,6 +68,11 @@
 #include <arch/esp32p4/tiku_cpu_common.h>
 #include <arch/esp32p4/tiku_systimer_arch.h>
 #endif
+#if defined(PLATFORM_ESP32C3)
+#include <arch/esp32c3/tiku_sleep_arch.h>
+#include <arch/esp32c3/tiku_cpu_common.h>
+#include <arch/esp32c3/tiku_cpu_freq_boot_arch.h>
+#endif
 #if defined(PLATFORM_ESP32C61)
 #include <arch/esp32c61/tiku_sleep_arch.h>
 #include <arch/esp32c61/tiku_cpu_common.h>
@@ -510,6 +515,48 @@ void tiku_shell_cmd_power(uint8_t argc, const char *argv[])
     SHELL_PRINTF("Usage: power [stat | idle|spin <ms> [flags] | mem <kind> <ms>"
                  " | lfclk [lfrc|synth] | floor | why | off | bench"
                  " | clock | probe | clear | cache on|off | dcdc on|off]\n");
+    return;
+#endif
+
+#if defined(PLATFORM_ESP32C3)
+    /* `nap` is light sleep, which keeps all state and returns, early with
+     * `pin` on the knob's button (GPIO9); `off` is deep sleep, whose wake is
+     * a reset with SRAM lost; `why` prints what ended the last one.  Both
+     * take the console off the USB bus meanwhile. */
+    if (tiku_cmd_streq(argv[1], "nap") && argc >= 3) {
+        uint32_t ms = tiku_cmd_parse_u32(argv[2]);
+        unsigned flags = (argc >= 4 && tiku_cmd_streq(argv[3], "pin")) ?
+                         TIKU_ESP32C3_NAP_PIN : 0U;
+        uint64_t t0 = tiku_cpu_esp32c3_systimer();
+        uint32_t w = tiku_esp32c3_light_sleep((uint64_t)ms * 1000ULL, flags);
+        uint64_t dt = tiku_cpu_esp32c3_systimer() - t0;
+
+        SHELL_PRINTF("nap: %lu us,%s%s%s\n", (unsigned long)(dt / 16ULL),
+                     w ? " woke by" : " refused: a wake was waiting",
+                     (w & TIKU_ESP32C3_WAKE_TIMER) ? " timer" : "",
+                     (w & TIKU_ESP32C3_WAKE_GPIO)  ? " gpio"  : "");
+        return;
+    }
+    if (tiku_cmd_streq(argv[1], "why")) {
+        uint32_t w = tiku_esp32c3_wake_cause();
+
+        SHELL_PRINTF("reset: rom code %lu\n",
+                     (unsigned long)tiku_cpu_esp32c3_reset_code());
+        SHELL_PRINTF("wake: %s%s%s\n", w ? "" : "none (not a sleep wake)",
+                     (w & TIKU_ESP32C3_WAKE_TIMER) ? " timer" : "",
+                     (w & TIKU_ESP32C3_WAKE_GPIO)  ? " gpio"  : "");
+        return;
+    }
+    if (tiku_cmd_streq(argv[1], "off") && argc >= 3 &&
+        tiku_cmd_parse_u32(argv[2]) != 0u) {
+        uint32_t ms = tiku_cmd_parse_u32(argv[2]);
+
+        SHELL_PRINTF("deep sleep for %lu ms -- the wake is a reset\n",
+                     (unsigned long)ms);
+        tiku_nvm_sync(TIKU_NVM_SYNC_SLEEP);     /* the wake is a reset */
+        tiku_esp32c3_deep_sleep((uint64_t)ms * 1000ULL);
+    }
+    SHELL_PRINTF("Usage: power [why | off <ms> | nap <ms> [pin]]\n");
     return;
 #endif
 
