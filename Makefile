@@ -2779,6 +2779,13 @@ SRCS += arch/esp32c3/tiku_nvm_region_esp32c3.c
 SRCS += arch/esp32c3/tiku_trng_arch.c
 SRCS += arch/esp32c3/tiku_fault_arch.c
 SRCS += arch/esp32c3/tiku_xip_arch.c
+# The display: interfaces/display over the LCDkit's round panel.  Its frame,
+# 115,200 bytes of SRAM, is the program's to allocate.
+TIKU_DISPLAY_ENABLE ?= $(if $(filter esp32c3_lcdkit,$(BOARD)),1,0)
+ifeq ($(TIKU_DISPLAY_ENABLE),1)
+SRCS += arch/esp32c3/tiku_display_arch.c
+SRCS += interfaces/display/tiku_display.c
+endif
 # TIKU_ESP32C3_XIP_CODE=1 runs the code and constants of BASIC, the shell
 # commands, crypto, TLS, the IPv4, HTTP and MQTT kits and tinymcp from flash
 # (xip_code.ld), which leaves their SRAM to the tier.

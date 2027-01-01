@@ -66,6 +66,6 @@ An image whose tests reset the chip before the scheduler runs builds with
 ## Not in this port
 
 ADC, I2C and 1-Wire have stubs that return an error.  There is no driver for
-the display, the knob or the LED, no light or deep sleep (every idle mode is
-`wfi`), and no radio.  The SPI master has been run against a model on the host
-and not on the board.
+the knob or the LED, no light or deep sleep (every idle mode is `wfi`), and no
+radio.  The SPI master and the display backend have been run against models on
+the host and not on the board.
