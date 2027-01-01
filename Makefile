@@ -2244,6 +2244,8 @@ SRCS += arch/ambiq/tiku_thread_arch.c
 endif
 else
 # Apollo510 and 510B (Cortex-M55) device and CPU backends.
+# memcpy, memmove, memset and memcmp by words; newlib-nano's go byte by byte.
+ASM_SRCS += arch/common/tiku_string_cortexm.S
 SRCS += arch/ambiq/tiku_adc_arch.c
 SRCS += arch/ambiq/tiku_timer_arch.c
 ifeq ($(TIKU_THREADS_ENABLE),1)

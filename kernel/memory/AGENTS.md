@@ -239,6 +239,24 @@ above it, because each use fills one before reading it and finishes within
 one operation.  `TIKU_RETAINED` data is in DTCM, before `.uninit`: DTCM stays
 powered in deep sleep and keeps its contents across a warm reset.
 
+## Copies and fills
+
+On the Apollo510 and 510B `memcpy`, `memmove`, `memset` and `memcmp` are
+`arch/common/tiku_string_cortexm.S`, by words; the library's newlib-nano has
+them by bytes.  They keep the vector unit out: a word copy from tightly
+coupled memory is as fast.  Cycles at 96 MHz, before and after:
+
+| Bytes | 16 | 64 | 512 | 4,096 |
+|---|---|---|---|---|
+| copy | 99, 71 | 243, 85 | 1,587, 239 | 12,339, 1,471 |
+| copy from an odd address | 99, 71 | 243, 94 | 1,587, 318 | 12,339, 2,110 |
+| fill | 154, 77 | 490, 77 | 3,626, 175 | 28,714, 959 |
+| compare | 224, 76 | 752, 160 | 5,680, 944 | 45,104, 7,216 |
+
+A word is loaded from any address and stored to an aligned one.  Device
+memory refuses an unaligned load, so a driver moves data to and from
+registers itself.  The other Cortex-M ports still take the library's.
+
 ## Proof
 
 Host: `make -C TikuBench/tests/host/kernel memory-layout` (every write cut,
@@ -247,6 +265,6 @@ slots, a cut after every byte, the ring's pace, on four media), `nvm-sync`
 (each hook at its own interval, the flagged ones when the supply fails),
 `tfs-wear` (the worst line over a thousand `/data` replaces and creates, on
 three media) and the `memory-host` suite.  Board: the `filestore`
-sweep after a fresh flash, `filestore --only refusal,layout
+sweep after a fresh flash, `libc-m` (the four calls at every alignment), `filestore --only refusal,layout
 --allow-destructive`, `linkcarve`, `persist-cells` (MSP430).  Guide:
 `TikuBench/docs/MEMORY_LAYOUT.md`.
