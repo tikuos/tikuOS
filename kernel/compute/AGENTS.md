@@ -41,7 +41,7 @@ vector provider can execute scalar tails or fallbacks.
 
 | Provider | Built when |
 |---|---|
-| MVE (Helium) | The compiler's target has integer MVE (`__ARM_FEATURE_MVE`), as on Cortex-M55 and Cortex-M85. Uses Arm intrinsics. |
+| MVE (Helium) | The chip has integer MVE: the Makefile sets `TIKU_COMPUTE_MVE=1` for Cortex-M55 and Cortex-M85, and a compiler target with `__ARM_FEATURE_MVE` does the same. Uses Arm intrinsics. |
 | P4 | `TIKU_COMPUTE_P4_REV=1` on the ESP32-P4 firmware platform. Uses v1.x PIE instruction encodings. |
 | Reference | Neither of the above. Standard integer C arithmetic. |
 
@@ -56,6 +56,16 @@ next idle ends that. While it is held the unit adds about 35 µA at the
 TikuComputer-Apollo's 5 V input at 96 MHz and 90 µA at 250 MHz. Asking for
 it to be off lowers the current no further, and its registers keep their
 values then too, so nothing powers it on first use.
+
+Only files with vector instructions are compiled for the vector extension,
+with `TIKU_VECTOR_CFLAGS`; all others are compiled without it (`+nomve`). With
+it GCC shifts 64-bit integers by `LSRL`, `LSLL` and `ASRL`. These work on core
+registers and still wake a resting vector unit: one costs 135 cycles at 96 MHz,
+and up to 212 when the unit went to rest shortly before. The plain shifts in
+its place take about three. Poly1305 over 4 KB took 95,811 cycles
+with them and takes 49,728 without. A new file with vector code needs a rule
+that adds `$(TIKU_VECTOR_CFLAGS)`, as `arch/common/compute/` has;
+`test_vector_flags` checks every file of a build.
 
 The P4 provider checks the complete operands against the PIE-accessible
 0x40000000–0x4fffffff window. Operands outside it, including LP SRAM,
@@ -283,9 +293,9 @@ board's 5 V input:
 | int8 dot, 16,384 elements | 45.3 µs, 1.29 µJ | 1,197 µs, 19.9 µJ |
 | int8 dot, 256 elements | 2.48 µs, 0.048 µJ | 20.2 µs, 0.33 µJ |
 | int8 matrix, 64 rows of 256 | 77.7 µs, 1.84 µJ | 1,221 µs, 20.2 µJ |
-| int8 layer, 256 inputs to 64 outputs | 77.6 µs, 1.74 µJ | 2,505 µs, 38.0 µJ |
+| int8 layer, 256 inputs to 64 outputs | 77.6 µs, 1.74 µJ | 2,343 µs, 35.8 µJ |
 | the same, prepared | 42.0 µs, 1.05 µJ | 1,300 µs, 22.0 µJ |
-| int8 layer, 32 inputs to 16 outputs | 12.5 µs, 0.21 µJ | 108 µs, 1.69 µJ |
+| int8 layer, 32 inputs to 16 outputs | 12.5 µs, 0.21 µJ | 104 µs, 1.59 µJ |
 | the same, prepared | 6.61 µs, 0.12 µJ | 67.0 µs, 1.12 µJ |
 | int16 dot, 8,192 elements | 45.2 µs, 1.36 µJ | 600 µs, 10.1 µJ |
 | int32 add, 4,096 elements | 77.1 µs, 1.96 µJ | 772 µs, 11.4 µJ |

@@ -74,10 +74,10 @@ uint64_t tiku_compute_ref_sum_u8(const uint8_t *x, uint32_t n);
 uint64_t tiku_compute_ref_dot_u8(const uint8_t *x, const uint8_t *y, uint32_t n);
 
 /* The provider auto mode uses: the ESP32-P4's by its silicon revision, Helium
- * by the compiler's target, reference C without either. */
+ * where the build or the compiler's target has it, reference C without either. */
 #if TIKU_COMPUTE_P4_REV
 #define TIKU_COMPUTE_NATIVE TIKU_COMPUTE_PROVIDER_P4
-#elif defined(__ARM_FEATURE_MVE) && (__ARM_FEATURE_MVE & 1)
+#elif TIKU_COMPUTE_MVE || (defined(__ARM_FEATURE_MVE) && (__ARM_FEATURE_MVE & 1))
 #define TIKU_COMPUTE_NATIVE TIKU_COMPUTE_PROVIDER_MVE
 #define TIKU_COMPUTE_NATIVE_MVE 1
 #else

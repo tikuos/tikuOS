@@ -178,7 +178,7 @@ and 64 outputs:
 
 | | Helium | C |
 |---|---|---|
-| `tiku_nn_dense_s8()` | 77.6 µs, 1.74 µJ | 2,505 µs, 38.0 µJ |
+| `tiku_nn_dense_s8()` | 77.6 µs, 1.74 µJ | 2,343 µs, 35.8 µJ |
 | `tiku_nn_dense_run()` | 42.0 µs, 1.05 µJ | 1,300 µs, 22.0 µJ |
 
 Preparing it takes 204 µs with Helium, which six runs save. Convolutions,

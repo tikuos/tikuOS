@@ -1231,8 +1231,9 @@ ifneq (,$(filter apollo4l apollo4p,$(MCU)))
 CFLAGS  = -mcpu=cortex-m4 -mthumb
 CFLAGS += -mfpu=fpv4-sp-d16 -mfloat-abi=hard
 else
-CFLAGS  = -mcpu=cortex-m55 -mthumb
+CFLAGS  = -mcpu=cortex-m55+nomve -mthumb
 CFLAGS += -mfpu=auto -mfloat-abi=hard
+TIKU_VECTOR_CFLAGS := -mcpu=cortex-m55
 endif
 CFLAGS += -Os -Wall -Wextra -Wno-psabi
 # newlib-nano (integer printf) and the nosys syscall stubs (_sbrk, _write,
@@ -1353,8 +1354,9 @@ else ifeq ($(TIKU_PLATFORM),stm32n6)
 # STM32N657: Cortex-M55 with Helium.  The image runs from the 255 KB SRAM
 # window the boot ROM loads it into: code, data and stack share it, with no
 # flash and no XIP.
-CFLAGS  = -mcpu=cortex-m55 -mthumb
+CFLAGS  = -mcpu=cortex-m55+nomve -mthumb
 CFLAGS += -mfpu=auto -mfloat-abi=hard
+TIKU_VECTOR_CFLAGS := -mcpu=cortex-m55
 CFLAGS += -Os -Wall -Wextra -Wno-psabi
 CFLAGS += --specs=nano.specs --specs=nosys.specs
 CFLAGS += -D$(DEVICE_DEFINE)=1
@@ -1377,8 +1379,9 @@ else ifeq ($(TIKU_PLATFORM),ra8p1)
 # R7KA8P1KF: Cortex-M85 with Helium.  The image links into the 1 MB code
 # MRAM, which is byte-writable in place, and a reset starts it.
 RA8P1_LIBC_SPECS ?= --specs=nano.specs
-CFLAGS  = -mcpu=cortex-m85 -mthumb
+CFLAGS  = -mcpu=cortex-m85+nomve -mthumb
 CFLAGS += -mfpu=auto -mfloat-abi=hard
+TIKU_VECTOR_CFLAGS := -mcpu=cortex-m85
 CFLAGS += -Os -Wall -Wextra -Wno-psabi
 CFLAGS += $(RA8P1_LIBC_SPECS) --specs=nosys.specs
 CFLAGS += -D$(DEVICE_DEFINE)=1
@@ -2781,10 +2784,18 @@ ifneq ($(filter 1,$(TIKU_COMPUTE_ENABLE) $(TIKU_KIT_ML_DENSE_ENABLE)),)
 include kernel/compute/sources.mk
 SRCS += $(TIKU_COMPUTE_SRCS)
 CFLAGS += $(TIKU_COMPUTE_FLAGS)
+# Files with vector instructions take TIKU_VECTOR_CFLAGS, and all others are
+# compiled without the vector extension (+nomve).  With it GCC shifts 64-bit
+# integers by LSRL, LSLL and ASRL, and each of these wakes the Apollo510's
+# resting vector unit: 135 to 212 cycles at 96 MHz against three.
+ifneq ($(TIKU_VECTOR_CFLAGS),)
+CFLAGS += -DTIKU_COMPUTE_MVE=1
+endif
 # The Helium loops: GCC forms tail-predicated hardware loops at -O2, and with
 # ivopts off it steps the pointers in the loads.  Without its scheduling the
 # instructions keep the source's order, where a load runs beside a product.
-$(BUILD_DIR)/arch/common/compute/%.o: CFLAGS += -O2 -fno-ivopts \
+$(BUILD_DIR)/arch/common/compute/%.o: CFLAGS += $(TIKU_VECTOR_CFLAGS) \
+    -O2 -fno-ivopts \
     -fno-schedule-insns -fno-schedule-insns2 -falign-loops=8
 endif
 SRCS += kernel/cpu/tiku_common.c
