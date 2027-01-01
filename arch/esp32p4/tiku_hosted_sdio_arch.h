@@ -202,9 +202,23 @@ int tiku_p4_hosted_sdio_send(tiku_p4_hosted_if_t logical_if,
 /**
  * @brief Drain pending SDIO RX batches into the per-interface demux queues.
  *
+ * Takes no frame while the station queue is full; those that wait, of every
+ * interface, stay in the C6 until tiku_p4_hosted_sdio_recv_sta() is called.
+ *
  * @return Number of frames queued (>= 0), or -1 on transport fault.
  */
 int tiku_p4_hosted_sdio_poll(void);
+
+/**
+ * @brief Read on until an HCI frame waits.
+ *
+ * A full station queue ends the first poll that meets it.  When the next one
+ * finds it untouched, the caller is waiting in place: that poll reads on, and
+ * the Ethernet frames that do not fit are dropped and counted.
+ *
+ * @return Number of frames read (>= 0), or -1 on transport fault.
+ */
+int tiku_p4_hosted_sdio_poll_hci(void);
 
 /** @brief Dequeue one H4 BLE HCI frame; returns byte count, 0 if empty, -1 on error. */
 int tiku_p4_hosted_sdio_recv_hci(uint8_t *out, uint16_t capacity);

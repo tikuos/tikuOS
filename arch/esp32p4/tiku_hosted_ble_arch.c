@@ -103,7 +103,7 @@ static int recv_hci(uint8_t *out, uint16_t capacity)
     if (!ble_valid() || !out) {
         return -1;
     }
-    if (tiku_p4_hosted_sdio_poll() < 0) {
+    if (tiku_p4_hosted_sdio_poll_hci() < 0) {
         ble_ready = 0u;
         return -1;
     }

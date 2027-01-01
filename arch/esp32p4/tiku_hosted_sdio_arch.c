@@ -48,7 +48,7 @@ enum {
 #define HCI_Q_SLOT  268u
 #define RPC_Q_DEPTH 4u
 #define RPC_Q_SLOT  TIKU_P4_HOSTED_RPC_MAX
-#define STA_Q_DEPTH 4u
+#define STA_Q_DEPTH 8u      /* more than a TCP window of full segments */
 #define STA_Q_SLOT  1524u
 
 typedef struct {
@@ -75,6 +75,7 @@ typedef struct {
 
     sta_slot_t sta_slots[STA_Q_DEPTH];
     uint8_t    sta_head, sta_tail, sta_count;
+    uint8_t    sta_held;    /* an HCI poll left the full queue as it was */
 
     uint8_t    rx_frame[TIKU_P4_HOSTED_MAX_FRAME];
     uint8_t    tx_frame[TIKU_P4_HOSTED_MAX_FRAME];
@@ -190,7 +191,7 @@ static void clear_hci_queue(void)
 static void clear_wifi_queues(void)
 {
     queues.rpc_head = queues.rpc_tail = queues.rpc_count = 0u;
-    queues.sta_head = queues.sta_tail = queues.sta_count = 0u;
+    queues.sta_head = queues.sta_tail = queues.sta_count = queues.sta_held = 0u;
     queues.rpc_reasm_len = 0u;
     queues.rpc_reasm_active = 0u;
 }
@@ -967,7 +968,12 @@ int tiku_p4_hosted_sdio_send(tiku_p4_hosted_if_t logical_if,
     return TIKU_P4_HOSTED_OK;
 }
 
-int tiku_p4_hosted_sdio_poll(void)
+/** @brief Read up to POLL_FRAME_CAP frames into the queues.
+ *  @param for_hci  1 to stop once an HCI packet waits, and to read past a
+ *                  full station queue that no one has read since the last
+ *                  such poll; 0 to stop at a full one
+ *  @return the frames read, or -1 after a fault */
+static int poll_frames(uint8_t for_hci)
 {
     int received = 0;
 
@@ -975,6 +981,13 @@ int tiku_p4_hosted_sdio_poll(void)
         return -1;
     }
     for (unsigned i = 0; i < POLL_FRAME_CAP; i++) {
+        if (for_hci && queues.hci_count > 0u) {
+            break;
+        }
+        if (queues.sta_count >= STA_Q_DEPTH && !(for_hci && queues.sta_held)) {
+            queues.sta_held |= for_hci;
+            break;
+        }
         int rc = receive_frame();
         if (rc < 0) {
             fault_bus();
@@ -990,6 +1003,16 @@ int tiku_p4_hosted_sdio_poll(void)
         received++;
     }
     return received;
+}
+
+int tiku_p4_hosted_sdio_poll(void)
+{
+    return poll_frames(0u);
+}
+
+int tiku_p4_hosted_sdio_poll_hci(void)
+{
+    return poll_frames(1u);
 }
 
 int tiku_p4_hosted_sdio_recv_hci(uint8_t *out, uint16_t capacity)
@@ -1046,6 +1069,7 @@ int tiku_p4_hosted_sdio_recv_sta(uint8_t *out, uint16_t capacity)
     memcpy(out, s->data, n);
     queues.sta_tail = (uint8_t)((queues.sta_tail + 1u) % STA_Q_DEPTH);
     queues.sta_count--;
+    queues.sta_held = 0u;
     return (int)n;
 }
 
