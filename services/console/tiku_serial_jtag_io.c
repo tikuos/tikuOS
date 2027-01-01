@@ -5,7 +5,7 @@
  *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
  *
- * tiku_serial_jtag_io.c - C5/P4 buffered console output over native USB.
+ * tiku_serial_jtag_io.c - C3/C5/P4 buffered console output over native USB.
  *
  * Queues shell and debug-HAL output in a 1 KB ring drained into the USB
  * Serial/JTAG FIFO; foreground only.  A full ring waits 20 ms for the host,
@@ -21,6 +21,15 @@
 #define console_mhz() (tiku_cpu_mclk_hz() / 1000000u)
 #define console_rx_ready() \
     ((TIKU_P4_REG_READ(TIKU_P4_USB_EP1_CONF) & TIKU_P4_USB_RX_AVAIL) != 0)
+#elif defined(PLATFORM_ESP32C3)
+#include <arch/esp32c3/tiku_cpu_freq_boot_arch.h>
+#include <arch/esp32c3/tiku_debug_arch.h>
+#include <arch/esp32c3/tiku_esp32c3_regs.h>
+#define console_mhz() (tiku_cpu_esp32c3_clock_get_hz() / 1000000u)
+#define console_rx_ready() \
+    ((TIKU_REG32(ESP32C3_USB_EP1_CONF) & ESP32C3_USB_RX_AVAIL) != 0)
+/* The core has no mcycle. */
+#define TIKU_JTAG_CONSOLE_CYCLES() ESP32C3_CYCLES()
 #else
 #include <arch/esp32c5/tiku_debug_arch.h>
 #include <arch/esp32c5/tiku_esp32c5_regs.h>
@@ -38,14 +47,14 @@ static uint32_t dropped;
 static uint8_t stalled;
 
 /** @brief Read the wrapping CPU cycle counter for a bounded transmit wait. */
-#ifndef TIKU_C5_CONSOLE_CYCLES
+#ifndef TIKU_JTAG_CONSOLE_CYCLES
 static uint32_t cycles(void)
 {
     uint32_t value;
     __asm__ volatile("csrr %0, mcycle" : "=r"(value));
     return value;
 }
-#define TIKU_C5_CONSOLE_CYCLES() cycles()
+#define TIKU_JTAG_CONSOLE_CYCLES() cycles()
 #endif
 void tiku_serial_jtag_poll(void)
 {
@@ -70,12 +79,12 @@ void tiku_serial_jtag_poll(void)
 }
 void tiku_serial_jtag_putc(char byte)
 {
-    uint32_t start = TIKU_C5_CONSOLE_CYCLES();
+    uint32_t start = TIKU_JTAG_CONSOLE_CYCLES();
     if (count == sizeof(output)) {
         do {
             tiku_serial_jtag_poll();
         } while (!stalled && count == sizeof(output) &&
-                 (uint32_t)(TIKU_C5_CONSOLE_CYCLES() - start) <
+                 (uint32_t)(TIKU_JTAG_CONSOLE_CYCLES() - start) <
                      console_mhz() * 20000u);
         if (count == sizeof(output)) {
             dropped++;
@@ -91,11 +100,11 @@ void tiku_serial_jtag_putc(char byte)
 }
 void tiku_serial_jtag_flush(void)
 {
-    uint32_t start = TIKU_C5_CONSOLE_CYCLES();
+    uint32_t start = TIKU_JTAG_CONSOLE_CYCLES();
     do {
         tiku_serial_jtag_poll();
     } while (count && !stalled &&
-             (uint32_t)(TIKU_C5_CONSOLE_CYCLES() - start) <
+             (uint32_t)(TIKU_JTAG_CONSOLE_CYCLES() - start) <
                  console_mhz() * 20000u);
 }
 uint8_t tiku_serial_jtag_rx_ready(void)

@@ -18,12 +18,12 @@
 /**
  * @brief "reboot" command handler: reset the system.
  *
- * Usage: reboot [boot]   (boot: RP2350 only, reboot into BOOTSEL)
+ * Usage: reboot [boot]   (boot: the ROM's loader, on RP2350 and ESP32-C3)
  * Resets through the watchdog's shortest interval; Ambiq first powers down
  * eMMC and PSRAM, and ESP32-C61 resets through its own restart routine.
  *
  * @param argc  Argument count
- * @param argv  Argument vector; argv[1] may be "boot" on RP2350
+ * @param argv  Argument vector; argv[1] may be "boot" on RP2350 and ESP32-C3
  */
 void tiku_shell_cmd_reboot(uint8_t argc, const char *argv[]);
 

@@ -47,7 +47,8 @@
 #    define TIKU_TFS_MAX_SLOTS  4096
 #  elif defined(PLATFORM_AMBIQ) || defined(PLATFORM_RP2350) || \
       defined(PLATFORM_NORDIC) || defined(PLATFORM_STM32N6) || \
-      defined(PLATFORM_RA8P1) || defined(PLATFORM_ESP32C61) || defined(PLATFORM_ESP32C5)
+      defined(PLATFORM_RA8P1) || defined(PLATFORM_ESP32C61) || defined(PLATFORM_ESP32C5) || \
+      defined(PLATFORM_ESP32C3)
 #    define TIKU_TFS_MAX_SLOTS  2048
 #  else
 #    define TIKU_TFS_MAX_SLOTS  32      /* msp430/host: 4 bytes of bitmap */
@@ -67,7 +68,8 @@
 #    define TIKU_TFS_MIN_SLOTS  512
 #  elif defined(PLATFORM_ESP32C6)
 #    define TIKU_TFS_MIN_SLOTS 128
-#  elif defined(PLATFORM_ESP32C5) || defined(PLATFORM_ESP32S31)
+#  elif defined(PLATFORM_ESP32C5) || defined(PLATFORM_ESP32S31) || \
+        defined(PLATFORM_ESP32C3)
 #    define TIKU_TFS_MIN_SLOTS  256
 #  elif defined(PLATFORM_AMBIQ) || defined(TIKU_DEVICE_NRF54LM20A) || \
         defined(TIKU_DEVICE_NRF54LM20B)

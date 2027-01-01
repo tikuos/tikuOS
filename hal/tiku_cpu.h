@@ -207,6 +207,27 @@ typedef void (*tiku_cpu_idle_enter_t)(void);
  */
 tiku_cpu_idle_enter_t tiku_cpu_idle_hook(tiku_cpu_idle_mode_t mode);
 
+/* 1 on a port that times its start and has to be told when it is over. */
+#ifndef TIKU_CPU_START_TIMED
+#if defined(PLATFORM_ESP32C3)
+#define TIKU_CPU_START_TIMED 1
+#else
+#define TIKU_CPU_START_TIMED 0
+#endif
+#endif
+
+/**
+ * @brief The events of the start are handled: end what times the start.
+ *
+ * The scheduler loop calls it on each pass that has no event left, whatever
+ * the idle mode, so the calls after the first have nothing to do.
+ */
+#if TIKU_CPU_START_TIMED
+void tiku_cpu_start_done(void);
+#else
+static inline void tiku_cpu_start_done(void) {}
+#endif
+
 /**
  * @brief Report whether the tick interrupt wakes the core from @p mode.
  *

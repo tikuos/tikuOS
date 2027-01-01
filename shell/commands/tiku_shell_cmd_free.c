@@ -84,7 +84,7 @@ extern unsigned char __radio_reserve_start[],__radio_reserve_end[];
 extern unsigned char __native_irq_bottom[],__native_irq_top[];
 extern unsigned char __native_stack_top[],__native_arena_end[];
 #endif
-#if defined(PLATFORM_ESP32C5)
+#if defined(PLATFORM_ESP32C5) || defined(PLATFORM_ESP32C3)
 extern char __tiku_flash_payload_bytes;
 #endif
 extern char _etext;         /* past last byte of .text         */
@@ -158,7 +158,7 @@ stack_used(void)
         return (used > 0xFFFFU) ? 0xFFFFU : (uint16_t)used;
     }
     return 0;
-#elif defined(PLATFORM_ESP32C61) || defined(PLATFORM_ESP32C5) || defined(PLATFORM_ESP32C6) || defined(PLATFORM_ESP32S31)
+#elif defined(PLATFORM_ESP32C61) || defined(PLATFORM_ESP32C5) || defined(PLATFORM_ESP32C6) || defined(PLATFORM_ESP32S31) || defined(PLATFORM_ESP32C3)
     uintptr_t sp;
     uintptr_t top = (uintptr_t)&__stack;
     __asm__ volatile ("mv %0, sp" : "=r"(sp));
@@ -231,7 +231,7 @@ tiku_shell_cmd_free(uint8_t argc, const char *argv[])
     fram_used = (unsigned long)(uintptr_t)&__tiku_flash_payload_bytes +
                 (unsigned long)((uintptr_t)&__tiku_xip_end -
                                 (uintptr_t)&__tiku_xip_start);
-#elif defined(PLATFORM_ESP32C5)
+#elif defined(PLATFORM_ESP32C5) || defined(PLATFORM_ESP32C3)
     fram_used = (unsigned long)(uintptr_t)&__tiku_flash_payload_bytes;
 #endif
 

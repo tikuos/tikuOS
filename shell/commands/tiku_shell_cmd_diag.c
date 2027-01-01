@@ -5,7 +5,7 @@
  *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
  *
- * tiku_shell_cmd_diag.c - "diag" command (STM32N6, RA8P1, ESP32-C61, C5).
+ * tiku_shell_cmd_diag.c - "diag" command (STM32N6, RA8P1, ESP32-C61, C3, C5).
  *
  * Forces and reports faults, and where the port has them exercises the EXTI
  * lines, the watchdog, the sleep settings and the PSRAM.
@@ -433,6 +433,98 @@ void tiku_shell_cmd_diag(uint8_t argc, const char *argv[]) {
     diag_fault_show();
 }
 #endif /* PLATFORM_ESP32C61 */
+
+#if defined(PLATFORM_ESP32C3)
+#include <arch/esp32c3/tiku_fault_arch.h>
+#include <arch/esp32c3/tiku_cpu_common.h>
+#include <arch/esp32c3/tiku_cpu_freq_boot_arch.h>
+#include <arch/esp32c3/tiku_cpu_watchdog_arch.h>
+
+/** @brief Report the stored fault record, or say there is none. */
+static void diag_fault_show(void) {
+    const tiku_esp32c3_fault_record_t *f = tiku_esp32c3_fault_last();
+
+    if (f->magic != TIKU_ESP32C3_FAULT_MAGIC) {
+        SHELL_PRINTF("  no fault recorded\n");
+        return;
+    }
+    SHELL_PRINTF("  last %s (#%lu)\n",
+                 tiku_esp32c3_fault_kind_name(f->mcause & 0xFFFUL),
+                 (unsigned long)f->count);
+    SHELL_PRINTF("    mcause %08lx  mtval %08lx\n",
+                 (unsigned long)f->mcause, (unsigned long)f->mtval);
+    SHELL_PRINTF("    pc     %08lx  ra    %08lx  sp %08lx\n",
+                 (unsigned long)f->pc, (unsigned long)f->ra,
+                 (unsigned long)f->sp);
+}
+
+/* An address inside the PMP NULL guard.  It is volatile so the compiler emits
+ * the access as written. */
+static volatile uintptr_t diag_unmapped = 0x10UL;
+
+/** @brief Take one exception of kind @p which; the board resets after it. */
+static void diag_fault_force(const char *which) {
+    int illegal = strcmp(which, "illegal") == 0;
+    int load = strcmp(which, "load") == 0;
+
+    if (!illegal && !load && strcmp(which, "store") != 0) {
+        SHELL_PRINTF("  kinds: illegal | load | store\n");
+        return;
+    }
+    SHELL_PRINTF("  forcing a fault: %s; the board resets after the dump\n",
+                 which);
+    if (illegal) {
+        __asm__ volatile ("unimp");
+    } else if (load) {
+        (void)*(volatile uint32_t *)diag_unmapped;
+    } else {
+        *(volatile uint32_t *)diag_unmapped = 0UL;
+    }
+    SHELL_PRINTF("  (no fault taken -- unexpected)\n");
+}
+
+/**
+ * @brief Print the last reset's ROM code, or with `bite` arm the watchdog and
+ *        stop feeding it.
+ */
+static void diag_wdt(uint8_t argc, const char *argv[]) {
+    if (argc >= 3 && strcmp(argv[2], "bite") == 0) {
+        /* About 1 s and never fed: the board resets, and the ROM reports the
+         * TIMG0 watchdog as the cause. */
+        SHELL_PRINTF("  wdt: arming ~1 s and not feeding it; expect a reset\n");
+        tiku_cpu_esp32c3_watchdog_on_arch(TIKU_WDT_SRC_ACLK, 32768U);
+        for (;;) {
+        }
+    }
+    SHELL_PRINTF("  wdt: last reset rom code %lu%s, armed at boot 0x%x\n",
+                 (unsigned long)tiku_cpu_esp32c3_reset_code(),
+                 (tiku_cpu_esp32c3_reset_reason() == 0x0016U)
+                     ? " (a watchdog)" : "",
+                 (unsigned)tiku_cpu_esp32c3_wdt_found());
+}
+
+void tiku_shell_cmd_diag(uint8_t argc, const char *argv[]) {
+    if (argc >= 2 && strcmp(argv[1], "fault") == 0) {
+        if (argc >= 3) {
+            diag_fault_force(argv[2]);
+        } else {
+            diag_fault_show();
+        }
+        return;
+    }
+    if (argc >= 2 && strcmp(argv[1], "clear") == 0) {
+        tiku_esp32c3_fault_clear();
+        SHELL_PRINTF("  fault record cleared\n");
+        return;
+    }
+    if (argc >= 2 && strcmp(argv[1], "wdt") == 0) {
+        diag_wdt(argc, argv);
+        return;
+    }
+    SHELL_PRINTF("Usage: diag fault [illegal|load|store] | clear | wdt [bite]\n");
+    diag_fault_show();
+}
+#endif /* PLATFORM_ESP32C3 */
 
 #if defined(PLATFORM_ESP32C5)
 #include <arch/esp32c5/tiku_fault_arch.h>

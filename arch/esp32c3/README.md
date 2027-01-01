@@ -1,0 +1,71 @@
+# ESP32-C3 port
+
+The port runs the kernel, the VFS, the shell, the file store and optional
+worker threads on the ESP32-C3, a single RV32IMC core at 160 MHz with 384 KB
+of SRAM.  The board it is tested on is Espressif's ESP32-C3-LCDkit (chip
+revision v0.4, 4 MB of flash in the package, a round display, a knob and an
+RGB LED).
+
+## Build and load
+
+```bash
+make MCU=esp32c3 TIKU_SHELL_ENABLE=1
+make flash RAM=1 MCU=esp32c3 TIKU_SHELL_ENABLE=1 ESP_PORT=<port>
+make flash MCU=esp32c3 TIKU_SHELL_ENABLE=1 ESP_PORT=<port>
+```
+
+`RAM=1` loads the image into SRAM through the ROM and runs it; the image at
+flash offset 0 stays, and a reset starts it.  Without `RAM=1` the same image
+is written at offset 0, where the ROM loads it from at every reset.  Run an
+image from SRAM before writing it to flash: one that takes the USB port down
+at its start can be replaced only by hand, with GPIO9 held low at a reset.
+
+`TIKU_ESP32C3_XIP_CODE=1` runs the code of BASIC, the shell commands and the
+kits from flash.  `make flash` then writes a second file, `xip.bin`, at 1 MB,
+and the boot stops with a message when the two are not from one build.
+
+The chip's own USB Serial/JTAG port loads the image and is the console.  Other
+Espressif boards show the same USB identity (303a:1001), so name the port.
+Open it with DTR and RTS asserted, as most programs do; the other order of the
+two lines resets the chip.
+
+## Memory
+
+One SRAM has two addresses: the core fetches code from `0x40380000 + n` and
+reads and writes data at `0x3FC80000 + n`, the same byte.  The linker script
+(`devices/esp32c3.ld`) gives `.text` the code address of the first bytes and
+starts everything else past them.  The loaded part of an image ends below
+`0x3FCCAE00`, where the ROM keeps its download buffers; the link fails when it
+does not.  The ROM's own data takes the top 6 KB.
+
+Flash holds the image (1 MB from offset 0), `xip.bin` (1 MB from 1 MB), `/data`
+(1984 KB from 2 MB) and the durable mirror (the last 32 KB).
+
+## What this chip lacks
+
+- No `mcycle`.  The core has one counter of its own, which
+  `ESP32C3_CYCLES()` reads; it stops in `wfi`.
+- No atomic instructions.  The compiler calls `__atomic_fetch_add_4` for an
+  atomic addition, and the port supplies it with interrupts off.
+- No CLIC.  Interrupts arrive on 31 lines of the interrupt matrix, by level,
+  and every one enters through the same handler.
+
+## Starting from flash
+
+The port starts the RTC watchdog and gives a start from flash 8 s to handle
+its first events.  A start that resets or hangs before that is followed by the
+ROM's download mode, where `make flash` can install another image without a
+hand on the board (`tiku_start_arch.c`).  `reboot boot` in the shell enters
+download mode as well.  The register that forces the mode outlives esptool's
+reset, so `make flash` clears it first.  A power cycle clears it too and starts
+the image again.
+
+An image whose tests reset the chip before the scheduler runs builds with
+`EXTRA_CFLAGS=-DTIKU_ESP32C3_START_GUARD=0`.
+
+## Not in this port
+
+ADC, I2C and 1-Wire have stubs that return an error.  There is no driver for
+the display, the knob or the LED, no light or deep sleep (every idle mode is
+`wfi`), and no radio.  The SPI master has been run against a model on the host
+and not on the board.

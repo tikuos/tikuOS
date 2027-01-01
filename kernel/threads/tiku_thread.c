@@ -21,6 +21,8 @@
 #include "tiku_thread.h"
 #if defined(PLATFORM_ESP32C61)
 #include <arch/esp32c61/tiku_crt_early.h>
+#elif defined(PLATFORM_ESP32C3)
+#include <arch/esp32c3/tiku_crt_early.h>
 #elif defined(PLATFORM_ESP32C5)
 #include <arch/esp32c5/tiku_thread_arch.h>
 #elif defined(PLATFORM_ESP32P4)
@@ -417,6 +419,8 @@ int tiku_thread_start(tiku_thread_t *t, void (*entry)(void *), void *arg)
 
 #if defined(PLATFORM_ESP32C61)
     tiku_esp32c61_reent_init((uint8_t)slot);
+#elif defined(PLATFORM_ESP32C3)
+    tiku_esp32c3_reent_init((uint8_t)slot);
 #elif defined(PLATFORM_ESP32C5)
     tiku_c5_reent_init((uint8_t)slot);
 #elif defined(PLATFORM_ESP32P4)

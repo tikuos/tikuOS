@@ -95,6 +95,10 @@ else ifeq ($(MCU),esp32c61)
 # from flash into SRAM and runs it there; code runs from flash only where a
 # build places it in the XIP window.
 TIKU_PLATFORM := esp32c61
+else ifeq ($(MCU),esp32c3)
+# ESP32-C3 (ESP32-C3-LCDkit): one RISC-V core without the atomic
+# instructions.  The image runs from SRAM, where the ROM loads it.
+TIKU_PLATFORM := esp32c3
 else ifeq ($(MCU),esp32p4)
 TIKU_PLATFORM := esp32p4
 ifneq ($(filter-out 0,$(MINIMAL) $(P4_FLASH_WRITE_TEST) $(P4_XIP_TEST) $(P4_PSRAM_TEST) $(P4_STORAGE_TEST)),)
@@ -148,7 +152,8 @@ endif
 # Console channel: uart (the default: the board's console UART) | usb (native
 # USB CDC-ACM) | both (mirrored to UART and USB) | rtt (Nordic parts: SEGGER
 # RTT over the debugger's SWD link). C5 defaults to fixed-function USB
-# Serial/JTAG; its kernel also accepts uart. Other usb/both builds need rp2350,
+# Serial/JTAG; its kernel also accepts uart. C3 has the USB Serial/JTAG alone.
+# Other usb/both builds need rp2350,
 # nrf54lm20a or nrf54lm20b; they compile the port's USB CDC stack and define
 # TIKU_CONSOLE_USB, and both also defines TIKU_CONSOLE_BOTH.  The printf HAL
 # (hal/tiku_printf_hal.h), the shell I/O backend, the console and boot read
@@ -160,6 +165,11 @@ ifeq ($(MCU),esp32p4)
 TIKU_CONSOLE ?= usb
 ifneq ($(TIKU_CONSOLE),usb)
 $(error ESP32-P4 firmware requires TIKU_CONSOLE=usb)
+endif
+else ifeq ($(MCU),esp32c3)
+TIKU_CONSOLE ?= usb
+ifneq ($(TIKU_CONSOLE),usb)
+$(error The ESP32-C3 port's console is its USB port: TIKU_CONSOLE=usb)
 endif
 else ifeq ($(MCU),esp32c5)
 TIKU_CONSOLE ?= usb
@@ -192,7 +202,7 @@ NORDIC_CONSOLE_SRC := arch/nordic/tiku_uart_arch.c
 AMBIQ_CONSOLE_SRC  := arch/ambiq/tiku_uart_arch.c
 endif
 ifneq ($(filter usb both,$(TIKU_CONSOLE)),)
-ifeq ($(filter rp2350 nrf54lm20a nrf54lm20b esp32c5 esp32p4,$(MCU)),)
+ifeq ($(filter rp2350 nrf54lm20a nrf54lm20b esp32c3 esp32c5 esp32p4,$(MCU)),)
 $(error TIKU_CONSOLE=$(TIKU_CONSOLE) (USB CDC console) is supported on rp2350 \
 and nrf54lm20a/b, or the esp32c5 diagnostic; this build is $(MCU). Use TIKU_CONSOLE=uart)
 endif
@@ -234,6 +244,7 @@ DEFAULT_BOARD_nrf54lv10a    := nrf54lv10_dk
 DEFAULT_BOARD_stm32n6       := nucleo_n657x0q
 DEFAULT_BOARD_ra8p1         := ek_ra8p1
 DEFAULT_BOARD_esp32c61      := esp32c61_devkitc
+DEFAULT_BOARD_esp32c3       := esp32c3_lcdkit
 DEFAULT_BOARD_esp32c5       := esp32c5_devkitc1
 DEFAULT_BOARD_esp32p4       := olimex_esp32p4_pc
 DEFAULT_BOARD_esp32s31      := esp32s31_korvo1
@@ -244,7 +255,7 @@ DEFAULT_BOARD_esp32s31      := esp32s31_korvo1
 KNOWN_BOARDS := fr5969_launchpad fr5994_launchpad fr6989_launchpad tikucomputer_msp \
                 pico2 pico2w apollo4l_evb apollo4p_evb \
                 apollo510_evb apollo510b_evb nrf54l15_dk nrf54lm20_dk \
-                nrf54lv10_dk tikucomputer_nrf nucleo_n657x0q ek_ra8p1 esp32c61_devkitc esp32c5_devkitc1 olimex_esp32p4_pc \
+                nrf54lv10_dk tikucomputer_nrf nucleo_n657x0q ek_ra8p1 esp32c61_devkitc esp32c3_lcdkit esp32c5_devkitc1 olimex_esp32p4_pc \
                 firebeetle2_esp32p4 esp32s31_korvo1 esp32s31_function_coreboard1 tiku_bare \
                 tikucomputer_apollo tikucomputer_apollo_msp
 # Boards of the MCUs the MSP430 guards refuse (FR5969, FR6989): their tables
@@ -282,6 +293,7 @@ BOARD_DEFINE_tikucomputer_nrf  := TIKU_BOARD_TIKUCOMPUTER_NRF
 BOARD_DEFINE_nucleo_n657x0q    := TIKU_BOARD_NUCLEO_N657X0Q
 BOARD_DEFINE_ek_ra8p1          := TIKU_BOARD_EK_RA8P1
 BOARD_DEFINE_esp32c61_devkitc  := TIKU_BOARD_ESP32C61_DEVKITC
+BOARD_DEFINE_esp32c3_lcdkit    := TIKU_BOARD_ESP32C3_LCDKIT
 BOARD_DEFINE_esp32c5_devkitc1  := TIKU_BOARD_ESP32C5_DEVKITC1
 BOARD_DEFINE_olimex_esp32p4_pc := TIKU_BOARD_OLIMEX_ESP32P4_PC
 BOARD_DEFINE_firebeetle2_esp32p4 := TIKU_BOARD_FIREBEETLE2_ESP32P4
@@ -308,6 +320,7 @@ BOARD_PLATFORM_tikucomputer_nrf  := nordic
 BOARD_PLATFORM_nucleo_n657x0q    := stm32n6
 BOARD_PLATFORM_ek_ra8p1          := ra8p1
 BOARD_PLATFORM_esp32c61_devkitc  := esp32c61
+BOARD_PLATFORM_esp32c3_lcdkit    := esp32c3
 BOARD_PLATFORM_esp32c5_devkitc1  := esp32c5
 BOARD_PLATFORM_olimex_esp32p4_pc := esp32p4
 BOARD_PLATFORM_firebeetle2_esp32p4 := esp32p4
@@ -366,6 +379,7 @@ BOARD_CAPS_ek_ra8p1            := USBHS
 # ESP32-C61-DevKitC: the RGB LED and the console bridge are described in the
 # board header; no driver on the board is gated on a cap.
 BOARD_CAPS_esp32c61_devkitc    :=
+BOARD_CAPS_esp32c3_lcdkit      :=
 BOARD_CAPS_esp32c5_devkitc1    :=
 BOARD_CAPS_olimex_esp32p4_pc   :=
 BOARD_CAPS_firebeetle2_esp32p4 :=
@@ -635,7 +649,8 @@ DEVICE_DEFINE = TIKU_DEVICE_$(DEVICE_UPPER)
 #
 # rp2350, ambiq, nordic, stm32n6, ra8p1:
 #            arm-none-eabi-gcc from PATH, else under /usr
-# esp32c61:  riscv32-esp-elf-gcc from PATH, else the newest version where
+# esp32c61, esp32c3:
+#            riscv32-esp-elf-gcc from PATH, else the newest version where
 #            ESP-IDF's installer puts it
 #            (~/.espressif/tools/riscv32-esp-elf/<ver>/riscv32-esp-elf), else
 #            under /usr
@@ -656,9 +671,9 @@ SIZE    = $(TOOLCHAIN_DIR)/bin/$(TOOLCHAIN_PREFIX)size
 GDB     = $(TOOLCHAIN_DIR)/bin/$(TOOLCHAIN_PREFIX)gdb
 MSP430_SUPPORT_DIR :=
 
-else ifneq (,$(filter esp32c61 esp32c5 esp32p4 esp32s31,$(TIKU_PLATFORM)))
+else ifneq (,$(filter esp32c61 esp32c3 esp32c5 esp32p4 esp32s31,$(TIKU_PLATFORM)))
 
-# A RISC-V newlib GCC for the rv32imac multilib; the kernel needs
+# A RISC-V newlib GCC for the rv32imac and rv32imc multilibs; the kernel needs
 # only newlib's libc, libm and libgcc.  TOOLCHAIN_PREFIX is the first of
 # riscv-none-elf-, riscv32-unknown-elf- and riscv32-esp-elf- whose gcc is on
 # PATH, else riscv32-esp-elf-.  TOOLCHAIN_DIR is the directory above that gcc,
@@ -1418,6 +1433,23 @@ TIKU_TIER_SRAM_MIN ?= 32768
 CFLAGS += -DTIKU_TIER_SRAM_MIN=$(TIKU_TIER_SRAM_MIN)
 CFLAGS += -DTIKU_TIER_SRAM_DERIVED=1
 
+else ifeq ($(TIKU_PLATFORM),esp32c3)
+
+# ESP32-C3: one RV32IMC core.  Code, data, stack and the tier share the
+# 384 KB of SRAM the ROM loads the image into.
+ESP32C3_ARCH := -march=rv32imc_zicsr_zifencei -mabi=ilp32
+CFLAGS  = $(ESP32C3_ARCH)
+CFLAGS += -Os -Wall -Wextra
+CFLAGS += --specs=nano.specs
+CFLAGS += -D$(DEVICE_DEFINE)=1
+CFLAGS += -D$(TIKU_BOARD_DEFINE)=1
+CFLAGS += -DPLATFORM_ESP32C3=1 -DTIKU_CONSOLE_JTAG=1
+CFLAGS += -I$(PROJ_DIR)
+CFLAGS += -ffunction-sections -fdata-sections
+TIKU_TIER_SRAM_MIN ?= 32768
+CFLAGS += -DTIKU_TIER_SRAM_MIN=$(TIKU_TIER_SRAM_MIN)
+CFLAGS += -DTIKU_TIER_SRAM_DERIVED=1
+
 else ifeq ($(TIKU_PLATFORM),esp32c5)
 
 ESP32C5_ARCH := -march=rv32imac_zicsr_zifencei -mabi=ilp32
@@ -1582,7 +1614,7 @@ CFLAGS += -Wno-missing-field-initializers
 # cooperative kernel; workers are stackful compute threads limited to the
 # ISR-safe primitives (kernel/threads/tiku_thread.h).  The Cortex-M parts
 # share one switcher (kernel/threads/tiku_thread_cortexm.inl) behind a
-# per-platform PendSV shim; esp32c61 has its own.  This block must stay below
+# per-platform PendSV shim; esp32c61 and esp32c3 have their own.  This block must stay below
 # the per-platform blocks, which assign CFLAGS with `=`: inside one of them
 # the define reaches that platform only, and on the others the thread code
 # compiles to empty stubs.
@@ -1590,10 +1622,10 @@ ifeq ($(TIKU_THREADS_ENABLE),1)
 ifeq ($(TIKU_PLATFORM),msp430)
 $(error TIKU_THREADS_ENABLE=1 is not supported on MSP430; use a supported ARM or RISC-V MCU)
 endif
-ifeq ($(filter apollo510 apollo510b apollo4l apollo4p rp2350 nrf54l15 nrf54l10 nrf54lm20a nrf54lm20b nrf54lv10a ra8p1 esp32c61 esp32c5 esp32p4 esp32s31,$(MCU)),)
+ifeq ($(filter apollo510 apollo510b apollo4l apollo4p rp2350 nrf54l15 nrf54l10 nrf54lm20a nrf54lm20b nrf54lv10a ra8p1 esp32c61 esp32c3 esp32c5 esp32p4 esp32s31,$(MCU)),)
 $(error TIKU_THREADS_ENABLE=1 needs a supported part -- \
 apollo510/apollo510b (M55), apollo4l/apollo4p (M4F), rp2350 or \
-nrf54l15/nrf54l10/nrf54lm20a/nrf54lm20b/nrf54lv10a (M33), ra8p1 (M85), esp32c61 (RISC-V); $(MCU) has no \
+nrf54l15/nrf54l10/nrf54lm20a/nrf54lm20b/nrf54lv10a (M33), ra8p1 (M85), esp32c61 and esp32c3 (RISC-V); $(MCU) has no \
 thread backend. The Cortex-M switcher is generic asm \
 (kernel/threads/tiku_thread_cortexm.inl); \
 adding a part = a two-line shim that names its PendSV vector symbol (plus a \
@@ -1774,6 +1806,20 @@ LDLIBS   = -Wl,--start-group
 LDLIBS  += -lm -lc -lgcc
 LDLIBS  += -Wl,--end-group
 
+else ifeq ($(TIKU_PLATFORM),esp32c3)
+
+LDFLAGS  = $(ESP32C3_ARCH)
+LDFLAGS += --specs=nano.specs --specs=nosys.specs -nostartfiles
+LDFLAGS += -Tarch/esp32c3/devices/esp32c3.ld
+# Where the arch script finds tiku_xip.ld, generated below the driver includes.
+LDFLAGS += -L$(BUILD_DIR)
+LDFLAGS += -Wl,--gc-sections
+LDFLAGS += -Wl,-u,tiku_autostart_processes
+LDFLAGS += -Wl,-Map=$(BUILD_DIR)/main.map
+LDLIBS   = -Wl,--start-group
+LDLIBS  += -lm -lc -lgcc
+LDLIBS  += -Wl,--end-group
+
 else ifeq ($(TIKU_PLATFORM),esp32c5)
 
 LDFLAGS = $(ESP32C5_ARCH) -nostdlib -Wl,--gc-sections
@@ -1911,8 +1957,8 @@ endif
 MINIMAL ?= 0
 
 ifeq ($(MINIMAL),1)
-ifeq ($(filter $(TIKU_PLATFORM),rp2350 ambiq nordic stm32n6 ra8p1 esp32c61 esp32c5),)
-$(error MINIMAL=1 supports rp2350, apollo510, apollo510b, apollo4l, apollo4p, nrf54l15, nrf54l10, nrf54lm20a, nrf54lm20b, nrf54lv10a, stm32n6, ra8p1, esp32c61 and esp32c5)
+ifeq ($(filter $(TIKU_PLATFORM),rp2350 ambiq nordic stm32n6 ra8p1 esp32c61 esp32c3 esp32c5),)
+$(error MINIMAL=1 supports rp2350, apollo510, apollo510b, apollo4l, apollo4p, nrf54l15, nrf54l10, nrf54lm20a, nrf54lm20b, nrf54lv10a, stm32n6, ra8p1, esp32c61, esp32c3 and esp32c5)
 endif
 
 # The minimal entry point and the arch files it needs.
@@ -2014,6 +2060,23 @@ SRCS += arch/esp32c61/tiku_flash_arch.c
 # The flash driver reports each program and erase to the NVM meter, which
 # times it on the bench timebase.
 SRCS += kernel/memory/tiku_nvm_meter.c kernel/cpu/tiku_bench.c
+else ifeq ($(TIKU_PLATFORM),esp32c3)
+SRCS += arch/esp32c3/tiku_crt_early.c arch/esp32c3/tiku_start_arch.c
+SRCS += arch/esp32c3/tiku_cpu_freq_boot_arch.c
+SRCS += arch/esp32c3/tiku_cpu_common.c
+SRCS += arch/esp32c3/tiku_cpu_watchdog_arch.c
+SRCS += arch/esp32c3/tiku_gpio_arch.c
+# The interrupt layer, the timers, critical sections and the flash driver, with
+# the NVM meter and timebase it reports to, are in the minimal build so
+# main_minimal.c can check them with nothing else running.
+SRCS += arch/esp32c3/tiku_irq_arch.c
+SRCS += arch/esp32c3/tiku_timer_arch.c
+SRCS += arch/esp32c3/tiku_htimer_arch.c
+SRCS += arch/esp32c3/tiku_crit_arch.c
+SRCS += arch/esp32c3/tiku_flash_arch.c
+SRCS += kernel/memory/tiku_nvm_meter.c kernel/cpu/tiku_bench.c
+SRCS += services/console/tiku_usb_serial_jtag.c
+SRCS += services/console/tiku_serial_jtag_io.c
 else
 SRCS += arch/arm-rp2350/tiku_crt_early.c
 SRCS += arch/arm-rp2350/tiku_cpu_freq_boot_arch.c
@@ -2682,6 +2745,51 @@ endif
 ifeq ($(TIKU_THREADS_ENABLE),1)
 SRCS += kernel/threads/tiku_thread.c
 SRCS += arch/esp32c61/tiku_thread_arch.c
+endif
+ifeq ($(TIKU_SHELL_ENABLE),1)
+SRCS += shell/commands/tiku_shell_cmd_diag.c
+endif
+
+else ifeq ($(TIKU_PLATFORM),esp32c3)
+
+# ESP32-C3 port sources.  A kernel interface whose arch backend is not
+# listed here has no definition on this port: a build that calls it fails to
+# link, naming the missing symbol.
+SRCS += arch/esp32c3/tiku_crt_early.c arch/esp32c3/tiku_start_arch.c
+SRCS += arch/esp32c3/tiku_cpu_freq_boot_arch.c
+SRCS += arch/esp32c3/tiku_cpu_common.c
+SRCS += arch/esp32c3/tiku_gpio_arch.c
+SRCS += arch/esp32c3/tiku_irq_arch.c
+SRCS += arch/esp32c3/tiku_timer_arch.c
+SRCS += arch/esp32c3/tiku_htimer_arch.c
+SRCS += arch/esp32c3/tiku_crit_arch.c
+SRCS += arch/esp32c3/tiku_wake_arch.c
+SRCS += arch/esp32c3/tiku_cpu_watchdog_arch.c
+SRCS += arch/esp32c3/tiku_mem_arch.c
+SRCS += arch/esp32c3/tiku_mpu_arch.c
+SRCS += arch/esp32c3/tiku_region_arch.c
+SRCS += arch/esp32c3/tiku_gpio_irq_arch.c
+SRCS += arch/esp32c3/tiku_spi_arch.c
+# Stubs, as on esp32c61: no ADC, I2C or 1-Wire driver.
+SRCS += arch/esp32c3/tiku_adc_arch.c
+SRCS += arch/esp32c3/tiku_i2c_arch.c
+SRCS += arch/esp32c3/tiku_onewire_arch.c
+SRCS += arch/esp32c3/tiku_flash_arch.c
+SRCS += arch/esp32c3/tiku_nvm_region_esp32c3.c
+SRCS += arch/esp32c3/tiku_trng_arch.c
+SRCS += arch/esp32c3/tiku_fault_arch.c
+SRCS += arch/esp32c3/tiku_xip_arch.c
+# TIKU_ESP32C3_XIP_CODE=1 runs the code and constants of BASIC, the shell
+# commands, crypto, TLS, the IPv4, HTTP and MQTT kits and tinymcp from flash
+# (xip_code.ld), which leaves their SRAM to the tier.
+ifeq ($(TIKU_ESP32C3_XIP_CODE),1)
+TIKU_XIP_LDS += arch/esp32c3/xip_code.ld
+endif
+SRCS += services/console/tiku_usb_serial_jtag.c
+SRCS += services/console/tiku_serial_jtag_io.c
+ifeq ($(TIKU_THREADS_ENABLE),1)
+SRCS += kernel/threads/tiku_thread.c
+SRCS += arch/esp32c3/tiku_thread_arch.c
 endif
 ifeq ($(TIKU_SHELL_ENABLE),1)
 SRCS += shell/commands/tiku_shell_cmd_diag.c
@@ -4648,6 +4756,9 @@ else ifeq ($(TIKU_PLATFORM),esp32c61)
 # bare binary; esptool writes it from the ELF.
 TARGET_BIN = main.bin
 all: $(TARGET) $(TARGET_BIN) size
+else ifeq ($(TIKU_PLATFORM),esp32c3)
+TARGET_BIN = main.bin
+all: $(TARGET) $(TARGET_BIN) size
 else ifeq ($(TIKU_PLATFORM),esp32s31)
 TARGET_BIN = $(BUILD_DIR)/main.bin
 all: $(TARGET) $(TARGET_BIN) $(TARGET_TABLE) size
@@ -4705,13 +4816,13 @@ TIKU_LDSCRIPTS += $(TIKU_C5_XIP_LD) arch/esp32c5/xip_code.ld
 endif
 endif
 
-ifeq ($(TIKU_PLATFORM),esp32c61)
+ifneq ($(filter esp32c61 esp32c3,$(TIKU_PLATFORM)),)
 # A build with an XIP fragment puts a header first in the XIP window
 # (xip_head.ld, tiku_xip_header.c); at boot the kernel checks it against the
 # running image and halts on an xip.bin from another build.
 ifneq ($(strip $(TIKU_XIP_LDS)),)
-TIKU_XIP_LDS := arch/esp32c61/xip_head.ld $(TIKU_XIP_LDS)
-SRCS += arch/esp32c61/tiku_xip_header.c
+TIKU_XIP_LDS := arch/$(TIKU_PLATFORM)/xip_head.ld $(TIKU_XIP_LDS)
+SRCS += arch/$(TIKU_PLATFORM)/tiku_xip_header.c
 endif
 # What the arch script INCLUDEs: one line per XIP or PSRAM fragment the
 # build registered, none otherwise.  Rewritten only when its text changes, so
@@ -4826,32 +4937,33 @@ $(TARGET_SIGNED): $(TARGET_BIN)
 	@echo "  [sign]  $< -> $@"
 endif
 
-# ESP32-C61: esptool turns the ELF into the image format the ROM loader
-# accepts; without esptool the recipe stops and says how to install it.
+# ESP32-C61 and ESP32-C3: esptool turns the ELF into the image format the ROM
+# loader accepts; without esptool the recipe stops and says how to install it.
 # Sections a driver placed in the XIP window (.xip*) are removed from the
 # boot image and written raw to xip.bin, which goes to flash at 1 MB.
 # objcopy warns that the XIP segment is empty in the SRAM copy; the recipe
 # keeps that output in xip-split.log and prints it only when objcopy fails.
-ifeq ($(TIKU_PLATFORM),esp32c61)
+ifneq ($(filter esp32c61 esp32c3,$(TIKU_PLATFORM)),)
 ESPTOOL ?= esptool
 TARGET_XIP := xip.bin
 XIP_FLASH_OFFSET := 0x100000
+ESP_FLASH_MB := $(if $(filter esp32c3,$(TIKU_PLATFORM)),4,8)MB
 $(TARGET_BIN): $(TARGET)
 	@command -v $(ESPTOOL) > /dev/null || { \
-	    echo "esp32c61: esptool not found -- brew install esptool, or"; \
+	    echo "$(MCU): esptool not found -- brew install esptool, or"; \
 	    echo "  pip install esptool, or point at it: ESPTOOL=/path/esptool"; \
 	    exit 1; }
 	@if $(SIZE) -A $< | grep -q '^\.xip'; then \
 	    $(OBJCOPY) -R '.xip*' $< $(BUILD_DIR)/main.sram.elf \
 	        2> $(BUILD_DIR)/xip-split.log || \
 	        { cat $(BUILD_DIR)/xip-split.log; exit 1; }; \
-	    $(ESPTOOL) --chip esp32c61 elf2image --flash-mode dio \
-	        --flash-size 8MB -o $@ $(BUILD_DIR)/main.sram.elf > /dev/null && \
+	    $(ESPTOOL) --chip $(MCU) elf2image --flash-mode dio \
+	        --flash-size $(ESP_FLASH_MB) -o $@ $(BUILD_DIR)/main.sram.elf > /dev/null && \
 	    $(OBJCOPY) -O binary -j '.xip*' $< $(TARGET_XIP) && \
 	    echo "  [image] $< -> $@ + $(TARGET_XIP) (flash $(XIP_FLASH_OFFSET))"; \
 	else \
-	    $(ESPTOOL) --chip esp32c61 elf2image --flash-mode dio \
-	        --flash-size 8MB -o $@ $< > /dev/null && \
+	    $(ESPTOOL) --chip $(MCU) elf2image --flash-mode dio \
+	        --flash-size $(ESP_FLASH_MB) -o $@ $< > /dev/null && \
 	    echo "  [image] $< -> $@"; \
 	fi
 endif
@@ -5416,6 +5528,46 @@ run: flash
 
 erase:
 	@echo "esp32c61: not erased -- write-flash replaces the boot image, and"
+	@echo "  erasing /data or the durable mirror is not a build step."
+
+else ifeq ($(TIKU_PLATFORM),esp32c3)
+
+# flash writes the image at flash offset 0, which the ROM loads into SRAM at
+# every reset; whatever was there is replaced.  RAM=1 loads the same image
+# into SRAM through the ROM loader and runs it, and leaves offset 0 alone; an
+# image with XIP sections still writes xip.bin to flash at 1 MB first.
+# ESP_PORT names the port: by default the first Espressif USB Serial/JTAG
+# port (303a:1001), which other Espressif boards present too.
+# An image that did not start leaves the register below set, which keeps the
+# chip in download mode through esptool's reset, so it is cleared first.
+ESP32C3_FORCE_DOWNLOAD := 0x600080F4
+ESP_PORT ?= $(firstword \
+    $(shell python3 -m serial.tools.list_ports -q 303A:1001 2>/dev/null))
+flash: all
+	@test -n "$(ESP_PORT)" || { \
+	    echo "esp32c3: no Espressif USB Serial/JTAG port found; plug the"; \
+	    echo "  board in, or name its port: make flash ESP_PORT=..."; \
+	    exit 1; }
+	@xip=""; if $(SIZE) -A $(TARGET) | grep -q '^\.xip'; then \
+	    xip="$(XIP_FLASH_OFFSET) $(TARGET_XIP)"; fi; \
+	if [ "$(RAM)" = "1" ]; then \
+	    if [ -n "$$xip" ]; then \
+	        $(ESPTOOL) --chip esp32c3 -p $(ESP_PORT) write-flash \
+	            --flash-mode dio --flash-size 4MB $$xip || exit 1; \
+	    fi; \
+	    $(ESPTOOL) --chip esp32c3 -p $(ESP_PORT) --no-stub load-ram \
+	        $(TARGET_BIN); \
+	else \
+	    $(ESPTOOL) --chip esp32c3 -p $(ESP_PORT) --after no-reset \
+	        write-mem $(ESP32C3_FORCE_DOWNLOAD) 0x0 && \
+	    $(ESPTOOL) --chip esp32c3 -p $(ESP_PORT) write-flash \
+	        --flash-mode dio --flash-size 4MB 0x0 $(TARGET_BIN) $$xip; \
+	fi
+
+run: flash
+
+erase:
+	@echo "esp32c3: not erased -- write-flash replaces the boot image, and"
 	@echo "  erasing /data or the durable mirror is not a build step."
 
 else ifeq ($(TIKU_PLATFORM),esp32s31)

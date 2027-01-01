@@ -16,6 +16,8 @@
 #include <arch/esp32c5/tiku_trng_arch.h>
 #elif defined(PLATFORM_ESP32C61)
 #include <arch/esp32c61/tiku_trng_arch.h>
+#elif defined(PLATFORM_ESP32C3)
+#include <arch/esp32c3/tiku_trng_arch.h>
 #elif defined(PLATFORM_NORDIC)
 #include <arch/nordic/tiku_trng_arch.h>
 #elif defined(PLATFORM_RP2350)

@@ -82,6 +82,10 @@
 /* Not linker-carved: the region is a span of the external flash, so this
  * follows TIKU_FLASH_REGION_BYTES in arch/esp32c61/tiku_flash_arch.h. */
 #define TIKU_NVM_REGION_BYTES  (5120u * 1024u)
+#elif defined(PLATFORM_ESP32C3)
+/* Not linker-carved: follows TIKU_FLASH_REGION_BYTES in
+ * arch/esp32c3/tiku_flash_arch.h. */
+#define TIKU_NVM_REGION_BYTES  (1984u * 1024u)
 #elif defined(PLATFORM_ESP32C5)
 /* Not linker-carved: follows TIKU_FLASH_REGION_BYTES in
  * arch/esp32c5/tiku_flash_arch.h. */

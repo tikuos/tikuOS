@@ -59,6 +59,7 @@ commit before making it.
 | **STMicro STM32N6**<br><sub>32-bit · Cortex-M55</sub> | Nucleo-144 N657X0-Q · up to 600 MHz | 3840 KB | 64 MB NOR |
 | **Espressif**<br><sub>32-bit · RISC-V</sub> | ESP32-C61-DevKitC · 160 MHz · Wi-Fi 6 + BLE 5 | 320 KB + 2 MB PSRAM | 8 MB flash |
 | | ESP32-C5-DevKitC-1 · 240 MHz · dual-band Wi-Fi 6 + BLE 5 + 802.15.4 | 384 KB | 4 MB flash |
+| | ESP32-C3-LCDkit · 160 MHz · round display and knob | 384 KB | 4 MB flash |
 | | Olimex ESP32-P4-PC · 360 MHz | 768 KB + 32 MB PSRAM | 16 MB flash |
 | | DFRobot FireBeetle 2 ESP32-P4 · 360 MHz | 768 KB + 32 MB PSRAM | 16 MB flash |
 | | ESP32-P4X-Function-EV-Board · 400 MHz · touch panel | 768 KB + 32 MB PSRAM | 16 MB flash |

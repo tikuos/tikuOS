@@ -42,6 +42,9 @@
 #if defined(PLATFORM_ESP32C61)
 #include <arch/esp32c61/tiku_cpu_freq_boot_arch.h> /* clock-tree read-back */
 #endif
+#if defined(PLATFORM_ESP32C3)
+#include <arch/esp32c3/tiku_cpu_freq_boot_arch.h>  /* clock-tree read-back */
+#endif
 
 #if defined(PLATFORM_AMBIQ) && defined(AM_PART_APOLLO510)
 #include <arch/ambiq/tiku_cpu_freq_boot_arch.h>   /* HP identity probe */
@@ -210,6 +213,21 @@ static void freq_cmd_probe_c61(void)
 }
 #endif /* PLATFORM_ESP32C61 */
 
+#if defined(PLATFORM_ESP32C3)
+/** @brief The clock registers read back: the source, and the measured core. */
+static void freq_cmd_probe_c3(void)
+{
+    static const char *const root[4] = {"XTAL", "PLL", "RC_FAST", "?"};
+    tiku_esp32c3_clock_t c;
+
+    tiku_cpu_esp32c3_clock_probe(&c);
+    SHELL_PRINTF("  root      %s\n", root[c.root & 3u]);
+    SHELL_PRINTF("  CPU       %lu Hz, %lu Hz measured\n", c.cpu_hz,
+                 tiku_cpu_mclk_hz());
+    SHELL_PRINTF("  APB       %lu Hz\n", c.apb_hz);
+}
+#endif /* PLATFORM_ESP32C3 */
+
 #if defined(PLATFORM_ESP32S31)
 /** @brief The rate in force, the APB clock, and the CPU counted against the
  *  16 MHz system timer, which runs from the crystal at every rate. */
@@ -308,6 +326,12 @@ tiku_shell_cmd_freq(uint8_t argc, const char *argv[])
         return;
     }
 #endif
+#if defined(PLATFORM_ESP32C3)
+    if (strcmp(argv[1], "probe") == 0) {
+        freq_cmd_probe_c3();
+        return;
+    }
+#endif
 #if defined(PLATFORM_ESP32S31)
     if (strcmp(argv[1], "probe") == 0) {
         freq_cmd_probe_s31();
@@ -343,6 +367,9 @@ tiku_shell_cmd_freq(uint8_t argc, const char *argv[])
 #else
         SHELL_PRINTF("  <mhz>: 10, 20 or 40 (crystal), 80 or 160 (PLL).\n");
 #endif
+#elif defined(PLATFORM_ESP32C3)
+        SHELL_PRINTF("  no arg: show the core clock; probe: the clock tree;\n");
+        SHELL_PRINTF("  <mhz>: 10, 20 or 40 (crystal), 80 or 160 (PLL).\n");
 #elif defined(PLATFORM_ESP32P4)
         SHELL_PRINTF("  no arg: show the core clock; <mhz>: 40, 90, 180 or 360.\n");
 #elif defined(PLATFORM_ESP32C5)

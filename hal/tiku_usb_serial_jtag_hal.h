@@ -7,8 +7,8 @@
  *
  * tiku_usb_serial_jtag_hal.h - Native USB Serial/JTAG FIFO register selection.
  *
- * Maps the TIKU_JTAG_* register and bit names onto the ESP32-P4 or ESP32-C5
- * register set; any other platform fails the build.
+ * Maps the TIKU_JTAG_* register and bit names onto the ESP32-P4, ESP32-C5 or
+ * ESP32-C3 register set; any other platform fails the build.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -38,7 +38,19 @@
 #define TIKU_JTAG_TX_FREE TIKU_C5_USB_TX_FREE
 #define TIKU_JTAG_RX_AVAIL TIKU_C5_USB_RX_AVAIL
 #define TIKU_JTAG_PACKET_SIZE TIKU_C5_USB_PACKET_SIZE
+#elif defined(PLATFORM_ESP32C3)
+#include <arch/esp32c3/tiku_esp32c3_regs.h>
+#define TIKU_JTAG_READ(a) TIKU_REG32(a)
+#define TIKU_JTAG_WRITE(a, v) (TIKU_REG32(a) = (v))
+#define TIKU_JTAG_EP1 ESP32C3_USB_EP1
+#define TIKU_JTAG_EP1_CONF ESP32C3_USB_EP1_CONF
+#define TIKU_JTAG_INT_ENA ESP32C3_USB_INT_ENA
+#define TIKU_JTAG_FRAM_NUM ESP32C3_USB_FRAM_NUM
+#define TIKU_JTAG_WR_DONE ESP32C3_USB_WR_DONE
+#define TIKU_JTAG_TX_FREE ESP32C3_USB_TX_FREE
+#define TIKU_JTAG_RX_AVAIL ESP32C3_USB_RX_AVAIL
+#define TIKU_JTAG_PACKET_SIZE ESP32C3_USB_PACKET_SIZE
 #else
-#error Native USB Serial/JTAG requires ESP32-C5 or ESP32-P4
+#error Native USB Serial/JTAG requires ESP32-C3, ESP32-C5 or ESP32-P4
 #endif
 #endif

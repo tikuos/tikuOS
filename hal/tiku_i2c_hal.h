@@ -31,6 +31,8 @@
 #include <arch/ra8p1/tiku_i2c_arch.h>
 #elif defined(PLATFORM_ESP32C61)
 #include <arch/esp32c61/tiku_i2c_arch.h>
+#elif defined(PLATFORM_ESP32C3)
+#include <arch/esp32c3/tiku_i2c_arch.h>
 #elif defined(PLATFORM_ESP32C6)
 #include <arch/esp32c6/tiku_i2c_arch.h>
 #elif defined(PLATFORM_ESP32C5)

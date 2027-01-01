@@ -5,7 +5,7 @@
  *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
  *
- * tiku_usb_serial_jtag.h - polled ESP32-C5/P4 USB Serial/JTAG byte transport.
+ * tiku_usb_serial_jtag.h - polled ESP32-C3/C5/P4 USB Serial/JTAG byte transport.
  *
  * Declares the FIFO transport (tiku_usb_serial_jtag_*) and the buffered
  * console built on it (tiku_serial_jtag_*, in tiku_serial_jtag_io.c).

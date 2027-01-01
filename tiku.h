@@ -37,6 +37,7 @@
     !defined(PLATFORM_AMBIQ) && !defined(PLATFORM_NORDIC) && \
     !defined(PLATFORM_STM32N6) && !defined(PLATFORM_RA8P1) && \
     !defined(PLATFORM_ESP32C61) && !defined(PLATFORM_ESP32C5) && \
+    !defined(PLATFORM_ESP32C3) && \
     !defined(PLATFORM_ESP32P4) && !defined(PLATFORM_ESP32S31)
 #define PLATFORM_MSP430 1
 #endif
@@ -198,6 +199,12 @@
 #ifndef MAIN_CPU_FREQ
 #define MAIN_CPU_FREQ 160
 #endif
+#elif defined(PLATFORM_ESP32C3)
+/* Boot rate: the PLL's highest.  The tick runs from the crystal and the
+ * console from the PLL; neither follows a later `freq`. */
+#ifndef MAIN_CPU_FREQ
+#define MAIN_CPU_FREQ 160
+#endif
 #else
 #ifndef MAIN_CPU_FREQ
 #define MAIN_CPU_FREQ 7    /* MSP430: 8 MHz */
@@ -212,7 +219,7 @@
     defined(PLATFORM_NORDIC) || defined(PLATFORM_STM32N6) || \
     defined(PLATFORM_RA8P1) || defined(PLATFORM_ESP32C61) || \
     defined(PLATFORM_ESP32C5) || defined(PLATFORM_ESP32P4) || \
-    defined(PLATFORM_ESP32S31)
+    defined(PLATFORM_ESP32S31) || defined(PLATFORM_ESP32C3)
 #define TIKU_MAIN_CPU_HZ  ((unsigned long)MAIN_CPU_FREQ * 1000000UL)
 #elif MAIN_CPU_FREQ == 1
 #define TIKU_MAIN_CPU_HZ  1000000UL
@@ -255,6 +262,8 @@
 #include <arch/ra8p1/tiku_device_select.h>
 #elif defined(PLATFORM_ESP32C61)
 #include <arch/esp32c61/tiku_device_select.h>
+#elif defined(PLATFORM_ESP32C3)
+#include <arch/esp32c3/tiku_device_select.h>
 #elif defined(PLATFORM_ESP32C5)
 #include <arch/esp32c5/tiku_device_select.h>
 #elif defined(PLATFORM_ESP32P4)
@@ -309,6 +318,8 @@
 #include <arch/ra8p1/tiku_timer_arch.h>
 #elif defined(PLATFORM_ESP32C61)
 #include <arch/esp32c61/tiku_timer_arch.h>
+#elif defined(PLATFORM_ESP32C3)
+#include <arch/esp32c3/tiku_timer_arch.h>
 #elif defined(PLATFORM_ESP32C5)
 #include <arch/esp32c5/tiku_timer_arch.h>
 #elif defined(PLATFORM_ESP32P4)

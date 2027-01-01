@@ -18,6 +18,7 @@
 /*---------------------------------------------------------------------------*/
 
 #include "tiku_shell_cmd_reboot.h"
+#include <string.h>
 #include <shell/tiku_shell.h>             /* SHELL_PRINTF */
 #include <kernel/cpu/tiku_watchdog.h>
 #include <kernel/memory/tiku_nvm_sync.h>
@@ -26,6 +27,10 @@ extern void tiku_cpu_rp2350_reboot_to_bootsel(void);
 #endif
 #if defined(PLATFORM_ESP32C61)
 #include <arch/esp32c61/tiku_cpu_common.h>
+#endif
+#if defined(PLATFORM_ESP32C3)
+#include <arch/esp32c3/tiku_cpu_common.h>
+#include <arch/esp32c3/tiku_start_arch.h>
 #endif
 #if defined(PLATFORM_ESP32C6)
 #include <arch/esp32c6/tiku_cpu_common.h>
@@ -67,6 +72,13 @@ tiku_shell_cmd_reboot(uint8_t argc, const char *argv[])
          * below runs instead. */
     }
 #endif
+#if defined(PLATFORM_ESP32C3)
+    if (argc >= 2 && strcmp(argv[1], "boot") == 0) {
+        SHELL_PRINTF("Rebooting to download mode...\n");
+        tiku_nvm_sync(TIKU_NVM_SYNC_SHUTDOWN);
+        tiku_esp32c3_download_mode();
+    }
+#endif
     (void)argc;
     (void)argv;
 
@@ -100,6 +112,9 @@ tiku_shell_cmd_reboot(uint8_t argc, const char *argv[])
      * call stops the cache and resets from code in SRAM, since this command
      * may run from flash; it does not return. */
     tiku_cpu_esp32c61_restart(1);
+#endif
+#if defined(PLATFORM_ESP32C3)
+    tiku_cpu_esp32c3_restart(1);
 #endif
 #if defined(PLATFORM_ESP32C6)
     tiku_cpu_c6_restart();

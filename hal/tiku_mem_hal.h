@@ -47,6 +47,9 @@ extern volatile uint8_t tiku_c6_in_trap;
 #elif defined(PLATFORM_ESP32P4)
 #include "arch/esp32p4/tiku_irq_arch.h"
 #define TIKU_MEM_ARCH_IN_EXCEPTION() tiku_p4_in_isr()
+#elif defined(PLATFORM_ESP32C3)
+#include "arch/esp32c3/tiku_crt_early.h"
+#define TIKU_MEM_ARCH_IN_EXCEPTION() tiku_esp32c3_in_isr()
 #elif defined(PLATFORM_ESP32C61) || defined(PLATFORM_ESP32C5)
 /**
  * @brief Non-zero in an interrupt handler: mintstatus holds the CLIC level
@@ -88,6 +91,8 @@ static inline int tiku_mem_arch_in_exception(void)
 #include "arch/ra8p1/tiku_mem_arch.h"
 #elif defined(PLATFORM_ESP32C61)
 #include "arch/esp32c61/tiku_mem_arch.h"
+#elif defined(PLATFORM_ESP32C3)
+#include "arch/esp32c3/tiku_mem_arch.h"
 #elif defined(PLATFORM_ESP32C5)
 #include "arch/esp32c5/tiku_mem_arch.h"
 #elif defined(PLATFORM_ESP32P4)

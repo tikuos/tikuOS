@@ -1,0 +1,63 @@
+/*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
+ * Authors: Ambuj Varshney <ambuj@tiku-os.org>
+ *
+ * tiku_device_esp32c3.h - ESP32-C3 silicon facts.
+ *
+ * One RV32IMC core, 384 KB of SRAM that holds the whole image, 4 MB of flash
+ * in the package.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#ifndef TIKU_DEVICE_ESP32C3_H_
+#define TIKU_DEVICE_ESP32C3_H_
+
+#define TIKU_DEVICE_NAME            "ESP32-C3"
+
+/* One GPIO bank of 22 pins, GPIO0..GPIO21, which the kernel sees as three
+ * 1-based ports of eight; port 3 stops at pin 5.  GPIO12 to GPIO17 are the
+ * flash's, GPIO18 and GPIO19 the USB port's. */
+#define TIKU_DEVICE_GPIO_COUNT      22
+#define TIKU_DEVICE_HAS_PORT1       1
+#define TIKU_DEVICE_HAS_PORT2       1
+#define TIKU_DEVICE_HAS_PORT3       1
+#define TIKU_DEVICE_HAS_PORT4       0
+#define TIKU_DEVICE_HAS_PORT5       0
+#define TIKU_DEVICE_HAS_PORT6       0
+#define TIKU_DEVICE_HAS_PORT7       0
+#define TIKU_DEVICE_HAS_PORT8       0
+#define TIKU_DEVICE_HAS_PORT9       0
+#define TIKU_DEVICE_HAS_PORTJ       0
+
+/* The 40 MHz crystal is the reference for the PLL behind the 160 MHz core and
+ * the USB port, and for the 16 MHz SYSTIMER. */
+#define TIKU_DEVICE_HAS_LFXT        0
+#define TIKU_DEVICE_HAS_HFXT        1
+#define TIKU_DEVICE_XOSC_HZ         40000000UL
+#define TIKU_DEVICE_CS_HAS_KEY      0
+#define TIKU_DEVICE_MAX_STABLE_MHZ  160
+
+/* SRAM at its data address.  The image window is the low 377 KB; the top 6 KB
+ * holds the ROM's data, which its delay and flash routines use. */
+#define TIKU_DEVICE_RAM_START       0x3FC80000UL
+#define TIKU_DEVICE_RAM_SIZE        0x60000UL
+#define TIKU_DEVICE_IMAGE_WINDOW_START  0x3FC80000UL
+#define TIKU_DEVICE_IMAGE_WINDOW_SIZE   0x5E700UL
+
+/* No internal NVM: the durable store is the 4 MB flash in the package,
+ * described by the window the cache maps it into.  _etext lies in SRAM,
+ * outside this window, so `free` counts no flash in use. */
+#define TIKU_DEVICE_FRAM_SIZE       0x00400000UL
+#define TIKU_DEVICE_FRAM_START      0x3C000000UL
+#define TIKU_DEVICE_FRAM_END        0x3C3FFFFFUL
+#define TIKU_DEVICE_NVM_LABEL       "Flash"
+
+/* The init table's durable region: a 4-byte header and 8 entries of 66
+ * bytes is 532, rounded up to a multiple of 64. */
+#define TIKU_DEVICE_FRAM_CONFIG_SIZE    576U
+
+#endif /* TIKU_DEVICE_ESP32C3_H_ */

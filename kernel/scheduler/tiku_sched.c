@@ -158,6 +158,7 @@ void tiku_sched_loop(void)
         while (tiku_sched_run_once()) {
             tiku_hang_checkin();
         }
+        tiku_cpu_start_done();
 
         /* Store the values whose sync interval has passed
          * (tiku_nvm_sync.h).  Polled, not timed: an armed timer would keep

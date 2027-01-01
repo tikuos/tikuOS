@@ -5,7 +5,7 @@
  *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
  *
- * tiku_usb_serial_jtag.c - bounded FIFO access for the C5/P4 native console.
+ * tiku_usb_serial_jtag.c - bounded FIFO access for the C3/C5/P4 native console.
  *
  * Polls the USB Serial/JTAG endpoint FIFOs with the unit's interrupts off.  A
  * write loads the IN endpoint only while the host's frame counter moves; with
@@ -18,6 +18,8 @@
 #include <kernel/timers/tiku_clock.h>
 #if defined(PLATFORM_ESP32P4)
 #include <arch/esp32p4/tiku_timer_arch.h>
+#elif defined(PLATFORM_ESP32C3)
+#include <arch/esp32c3/tiku_timer_arch.h>
 #else
 #include <arch/esp32c5/tiku_timer_arch.h>
 #endif

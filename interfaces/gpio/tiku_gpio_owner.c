@@ -158,6 +158,14 @@ board_owner(uint8_t port, uint8_t pin)
         IS_BANKED_PIN(port, pin, TIKU_BOARD_UART0_RX_GPIO)) {
         return "console";
     }
+#elif defined(PLATFORM_ESP32C3)
+    /* GPIO18 and GPIO19 are the USB port's, GPIO12 to GPIO17 the flash's. */
+    if (IS_BANKED_PIN(port, pin, 18U) || IS_BANKED_PIN(port, pin, 19U)) {
+        return "console";
+    }
+    if ((port == 2U && pin >= 4U && pin <= 7U) || (port == 3U && pin <= 1U)) {
+        return "flash";
+    }
 #elif defined(PLATFORM_ESP32P4)
 #if defined(TIKU_BOARD_USB_DM_PIN)
     if (IS_BANKED_PIN(port, pin, TIKU_BOARD_USB_DM_PIN) ||

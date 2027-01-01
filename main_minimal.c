@@ -1447,6 +1447,264 @@ int main(void)
     return 0;
 }
 
+#elif defined(PLATFORM_ESP32C3)
+
+#include "arch/esp32c3/tiku_cpu_freq_boot_arch.h"
+#include "arch/esp32c3/tiku_cpu_common.h"
+#include "arch/esp32c3/tiku_debug_arch.h"
+#include "arch/esp32c3/tiku_gpio_arch.h"
+#include "arch/esp32c3/tiku_esp32c3_regs.h"
+#include "arch/esp32c3/tiku_device_select.h"
+#include "arch/esp32c3/tiku_irq_arch.h"
+#include "arch/esp32c3/tiku_timer_arch.h"
+#include "arch/esp32c3/tiku_flash_arch.h"
+#include "services/console/tiku_usb_serial_jtag.h"
+#include "hal/tiku_crit_hal.h"
+#include "kernel/timers/tiku_crit.h"
+#include "kernel/timers/tiku_htimer.h"
+
+extern volatile uint32_t tiku_htimer_arch_isr_count;
+
+/* RGB channel level, out of 255; it keeps the LED dim. */
+#define TIKU_MIN_RGB_LEVEL  16U
+
+#define MIN_US(counts) \
+    ((unsigned long)((counts) / (ESP32C3_SYSTIMER_HZ / 1000000UL)))
+
+/** @brief Microseconds on SYSTIMER since @p t0. */
+static unsigned long min_us_since(uint64_t t0)
+{
+    return MIN_US(tiku_cpu_esp32c3_systimer() - t0);
+}
+
+/** @brief Busy-wait on SYSTIMER alone, so no tick is needed to end it. */
+static void min_spin_us(unsigned long us)
+{
+    uint64_t t0 = tiku_cpu_esp32c3_systimer();
+
+    while (min_us_since(t0) < us) {
+    }
+}
+
+/**
+ * @brief Test the tick, critical sections and the htimer against SYSTIMER.
+ *
+ * Every wait is bounded by SYSTIMER, never by the tick, so with a silent tick
+ * each test still ends, printing FAIL.
+ */
+static void min_tick_tests(void)
+{
+    tiku_clock_arch_time_t a, b, c;
+    uint64_t t0, t1;
+
+    tiku_clock_arch_init();
+    tiku_htimer_arch_init();
+    ESP32C3_CSR_SET(mstatus, ESP32C3_MSTATUS_MIE);
+
+    /* Rate: 2 s of SYSTIMER time is 256 ticks; 255 to 257 passes. */
+    a = tiku_clock_arch_time();
+    min_spin_us(2000000UL);
+    b = tiku_clock_arch_time();
+    tiku_debug_arch_printf("tick: %u ticks in 2 s of SYSTIMER (expect %u) %s\n",
+                           (unsigned)(b - a), 2U * TIKU_CLOCK_ARCH_SECOND,
+                           ((b - a) >= 255U && (b - a) <= 257U) ? "PASS"
+                                                                : "FAIL");
+
+    /* A 40 ms masked window holds the count still, and the first tick after
+     * it adds every tick the window hid. */
+    a = tiku_clock_arch_time();
+    tiku_crit_arch_mask_irqs(0U);
+    min_spin_us(40000UL);
+    b = tiku_clock_arch_time();
+    tiku_crit_arch_unmask_irqs();
+    min_spin_us(1000UL);
+    c = tiku_clock_arch_time();
+    tiku_debug_arch_printf("crit: %u ticks inside a 40 ms masked window "
+                           "(expect 0), %u after it (expect 5) %s\n",
+                           (unsigned)(b - a), (unsigned)(c - a),
+                           (b == a && (c - a) >= 5U && (c - a) <= 6U)
+                           ? "PASS" : "FAIL");
+
+    a = tiku_clock_arch_time();
+    tiku_crit_arch_mask_irqs(TIKU_CRIT_PRESERVE_TICK);
+    min_spin_us(40000UL);
+    b = tiku_clock_arch_time();
+    tiku_crit_arch_unmask_irqs();
+    tiku_debug_arch_printf("crit: %u ticks inside a window preserving the "
+                           "tick (expect 5) %s\n", (unsigned)(b - a),
+                           ((b - a) >= 5U && (b - a) <= 6U) ? "PASS" : "FAIL");
+
+    /* The alarm: 2000 us ahead, then one already in the past. */
+    for (unsigned k = 0U; k < 2U; k++) {
+        uint32_t n0 = tiku_htimer_arch_isr_count;
+        tiku_htimer_clock_t when = (tiku_htimer_clock_t)
+            (tiku_htimer_arch_now() + (k == 0U ? 2000U : (uint16_t)-500));
+
+        t0 = tiku_cpu_esp32c3_systimer();
+        tiku_htimer_arch_schedule(when);
+        do {
+            t1 = tiku_cpu_esp32c3_systimer();
+        } while (tiku_htimer_arch_isr_count == n0 && MIN_US(t1 - t0) < 10000UL);
+        tiku_debug_arch_printf("htimer: %s alarm fired after %lu us "
+                               "(expect %s) %s\n",
+                               k == 0U ? "+2000 us" : "past", MIN_US(t1 - t0),
+                               k == 0U ? "~2000" : "~0",
+                               tiku_htimer_arch_isr_count != n0 ? "PASS"
+                                                                : "FAIL");
+    }
+
+    /* The kernel's wait sleeps in wfi until the tick ends it. */
+    t0 = tiku_cpu_esp32c3_systimer();
+    tiku_clock_arch_wait(TIKU_CLOCK_ARCH_SECOND);
+    t1 = tiku_cpu_esp32c3_systimer();
+    tiku_debug_arch_printf("wait: %u ticks took %lu us (expect ~1000000)  "
+                           "spurious=%lu\n", TIKU_CLOCK_ARCH_SECOND,
+                           MIN_US(t1 - t0),
+                           (unsigned long)tiku_esp32c3_irq_spurious());
+}
+
+/**
+ * @brief Test flash erase and program on the scratch sector only.
+ *
+ * Reads go through the mapped window, so every check after a write also
+ * tests the cache invalidate: a stale line shows the old bytes.
+ */
+static void min_flash_tests(void)
+{
+    static uint8_t pat[300];
+    const uint8_t *w;
+    uint32_t base = TIKU_FLASH_SCRATCH_ADDR;
+    unsigned bad = 0U;
+    uint64_t t0;
+    int rc;
+
+    t0 = tiku_cpu_esp32c3_systimer();
+    rc = tiku_flash_init();
+    tiku_debug_arch_printf("flash: init rc=%d in %lu us  jedec=0x%lx\n", rc,
+                           min_us_since(t0), (unsigned long)tiku_flash_jedec_id());
+    if (rc != TIKU_FLASH_OK) {
+        return;
+    }
+    w = tiku_flash_map(0UL);
+    tiku_debug_arch_printf("flash: offset 0 reads %02x %02x %02x %02x "
+                           "(a factory image opens with e9)\n",
+                           w[0], w[1], w[2], w[3]);
+
+    t0 = tiku_cpu_esp32c3_systimer();
+    rc = tiku_flash_erase_sector(base);
+    w = tiku_flash_map(base);
+    for (unsigned i = 0U; i < TIKU_FLASH_SECTOR_SIZE; i++) {
+        bad += (w[i] != 0xFFU);
+    }
+    tiku_debug_arch_printf("flash: erase rc=%d in %lu us, %u bytes not "
+                           "0xff %s\n",
+                           rc, min_us_since(t0), bad, (rc == 0 && bad == 0U)
+                           ? "PASS" : "FAIL");
+
+    /* An odd start and an odd length, from an odd source: every alignment
+     * path the program call has. */
+    for (unsigned i = 0U; i < sizeof pat; i++) {
+        pat[i] = (uint8_t)(i * 7U + 3U);
+    }
+    t0 = tiku_cpu_esp32c3_systimer();
+    rc = tiku_flash_program(base + 5U, &pat[1], 251U);
+    bad = 0U;
+    for (unsigned i = 0U; i < 251U; i++) {
+        bad += (w[5U + i] != pat[1U + i]);
+    }
+    bad += (w[4] != 0xFFU) + (w[256] != 0xFFU);
+    tiku_debug_arch_printf("flash: program 251 B at +5 rc=%d in %lu us, "
+                           "%u wrong %s\n",
+                           rc, min_us_since(t0), bad, (rc == 0 && bad == 0U)
+                           ? "PASS" : "FAIL");
+
+    /* Bits only clear: programming zeros over the pattern lands, ones do not
+     * come back. */
+    pat[0] = 0x00U;
+    rc = tiku_flash_program(base + 5U, &pat[0], 1U);
+    tiku_debug_arch_printf("flash: clear-only program reads %02x "
+                           "(expect 00) %s\n",
+                           w[5], (rc == 0 && w[5] == 0x00U) ? "PASS" : "FAIL");
+    (void)tiku_flash_erase_sector(base);
+}
+
+int main(void)
+{
+    static const uint8_t rgb[4][3] = {
+        {TIKU_MIN_RGB_LEVEL, 0U, 0U}, {0U, TIKU_MIN_RGB_LEVEL, 0U},
+        {0U, 0U, TIKU_MIN_RGB_LEVEL}, {0U, 0U, 0U}};
+    static const unsigned int ladder[] = {160U, 80U, 40U, 20U, 10U, 160U};
+    uint8_t mac[6];
+
+    /* Watchdogs before anything that waits: nothing in this image feeds
+     * them. */
+    tiku_cpu_boot_esp32c3_init();
+    tiku_usb_serial_jtag_init();
+    tiku_esp32c3_gpio_init_output(TIKU_BOARD_RGB_LED_GPIO);
+
+    tiku_debug_arch_printf("\n\n--- TikuOS minimal smoke test "
+                           "(ESP32-C3-LCDkit) ---\n");
+    tiku_debug_arch_printf("misa=0x%lx marchid=0x%lx mimpid=0x%lx\n",
+                           (unsigned long)ESP32C3_CSR_READ(misa),
+                           (unsigned long)ESP32C3_CSR_READ(marchid),
+                           (unsigned long)ESP32C3_CSR_READ(mimpid));
+    tiku_debug_arch_printf("reset=0x%x (rom code %u)  watchdogs armed at "
+                           "entry=0x%x\n",
+                           (unsigned int)tiku_cpu_esp32c3_reset_reason(),
+                           (unsigned int)tiku_cpu_esp32c3_reset_code(),
+                           (unsigned int)tiku_cpu_esp32c3_wdt_found());
+    (void)tiku_cpu_esp32c3_unique_id(mac, sizeof mac);
+    tiku_debug_arch_printf("mac=%02x:%02x:%02x:%02x:%02x:%02x\n",
+                           mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+
+    /* Steps through every rate the tree makes, from 160 MHz down to 10 MHz
+     * and back to 160, measuring each and a 10 ms delay against SYSTIMER. */
+    for (unsigned k = 0U; k < sizeof ladder / sizeof ladder[0]; k++) {
+        tiku_esp32c3_clock_t tree;
+        uint64_t t0, t1;
+
+        (void)tiku_cpu_freq_esp32c3_set(ladder[k]);
+        tiku_cpu_esp32c3_clock_probe(&tree);
+        t0 = tiku_cpu_esp32c3_systimer();
+        tiku_cpu_esp32c3_delay_us(10000U);
+        t1 = tiku_cpu_esp32c3_systimer();
+        tiku_debug_arch_printf("freq %u MHz: measured %lu Hz (fault=%d)  "
+                               "root=%u div=%u apb=%lu  "
+                               "delay_us(10000)=%lu us\n",
+                               ladder[k], tiku_cpu_esp32c3_clock_get_hz(),
+                               tiku_cpu_esp32c3_clock_has_fault(),
+                               (unsigned)tree.root, (unsigned)tree.div,
+                               tree.apb_hz, MIN_US(t1 - t0));
+    }
+
+    min_tick_tests();
+    min_flash_tests();
+
+    /* Paced by the tick alone, asleep in wfi between ticks.  Each line also
+     * prints SYSTIMER, an independent clock, to check the tick's rate, and
+     * answers a byte received from the host. */
+    tiku_clock_arch_time_t next = tiku_clock_arch_time();
+    for (unsigned int i = 0U;; i++) {
+        int c = tiku_debug_arch_getc();
+
+        tiku_debug_arch_printf(
+            "TikuOS minimal: hello #%u  clk=%lu Hz  uptime=%lu s  ticks=%lu  "
+            "systimer=%lu ms  key=%d\n",
+            i, tiku_cpu_esp32c3_clock_get_hz(), tiku_clock_arch_seconds(),
+            (unsigned long)tiku_clock_arch_time(),
+            (unsigned long)(tiku_cpu_esp32c3_systimer() /
+                            (ESP32C3_SYSTIMER_HZ / 1000UL)), c);
+
+        tiku_esp32c3_rgb_set(TIKU_BOARD_RGB_LED_GPIO, rgb[i & 3U][0],
+                             rgb[i & 3U][1], rgb[i & 3U][2]);
+        next += TIKU_CLOCK_ARCH_SECOND;
+        while ((long)(tiku_clock_arch_time() - next) < 0) {
+            __asm__ volatile ("wfi");
+        }
+    }
+    return 0;
+}
+
 #else /* PLATFORM_RP2350 */
 
 #include "arch/arm-rp2350/tiku_cpu_freq_boot_arch.h"

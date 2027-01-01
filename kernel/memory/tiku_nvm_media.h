@@ -53,6 +53,8 @@
 #include "arch/stm32n6/tiku_nvm_media_arch.h"
 #elif defined(PLATFORM_ESP32C61)
 #include "arch/esp32c61/tiku_nvm_media_arch.h"
+#elif defined(PLATFORM_ESP32C3)
+#include "arch/esp32c3/tiku_nvm_media_arch.h"
 #elif defined(PLATFORM_ESP32C5)
 #include "arch/esp32c5/tiku_nvm_media_arch.h"
 #elif defined(PLATFORM_ESP32P4)

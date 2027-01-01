@@ -25,6 +25,10 @@
 #include <arch/esp32c61/tiku_flash_arch.h>
 #include <arch/esp32c61/tiku_psram_arch.h>
 #include <arch/esp32c61/tiku_xip_arch.h>
+#elif defined(PLATFORM_ESP32C3)
+#include <arch/esp32c3/tiku_flash_arch.h>
+#include <arch/esp32c3/tiku_xip_arch.h>
+#include <services/console/tiku_usb_serial_jtag.h>
 #elif defined(PLATFORM_ESP32P4)
 #include <arch/esp32p4/tiku_nvm_arch.h>
 #include <arch/esp32p4/tiku_psram_arch.h>
@@ -160,7 +164,8 @@ tiku_cpu_full_init(unsigned int cpu_freq)
 #if defined(PLATFORM_AMBIQ) || defined(PLATFORM_RP2350) || \
     defined(PLATFORM_NORDIC) || defined(PLATFORM_STM32N6) || \
     defined(PLATFORM_RA8P1) || defined(PLATFORM_ESP32C61) || defined(PLATFORM_ESP32C5) || \
-    defined(PLATFORM_ESP32P4) || defined(PLATFORM_ESP32S31)
+    defined(PLATFORM_ESP32P4) || defined(PLATFORM_ESP32S31) || \
+    defined(PLATFORM_ESP32C3)
     /* Interrupts stay masked from reset to here (cpsid i in each Cortex-M
      * tiku_crt_early.c, mstatus.MIE clear on the RISC-V ports), so no ISR
      * runs against half-built kernel state.  Everything an ISR touches exists
@@ -229,7 +234,7 @@ tiku_boot_init_memory(void)
      * from it.  When it fails, boot continues from SRAM and the durable
      * region keeps its reset contents. */
     (void)tiku_xspi_init();
-#elif defined(PLATFORM_ESP32C61)
+#elif defined(PLATFORM_ESP32C61) || defined(PLATFORM_ESP32C3)
     /* The flash starts first: tiku_mem_init() restores the durable mirror
      * from it. */
     (void)tiku_flash_init();
@@ -267,7 +272,8 @@ tiku_boot_init_memory(void)
 
 #if defined(PLATFORM_AMBIQ) || defined(PLATFORM_RP2350) || \
     defined(PLATFORM_NORDIC) || defined(PLATFORM_STM32N6) || \
-    defined(PLATFORM_ESP32C61) || defined(PLATFORM_RA8P1) || defined(PLATFORM_ESP32C5) || defined(PLATFORM_ESP32P4)
+    defined(PLATFORM_ESP32C61) || defined(PLATFORM_RA8P1) || defined(PLATFORM_ESP32C5) || \
+    defined(PLATFORM_ESP32P4) || defined(PLATFORM_ESP32C3)
     /* Every port with a carved NVM region wires the tier allocator here,
      * before any consumer allocates: tiku_tier_init() runs the layout
      * service, which fixes the NVM tier's extent for this boot.  The call is
@@ -322,6 +328,11 @@ tiku_boot_init_peripherals(void)
      * buffers are zeroed here. */
     tiku_esp32c61_xip_require();
     tiku_esp32c61_psram_data_boot();
+#endif
+#if defined(PLATFORM_ESP32C3)
+    /* Before any call into the XIP image: boot halts with a message when the
+     * kernel has code there and xip.bin is from another build. */
+    tiku_esp32c3_xip_require();
 #endif
 
 #if defined(TIKU_CONSOLE_USB)
