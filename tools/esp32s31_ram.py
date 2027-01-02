@@ -258,6 +258,37 @@ def audio_pcm(data):
     return bytes.fromhex(payload.decode())
 
 
+def check_trng_result(data, elapsed, soak_seconds, read_bytes=0):
+    """Require the requested duration, healthy controls and complete read counts."""
+    import re
+    if not 1 <= soak_seconds <= 3600 or not 0 <= read_bytes <= 4096:
+        return False
+    markers = (b"TIKU S31 TRNG test v1", b"TRNG_SOAK begin",
+               b"TRNG_SOAK end", b"PASS S31 TRNG")
+    if (any(data.count(marker + b"\r\n") != 1 for marker in markers)
+            or b"FAIL" in data or b"ESP-ROM" in data):
+        return False
+    def value(name):
+        matches = re.findall(name + rb"=0x([0-9a-f]{8})\r\n", data)
+        return int(matches[0], 16) if len(matches) == 1 else -1
+    exact = {b"rng_requested_seconds": soak_seconds,
+             b"rng_completed_seconds": soak_seconds,
+             b"rng_read_size": read_bytes,
+             b"rng_read_bytes": soak_seconds * read_bytes,
+             b"rng_errors": 0, b"rng_final_config": 0xe0907e10,
+             b"rng_final_debug": 2048, b"rng_final_raw": 0}
+    if any(value(name) != expected for name, expected in exact.items()):
+        return False
+    for name, mask, expected in ((b"rng_final_bus", 0xc0000000, 0x40000000),
+                                 (b"rng_final_date", 1 << 28, 1 << 28),
+                                 (b"rng_final_oscillator", 1 << 30, 1 << 30),
+                                 (b"rng_final_digital", 1 << 27, 1 << 27)):
+        actual = value(name)
+        if actual < 0 or actual & mask != expected:
+            return False
+    return elapsed is not None and soak_seconds - 0.2 <= elapsed <= soak_seconds + 2
+
+
 def check_phy_result(data, elapsed=None):
     """Require three PHY lifecycles and a tested entropy fault latch."""
     import re
@@ -473,6 +504,10 @@ def main():
     parser.add_argument("--seconds", type=float, default=4)
     parser.add_argument("--display-soak-seconds", type=int, default=0,
                         help="expected animation duration compiled into the display image")
+    parser.add_argument("--trng-soak-seconds", type=int, default=0,
+                        help="expected duration compiled into the TRNG image")
+    parser.add_argument("--trng-read-bytes", type=int, default=0,
+                        help="expected bytes read per second; zero monitors status only")
     profile = parser.add_mutually_exclusive_group()
     profile.add_argument("--kernel-test", action="store_true")
     profile.add_argument("--board-test", action="store_true")
@@ -490,6 +525,7 @@ def main():
     profile.add_argument("--audio-test", action="store_true")
     profile.add_argument("--radio-os-test", action="store_true")
     profile.add_argument("--phy-test", action="store_true")
+    profile.add_argument("--trng-test", action="store_true")
     parser.add_argument("--allow-no-card-response", action="store_true",
                         help="accept SPI diagnostics without qualifying an SD card")
     args = parser.parse_args()
@@ -505,10 +541,16 @@ def main():
         parser.error("media qualification requires one run per log")
     if args.audio_test and args.runs != 1:
         parser.error("audio qualification requires one run per log")
-    minimum = 80 if args.audio_test else args.display_soak_seconds + 35 if args.display_soak_seconds else 3
-    maximum = 600 if args.media_test else 120 if args.audio_test else args.display_soak_seconds + 60
+    if args.trng_test:
+        if (args.runs != 1 or not 1 <= args.trng_soak_seconds <= 3600
+                or not 0 <= args.trng_read_bytes <= 4096):
+            parser.error("TRNG requires one run, a 1..3600-second soak and 0..4096-byte reads")
+    elif args.trng_soak_seconds or args.trng_read_bytes:
+        parser.error("TRNG soak/read options require --trng-test")
+    minimum = args.trng_soak_seconds + 2 if args.trng_test else 80 if args.audio_test else args.display_soak_seconds + 35 if args.display_soak_seconds else 3
+    maximum = 600 if args.media_test else args.trng_soak_seconds + 60 if args.trng_test else 120 if args.audio_test else args.display_soak_seconds + 60
     if not 1 <= args.runs <= 100 or not minimum <= args.seconds <= maximum:
-        parser.error("runs must be 1..100; capture must be 3..60 seconds, audio 80..120, display soak plus 35..60, or media 3..600")
+        parser.error("runs must be 1..100; capture must be 3..60 seconds, audio 80..120, display soak plus 35..60, media 3..600, or TRNG soak plus 2..60")
 
     import esptool
     from esptool.bin_image import LoadFirmwareImage
@@ -553,6 +595,10 @@ def main():
                 if args.media_test:
                     received, elapsed = capture(wire, args.seconds, stream=log,
                                                 stop_markers=(b"PASS S31 media\r\n", b"FATAL"))
+                elif args.trng_test:
+                    received, elapsed = capture(wire, args.seconds, b"TRNG_SOAK", stream=log,
+                                                stop_markers=(b"PASS S31 TRNG\r\n",
+                                                              b"FAIL S31 TRNG\r\n"))
                 elif args.display_soak_seconds:
                     received, elapsed = capture(wire, args.seconds, b"LCD_SOAK", stream=log)
                 elif args.audio_test:
@@ -565,7 +611,7 @@ def main():
                     received, elapsed = capture(wire, args.seconds,
                                                 b"POSIX" if args.posix_test else
                                                 b"KERNEL" if args.kernel_test or args.board_test else b"TIMER")
-                if not args.display_soak_seconds and not args.audio_test and not args.media_test:
+                if not args.display_soak_seconds and not args.audio_test and not args.trng_test and not args.media_test:
                     log.write(received)
                 log.flush()
                 checker = (check_phy_result if args.phy_test else check_radio_os_result if args.radio_os_test else
@@ -581,6 +627,8 @@ def main():
                            (lambda received, elapsed: check_kernel_result(received, elapsed, cores))
                            if args.kernel_test else check_result)
                 passed = (check_media_result(received,args.media_phase) if args.media_test else
+                          check_trng_result(received, elapsed, args.trng_soak_seconds, args.trng_read_bytes)
+                          if args.trng_test else
                           check_display_result(received, elapsed, args.display_soak_seconds)
                           if args.display_test else
                           check_sd_result(received, elapsed, args.allow_no_card_response)

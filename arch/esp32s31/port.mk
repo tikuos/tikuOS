@@ -41,8 +41,8 @@ S31_CPU_MHZ ?= 40
 ifneq ($(S31_CPU_MHZ),40)
 $(error S31_CPU_MHZ=$(S31_CPU_MHZ) requires the standard build)
 endif
-ifeq ($(filter $(S31_PROFILE),kernel-test board-test shell watchdog-test flash-shell psram-test flash-psram-test memory-test flash-memory-test display-test flash-display-test camera-test sd-test media-test audio-test radio-os-test phy-test flash-wifi-test posix-test),)
-$(error S31_PROFILE must be kernel-test, board-test, shell, watchdog-test, flash-shell, psram-test, flash-psram-test, memory-test, flash-memory-test, display-test, flash-display-test, camera-test, sd-test, media-test, audio-test, radio-os-test, phy-test, flash-wifi-test or posix-test)
+ifeq ($(filter $(S31_PROFILE),kernel-test board-test shell watchdog-test flash-shell psram-test flash-psram-test memory-test flash-memory-test display-test flash-display-test camera-test sd-test media-test audio-test radio-os-test phy-test trng-test flash-wifi-test posix-test),)
+$(error S31_PROFILE must be kernel-test, board-test, shell, watchdog-test, flash-shell, psram-test, flash-psram-test, memory-test, flash-memory-test, display-test, flash-display-test, camera-test, sd-test, media-test, audio-test, radio-os-test, phy-test, trng-test, flash-wifi-test or posix-test)
 endif
 S31_ENABLED := $(strip $(foreach v,$(filter TIKU_%_ENABLE,$(.VARIABLES)),\
     $(if $(filter 1,$($(v))),$(v))))
@@ -146,6 +146,12 @@ endif
 S31_LDFLAGS += $(addprefix -T$(S31_RADIO_VENDOR)/esp32s31.rom,.ld .phy.ld .version.ld .api.ld .pp.ld .net80211.ld .coexist.ld)
 S31_LIBS += $(addprefix $(S31_RADIO_VENDOR)/,libnet80211.a libpp.a libcore.a libphy.a) -lm
 else ifneq ($(filter shell flash-shell display-test flash-display-test camera-test,$(S31_PROFILE)),)
+else ifeq ($(S31_PROFILE),trng-test)
+S31_TRNG_SOAK_SECONDS ?= 600
+S31_TRNG_READ_BYTES ?= 0
+S31_FLAGS += -DTIKU_S31_TRNG_SOAK_SECONDS=$(S31_TRNG_SOAK_SECONDS) \
+    -DTIKU_S31_TRNG_READ_BYTES=$(S31_TRNG_READ_BYTES)
+S31_SRCS += arch/esp32s31/tiku_trng_arch.c TikuBench/tests/esp32s31/test_trng.c
 else ifeq ($(S31_PROFILE),phy-test)
 S31_SRCS += arch/esp32s31/tiku_trng_arch.c drivers/wifi/esp/s31/wifi_s31_arch.c \
     drivers/wifi/esp/s31/phy_s31.c TikuBench/tests/esp32s31/test_radio_phy.c
@@ -286,7 +292,7 @@ ifneq ($(filter flash-shell flash-psram-test flash-memory-test flash-display-tes
 	$(error flash profiles require the installed second-stage bootloader)
 endif
 	$(PYTHON) tools/esp32s31_ram.py --image $(S31_DIR)/kernel.bin \
-	    --port '$(PORT)' --serial '$(S31_SERIAL)' --$(if $(filter shell flash-shell,$(S31_PROFILE)),shell-test,$(if $(filter watchdog-test board-test psram-test memory-test display-test camera-test sd-test media-test audio-test radio-os-test phy-test posix-test,$(S31_PROFILE)),$(S31_PROFILE),kernel-test)) --seconds $(if $(filter audio-test,$(S31_PROFILE)),95,$(if $(filter psram-test memory-test display-test camera-test sd-test media-test audio-test radio-os-test phy-test,$(S31_PROFILE)),60,6)) --log '$(LOG)'
+	    --port '$(PORT)' --serial '$(S31_SERIAL)' $(if $(filter trng-test,$(S31_PROFILE)),--trng-soak-seconds $(S31_TRNG_SOAK_SECONDS) --trng-read-bytes $(S31_TRNG_READ_BYTES)) --$(if $(filter shell flash-shell,$(S31_PROFILE)),shell-test,$(if $(filter watchdog-test board-test psram-test memory-test display-test camera-test sd-test media-test audio-test radio-os-test phy-test trng-test posix-test,$(S31_PROFILE)),$(S31_PROFILE),kernel-test)) --seconds $(if $(filter trng-test,$(S31_PROFILE)),$(shell expr $(S31_TRNG_SOAK_SECONDS) + 5),$(if $(filter audio-test,$(S31_PROFILE)),95,$(if $(filter psram-test memory-test display-test camera-test sd-test media-test audio-test radio-os-test phy-test,$(S31_PROFILE)),60,6))) --log '$(LOG)'
 clean:
 	$(RM) $(S31_OBJS) $(S31_OBJS:.o=.d) $(S31_DIR)/kernel.elf \
 	    $(S31_DIR)/kernel.bin $(S31_DIR)/kernel.map $(S31_DIR)/.flags

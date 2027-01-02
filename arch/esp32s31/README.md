@@ -1066,7 +1066,11 @@ Software ECDH services native controller workers during scalar multiplication
 to maintain connections with short supervision timeouts. The host enables
 Encryption Key Refresh Complete events so a refreshed link releases its
 pairing state before another peer starts pairing. Hardware entropy health
-faults remain latched until reset; RF-load tests have observed such faults.
+faults remain latched until reset. Hardware error code 5 has been observed
+both during BLE operation and with the radios inactive. It also reproduces
+under ESP-IDF with its matching bootloader, without TikuOS or radio traffic.
+The cause remains under investigation in
+[issue 79](https://github.com/tikuos/tikuOS/issues/79).
 See the radio adapter contract for the per-mode qualification limits.
 
 ## Local application manifest
@@ -1154,3 +1158,30 @@ Program/erase submissions charge the NVM operation counters once. Their busy
 time sample covers submission, excluding pending wall time and cache arbitration.
 Target timing, concurrent service behavior and physical flash interruption
 require qualification on the selected image and board.
+
+## Entropy-source diagnostic
+
+The `trng-test` profile runs the native LP entropy driver in SRAM without
+initializing Wi-Fi, BLE, PSRAM or flash storage. It checks source health
+once per second and reports the control registers, hardware error flags,
+elapsed seconds and successful read count. It does not print random data.
+`S31_TRNG_SOAK_SECONDS` accepts 1..3600 seconds and defaults to 600.
+`S31_TRNG_READ_BYTES` accepts 0..4096 bytes per second and defaults to zero:
+after the driver's startup checks, zero monitors status without reading
+random data. A nonzero value exercises the read path as well.
+
+```sh
+make ram-load MCU=esp32s31 S31_PROFILE=trng-test \
+    S31_TRNG_SOAK_SECONDS=600 S31_TRNG_READ_BYTES=0 \
+    CROSS_COMPILE=/path/to/toolchain/bin/riscv32-esp-elf- \
+    PYTHON=/path/to/venv/bin/python \
+    PORT=/dev/serial/by-id/your-korvo-uart S31_SERIAL=your-uart-serial \
+    LOG=/path/to/trng-soak.log
+```
+
+The runner checks the board identity and port ownership, loads SRAM, and
+requires healthy final registers, complete counts and independent host
+timing for a pass. A source fault ends the run with a failure. The runner
+resets the board afterward and captures its installed firmware's boot.
+It does not write flash. A passing soak covers its duration and read load;
+it does not establish entropy quality or resolve an intermittent fault.
