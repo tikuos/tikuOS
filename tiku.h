@@ -1,5 +1,5 @@
 /*
- * Tiku Operating System v0.06
+ * Tiku Operating System v0.07
  * Simple. Persistent. Intelligent.
  * http://tiku-os.org
  *
@@ -21,7 +21,7 @@
 /*---------------------------------------------------------------------------*/
 
 /** @brief Kernel version string. */
-#define TIKU_VERSION        "0.06"
+#define TIKU_VERSION        "0.07"
 /** @brief Project tagline. */
 #define TIKU_TAGLINE        "Simple. Persistent. Intelligent."
 

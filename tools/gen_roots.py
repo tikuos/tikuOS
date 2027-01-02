@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Tiku Operating System v0.06
+Tiku Operating System v0.07
 Simple. Persistent. Intelligent.
 http://tiku-os.org
 
@@ -249,7 +249,7 @@ def verify(der, entries):
 # --------------------------------------------------------------------------
 
 INL_HEADER = """/*
- * Tiku Operating System v0.06
+ * Tiku Operating System v0.07
  * Simple. Persistent. Intelligent.
  * http://tiku-os.org
  *

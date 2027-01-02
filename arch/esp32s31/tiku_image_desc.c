@@ -1,5 +1,5 @@
 /*
- * Tiku Operating System v0.06
+ * Tiku Operating System v0.07
  * Simple. Persistent. Intelligent.
  * http://tiku-os.org
  *
@@ -22,7 +22,7 @@ static const struct {
     uint32_t reserved2[18];
 } image_descriptor __attribute__((section(".app_desc"), used)) = {
     .magic = 0xabcd5432u,
-    .version = "0.06-s31-sram",
+    .version = "0.07-s31-sram",
 #ifdef TIKU_APPLICATION_HEADER
 #ifndef TIKU_APPLICATION_PROJECT
 #error "An application manifest defines TIKU_APPLICATION_PROJECT, the image's project name"

@@ -1,5 +1,5 @@
 /*
- * Tiku Operating System v0.06
+ * Tiku Operating System v0.07
  * Simple. Persistent. Intelligent.
  * http://tiku-os.org
  *
@@ -193,7 +193,7 @@ static uint8_t s_desc_device[18] = {
     TIKU_USB_EP0_MAXPACKET,
     (uint8_t)(TIKU_USB_VID & 0xFFu), (uint8_t)(TIKU_USB_VID >> 8),
     (uint8_t)(TIKU_USB_PID & 0xFFu), (uint8_t)(TIKU_USB_PID >> 8),
-    0x06, 0x00,             /* bcdDevice 0.06 -- the OS version              */
+    0x07, 0x00,             /* bcdDevice 0.07 -- the OS version              */
     1, 2, 3,                /* iManufacturer, iProduct, iSerialNumber        */
     1                       /* bNumConfigurations                            */
 };

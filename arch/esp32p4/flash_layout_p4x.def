@@ -1,5 +1,5 @@
 /*
- * Tiku Operating System v0.06
+ * Tiku Operating System v0.07
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
  * flash_layout_p4x.def - Flash ranges of the ESP32-P4X desktop image, each upper endpoint excluded.
  * SPDX-License-Identifier: Apache-2.0

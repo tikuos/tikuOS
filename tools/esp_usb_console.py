@@ -1,5 +1,5 @@
 #
-# Tiku Operating System v0.06
+# Tiku Operating System v0.07
 # Simple. Persistent. Intelligent.
 # http://tiku-os.org
 #

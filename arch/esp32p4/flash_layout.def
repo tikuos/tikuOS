@@ -1,5 +1,5 @@
 /*
- * Tiku Operating System v0.06
+ * Tiku Operating System v0.07
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
  * flash_layout.def - P4 physical flash ranges, excluding each upper endpoint.
  * SPDX-License-Identifier: Apache-2.0

@@ -1,5 +1,5 @@
 /*
- * Tiku Operating System v0.06
+ * Tiku Operating System v0.07
  * Simple. Persistent. Intelligent.
  * http://tiku-os.org
  *
@@ -597,7 +597,7 @@ sched_idle_read(char *buf, size_t max)
 /**
  * @brief Read handler for /sys/version.
  *
- * Renders the TIKU_VERSION string from tiku.h ("0.06\n"), which
+ * Renders the TIKU_VERSION string from tiku.h ("0.07\n"), which
  * /sys/device/version also renders.
  *
  * @param buf  Output buffer for the rendered text

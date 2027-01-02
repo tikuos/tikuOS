@@ -1,5 +1,5 @@
 /*
- * Tiku Operating System v0.06
+ * Tiku Operating System v0.07
  * Simple. Persistent. Intelligent.
  * http://tiku-os.org
  *
@@ -221,7 +221,7 @@ static void test_inquiry(void)
     ok(memcmp(&r[8], "TikuOS  ", 8) == 0, "vendor is \"TikuOS  \"");
     ok(memcmp(&r[16], "RAM Disk        ", 16) == 0,
        "product is space padded to 16");
-    ok(memcmp(&r[32], "0.06", 4) == 0, "revision is \"0.06\"");
+    ok(memcmp(&r[32], "0.07", 4) == 0, "revision is \"0.07\"");
 
     /* A short allocation length must truncate, not overrun. */
     memset(r, 0xEE, sizeof(r));

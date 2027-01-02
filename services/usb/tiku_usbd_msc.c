@@ -1,5 +1,5 @@
 /*
- * Tiku Operating System v0.06
+ * Tiku Operating System v0.07
  * Simple. Persistent. Intelligent.
  * http://tiku-os.org
  *
@@ -169,7 +169,7 @@ static uint16_t small_reply(tiku_usbd_msc_t *m, const uint8_t *cb,
         r[4] = 31u;     /* additional length: 36 total                      */
         for (i = 0u; i < 8u; i++) { r[8 + i] = (uint8_t)vid[i]; }
         pad16(&r[16], m->product);
-        r[32] = '0'; r[33] = '.'; r[34] = '0'; r[35] = '6';
+        r[32] = '0'; r[33] = '.'; r[34] = '0'; r[35] = '7';
         len = 36u;
         break;
     }

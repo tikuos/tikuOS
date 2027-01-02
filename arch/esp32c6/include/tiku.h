@@ -1,5 +1,5 @@
 /*
- * Tiku Operating System v0.06
+ * Tiku Operating System v0.07
  * Simple. Persistent. Intelligent.
  * http://tiku-os.org
  *
@@ -31,7 +31,7 @@
 #define TIKU_IPC_BUFFERS_MAX 2
 #endif
 #define TIKU_PROCESS_MAX 8
-#define TIKU_VERSION "0.06"
+#define TIKU_VERSION "0.07"
 #define TIKU_TAGLINE "Simple. Persistent. Intelligent."
 #define TIKU_DEVICE_NAME "ESP32-C6"
 #define TIKU_DEVICE_RAM_SIZE 524288UL
