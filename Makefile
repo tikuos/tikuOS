@@ -5560,8 +5560,12 @@ else ifeq ($(TIKU_PLATFORM),esp32c3)
 # ESP_PORT names the port: by default the first Espressif USB Serial/JTAG
 # port (303a:1001), which other Espressif boards present too.
 # An image that did not start leaves the register below set, which keeps the
-# chip in download mode through esptool's reset, so it is cleared first.
+# chip in download mode through esptool's reset, so it is cleared first.  So
+# is the start mark: a boot image that stopped within its guard's 8 s leaves
+# it, as the one in flash does when RAM=1 replaces the xip.bin beside it, and
+# the image written here would take it for a failed start of its own.
 ESP32C3_FORCE_DOWNLOAD := 0x600080F4
+ESP32C3_START_MARK := 0x60008050
 ESP_PORT ?= $(firstword \
     $(shell python3 -m serial.tools.list_ports -q 303A:1001 2>/dev/null))
 flash: all
@@ -5581,6 +5585,8 @@ flash: all
 	else \
 	    $(ESPTOOL) --chip esp32c3 -p $(ESP_PORT) --after no-reset \
 	        write-mem $(ESP32C3_FORCE_DOWNLOAD) 0x0 && \
+	    $(ESPTOOL) --chip esp32c3 -p $(ESP_PORT) --after no-reset \
+	        write-mem $(ESP32C3_START_MARK) 0x0 && \
 	    $(ESPTOOL) --chip esp32c3 -p $(ESP_PORT) write-flash \
 	        --flash-mode dio --flash-size 4MB 0x0 $(TARGET_BIN) $$xip; \
 	fi

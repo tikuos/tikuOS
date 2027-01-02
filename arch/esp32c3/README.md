@@ -62,8 +62,9 @@ its first events.  A start that resets or hangs before that is followed by the
 ROM's download mode, where `make flash` can install another image without a
 hand on the board (`tiku_start_arch.c`).  `reboot boot` in the shell enters
 download mode as well.  The register that forces the mode outlives esptool's
-reset, so `make flash` clears it first.  A power cycle clears it too and starts
-the image again.
+reset, and so does the mark of a start that did not reach its first events, so
+`make flash` clears both first.  A power cycle clears them too and starts the
+image again.
 
 An image whose tests reset the chip before the scheduler runs builds with
 `EXTRA_CFLAGS=-DTIKU_ESP32C3_START_GUARD=0`.
