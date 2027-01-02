@@ -1446,7 +1446,10 @@ CFLAGS += -D$(TIKU_BOARD_DEFINE)=1
 CFLAGS += -DPLATFORM_ESP32C3=1 -DTIKU_CONSOLE_JTAG=1
 CFLAGS += -I$(PROJ_DIR)
 CFLAGS += -ffunction-sections -fdata-sections
-TIKU_TIER_SRAM_MIN ?= 32768
+# The tier is the SRAM left past the image, so this line sets no size, only
+# the floor the linker asserts.  A build with BASIC raises it to cover the
+# arena of 256 program lines, 79,216 bytes.
+TIKU_TIER_SRAM_MIN ?= $(if $(filter 1,$(TIKU_SHELL_BASIC_ENABLE)),81920,32768)
 CFLAGS += -DTIKU_TIER_SRAM_MIN=$(TIKU_TIER_SRAM_MIN)
 CFLAGS += -DTIKU_TIER_SRAM_DERIVED=1
 

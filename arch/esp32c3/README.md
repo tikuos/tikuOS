@@ -41,6 +41,11 @@ does not.  The ROM's own data takes the top 6 KB.
 Flash holds the image (1 MB from offset 0), `xip.bin` (1 MB from 1 MB), `/data`
 (1984 KB from 2 MB) and the durable mirror (the last 32 KB).
 
+The SRAM tier is what the image leaves of the SRAM.  BASIC keeps 256 program
+lines here, and its arena of 79,216 bytes comes from that tier; a build with
+BASIC asks the linker for 80 KB of it (`TIKU_TIER_SRAM_MIN`) and fails when
+the image leaves less.
+
 ## What this chip lacks
 
 - No `mcycle`.  The core has one counter of its own, which

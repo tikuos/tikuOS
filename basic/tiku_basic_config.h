@@ -43,7 +43,8 @@
  * The defaults follow what the tier can give, which is a property of the
  * board:
  *
- *   BIG  - Ambiq, RP2350, Nordic, STM32N6, RA8P1 and ESP32-C61: generous.
+ *   BIG  - Ambiq, RP2350, Nordic, STM32N6, RA8P1, ESP32-C61 and ESP32-C3:
+ *          generous.
  *   FRAM - MSP430 with MEMORY_MODEL=large: the arena draws on the HIFRAM tier
  *          pool (TIKU_TIER_HIFRAM_SIZE), so SRAM is not the bound.
  *   else - small-model MSP430 and the host harness: the lean limits.
@@ -64,7 +65,8 @@
 
 #if defined(PLATFORM_AMBIQ) || defined(PLATFORM_RP2350) || \
     defined(PLATFORM_NORDIC) || defined(PLATFORM_STM32N6) || \
-    defined(PLATFORM_RA8P1) || defined(PLATFORM_ESP32C61) || defined(PLATFORM_ESP32S31)
+    defined(PLATFORM_RA8P1) || defined(PLATFORM_ESP32C61) || \
+    defined(PLATFORM_ESP32S31) || defined(PLATFORM_ESP32C3)
 /* On Nordic the LM20's arena has its own 256 KB SRAM bank (RAM2); the L15
  * shares its SRAM with TLS and the radio and takes a smaller PROGRAM_LINES
  * below. */
@@ -146,6 +148,11 @@
 #    define TIKU_BASIC_PROGRAM_LINES 512
 #  elif defined(PLATFORM_ESP32P4)
 #    define TIKU_BASIC_PROGRAM_LINES 1024
+#  elif defined(PLATFORM_ESP32C3)
+     /* The C3's arena comes from the SRAM left past the image, about
+      * 125 KB when BASIC's code runs from SRAM: 256 lines take 79,216 bytes
+      * of it. */
+#    define TIKU_BASIC_PROGRAM_LINES 256
 #  elif defined(PLATFORM_ESP32C5)
      /* The C5's arena shares the SRAM tier with the 48 KB Wi-Fi heap: 100
       * lines keep both inside the Wi-Fi/BASIC profile's tier. */
