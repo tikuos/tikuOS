@@ -29,16 +29,28 @@ static struct {
     volatile uint32_t underruns, faults;
     volatile uint8_t state;
     uint8_t starved;                /* the last block had silence in it */
-    uint8_t volume;
+    uint8_t volume, master;
     uint16_t starts;
     uint32_t rate;
-} spk = {.starved = 1, .volume = TIKU_SPEAKER_VOLUME_DEFAULT, .rate = TIKU_SPEAKER_RATE_DEFAULT};
+} spk = {.starved = 1, .volume = TIKU_SPEAKER_VOLUME_DEFAULT, .master = TIKU_SPEAKER_VOLUME_MAX,
+         .rate = TIKU_SPEAKER_RATE_DEFAULT};
 
 /** @brief Release the ring and its arena. */
 static void release(void)
 {
     if (spk.ring != NULL) (void)tiku_mem_workspace_close(&spk.arena);
     spk.ring = NULL;
+}
+
+/** @brief Give a running port the volume's share of the master volume,
+ *  rounded up, so that only a 0 is silent. */
+static int apply(void)
+{
+    int percent = (spk.volume * spk.master + 99) / 100;
+
+    if (spk.state == TIKU_SPEAKER_RUNNING && tiku_speaker_arch_volume(percent) != 0)
+        return TIKU_SPEAKER_ERR_DEVICE;
+    return TIKU_SPEAKER_OK;
 }
 
 int tiku_speaker_start(void)
@@ -64,7 +76,7 @@ int tiku_speaker_start(void)
         release();
         return TIKU_SPEAKER_ERR_DEVICE;
     }
-    if (tiku_speaker_arch_volume(spk.volume) != 0) {
+    if (apply() != TIKU_SPEAKER_OK) {
         tiku_speaker_stop();
         return TIKU_SPEAKER_ERR_DEVICE;
     }
@@ -142,9 +154,15 @@ int tiku_speaker_volume(int percent)
     if (!tiku_thread_in_kernel()) return TIKU_SPEAKER_ERR_STATE;
     if (percent < 0 || percent > TIKU_SPEAKER_VOLUME_MAX) return TIKU_SPEAKER_ERR_RANGE;
     spk.volume = (uint8_t)percent;
-    if (spk.state == TIKU_SPEAKER_RUNNING && tiku_speaker_arch_volume(percent) != 0)
-        return TIKU_SPEAKER_ERR_DEVICE;
-    return TIKU_SPEAKER_OK;
+    return apply();
+}
+
+int tiku_speaker_master(int percent)
+{
+    if (!tiku_thread_in_kernel()) return TIKU_SPEAKER_ERR_STATE;
+    if (percent < 0 || percent > TIKU_SPEAKER_VOLUME_MAX) return TIKU_SPEAKER_ERR_RANGE;
+    spk.master = (uint8_t)percent;
+    return apply();
 }
 
 void tiku_speaker_status(tiku_speaker_status_t *out)
@@ -153,7 +171,8 @@ void tiku_speaker_status(tiku_speaker_status_t *out)
 
     if (out == NULL) return;
     *out = (tiku_speaker_status_t){
-        .state = spk.state, .volume = spk.volume, .starts = spk.starts, .rate = spk.rate,
+        .state = spk.state, .volume = spk.volume, .master = spk.master,
+        .starts = spk.starts, .rate = spk.rate,
         .buffered = spk.head - tail, .played = tail,
         .underruns = spk.underruns, .faults = spk.faults
     };

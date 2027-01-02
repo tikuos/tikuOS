@@ -49,6 +49,7 @@ writers fill and the port's interrupt empties, and two boot providers:
 | `/sys/audio/speaker/enable` | `1` starts playback, `0` stops it at once and frees the ring, dropping what waits; requires `TIKU_VFS_CAP_HW`.  A start while playing and a stop while idle change nothing. |
 | `/sys/audio/speaker/rate` | 8000, 11025, 12000, 16000 (at boot), 22050, 24000, 32000, 44100 or 48000; requires `TIKU_VFS_CAP_HW`.  Another rate while playing is `EBUSY`. |
 | `/sys/audio/speaker/volume` | Percent, 0 silent, 70 at boot; requires `TIKU_VFS_CAP_HW`.  It applies at once while playing and at each start; a value the port refuses is kept and reported as `EIO`. |
+| `/sys/audio/speaker/master` | Percent of `volume` that is played, 0 silent, 100 at boot; requires `TIKU_VFS_CAP_HW`.  A program sets its own `volume`, and `master` scales all of them; it applies and refuses as `volume` does. |
 | `/sys/audio/speaker/state` | `idle`, `running` or `failed`. |
 | `/sys/audio/speaker/buffered`, `room` | Samples waiting, and samples a write may add now. |
 | `/sys/audio/speaker/played`, `underruns`, `faults` | Since the last start: samples the port has taken, times the ring ran empty (the end of a sound included), and port errors. |

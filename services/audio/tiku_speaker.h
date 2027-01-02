@@ -51,6 +51,7 @@ typedef enum {
 typedef struct {
     uint8_t  state;         /**< tiku_speaker_state_t */
     uint8_t  volume;        /**< percent, 0 silent */
+    uint8_t  master;        /**< percent of the volume that is played */
     uint16_t starts;        /**< starts since boot */
     uint32_t rate;          /**< samples a second */
     uint32_t buffered;      /**< samples waiting in the ring */
@@ -86,6 +87,12 @@ int tiku_speaker_rate(uint32_t hz);
  *         context.  It applies at once while playing, and at each start.
  *  @return _ERR_DEVICE when the port refused it (the setting is kept) */
 int tiku_speaker_volume(int percent);
+
+/** @brief Set the master volume, which scales the volume of each program:
+ *         @p percent, 0..TIKU_SPEAKER_VOLUME_MAX, 0 silent, and the maximum
+ *         at boot; kernel context.  It applies as the volume does.
+ *  @return _ERR_DEVICE when the port refused it (the setting is kept) */
+int tiku_speaker_master(int percent);
 
 /** @brief Copy the settings, counters and state into @p out. */
 void tiku_speaker_status(tiku_speaker_status_t *out);

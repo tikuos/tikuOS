@@ -119,6 +119,17 @@ static int volume_write(const char *buf, size_t len)
     return percent < 0 ? TIKU_VFS_EINVAL : status(tiku_speaker_volume((int)percent));
 }
 
+/** @brief The master volume in percent. */
+static int master_read(char *buf, size_t max) { return put(buf, max, now().master); }
+
+/** @brief A whole percentage of each volume, 0 silent. */
+static int master_write(const char *buf, size_t len)
+{
+    long percent = number(buf, len, 3);
+
+    return percent < 0 ? TIKU_VFS_EINVAL : status(tiku_speaker_master((int)percent));
+}
+
 /** @brief "idle", "running" or "failed", the last after a port error. */
 static int state_read(char *buf, size_t max)
 {
@@ -160,6 +171,10 @@ static const tiku_vfs_desc_t volume_desc = {
     .vtype = TIKU_VFS_T_U32, .unit = TIKU_VFS_U_PERCENT, .fresh = TIKU_VFS_FRESH_CACHED,
     .flags = TIKU_VFS_DF_RANGE, .vmax = TIKU_SPEAKER_VOLUME_MAX
 };
+static const tiku_vfs_desc_t master_desc = {
+    .vtype = TIKU_VFS_T_U32, .unit = TIKU_VFS_U_PERCENT, .fresh = TIKU_VFS_FRESH_CACHED,
+    .flags = TIKU_VFS_DF_RANGE, .vmax = TIKU_SPEAKER_VOLUME_MAX
+};
 static const tiku_vfs_desc_t count_desc = {
     .vtype = TIKU_VFS_T_U32, .unit = TIKU_VFS_U_COUNT, .fresh = TIKU_VFS_FRESH_LIVE
 };
@@ -171,6 +186,8 @@ const tiku_vfs_node_t tiku_speaker_vfs_nodes[TIKU_SPEAKER_VFS_NODES] = {
      .desc = &rate_desc, .req_cap = TIKU_VFS_CAP_HW},
     {.name = "volume", .type = TIKU_VFS_FILE, .read = volume_read, .write = volume_write,
      .desc = &volume_desc, .req_cap = TIKU_VFS_CAP_HW},
+    {.name = "master", .type = TIKU_VFS_FILE, .read = master_read, .write = master_write,
+     .desc = &master_desc, .req_cap = TIKU_VFS_CAP_HW},
     {.name = "state", .type = TIKU_VFS_FILE, .read = state_read},
     {.name = "buffered", .type = TIKU_VFS_FILE, .read = buffered_read, .desc = &count_desc},
     {.name = "room", .type = TIKU_VFS_FILE, .read = room_read, .desc = &count_desc},
