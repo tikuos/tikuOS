@@ -579,7 +579,7 @@ static const tiku_shell_cmd_t tiku_shell_commands[] = {
     {"lp",      "ESP32-P4 LP agent jobs: add|del|samples", tiku_shell_cmd_lp},
 #endif
 #if TIKU_SHELL_CMD_PANEL
-    {"panel",   "parallel RGB display: paint a colour", tiku_shell_cmd_panel},
+    {"panel",   "Display: paint a colour",     tiku_shell_cmd_panel},
 #endif
 #if TIKU_SHELL_CMD_CAM
     {"cam",     "camera: power, identify, capture", tiku_shell_cmd_cam},

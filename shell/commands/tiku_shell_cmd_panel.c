@@ -5,10 +5,10 @@
  *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
  *
- * tiku_shell_cmd_panel.c - "panel" command: drive the parallel RGB display.
+ * tiku_shell_cmd_panel.c - "panel" command: paint the board's display.
  *
  * All drawing goes through interfaces/display, the API a portable caller
- * uses; this file touches no RA8P1 register.
+ * uses; this file touches no register of a port.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -173,19 +173,28 @@ tiku_shell_cmd_panel(uint8_t argc, const char *argv[])
     if (argc > 1 && strcmp(argv[1], "text") == 0) {
         uint32_t rects;
 
+        /* Ten pixels a glyph bit, or as many as the width has room for. */
+        uint16_t scale = (uint16_t)(panel_disp.w /
+                                    ((sizeof panel_text - 1u) * 8u));
+
         (void)tiku_display_clear(&panel_disp, 0x00101820u);
-        rects = panel_draw_name(10u, 0x0000E0FFu);
+        rects = panel_draw_name(scale > 10u ? 10u : scale, 0x0000E0FFu);
         (void)tiku_display_flush(&panel_disp);
         SHELL_PRINTF("panel: \"%s\" in %lu rectangles\r\n",
                      panel_text, (unsigned long)rects);
         return;
     }
     if (argc > 1 && strcmp(argv[1], "circle") == 0) {
+        /* Radius 200, or a third of the shorter side where that is less. */
+        uint16_t side = panel_disp.w < panel_disp.h ? panel_disp.w
+                                                    : panel_disp.h;
+
         (void)tiku_display_clear(&panel_disp, 0x00101820u);
         (void)tiku_display_fill_circle(&panel_disp,
                                        (int16_t)(panel_disp.w / 2u),
                                        (int16_t)(panel_disp.h / 2u),
-                                       200u, 0x00FF8000u);
+                                       side / 3u > 200u ? 200u : side / 3u,
+                                       0x00FF8000u);
         (void)tiku_display_flush(&panel_disp);
         SHELL_PRINTF("panel: circle\r\n");
         return;

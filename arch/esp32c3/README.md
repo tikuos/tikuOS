@@ -93,7 +93,8 @@ next, which the board header states as `TIKU_BOARD_KNOB_CLICK_EDGES 2`.
 of the RGB LED on GPIO8.
 
 The round panel (GC9A01, 240 by 240, on SPI2) is the backend of
-`interfaces/display`.
+`interfaces/display`, and the shell's `panel` command paints it: `panel text`,
+`panel circle`, `panel red`.
 
 ## Not in this port
 

@@ -161,10 +161,11 @@
 #endif
 #endif
 #ifndef TIKU_SHELL_CMD_PANEL
-/* Follows the driver opt-in: the parallel RGB panel is an expansion board,
- * and a build without the display controller has nothing to drive. */
+/* Follows the driver opt-in: the RA8P1's parallel RGB panel is an expansion
+ * board, and a build without the display controller has nothing to drive.
+ * The ESP32-C3-LCDkit's build sets the flag on its make line. */
 #if (TIKU_HAS_GLCDC + 0)
-#define TIKU_SHELL_CMD_PANEL   1  /**< panel   - the parallel RGB display */
+#define TIKU_SHELL_CMD_PANEL   1  /**< panel   - the board's display */
 #else
 #define TIKU_SHELL_CMD_PANEL   0
 #endif

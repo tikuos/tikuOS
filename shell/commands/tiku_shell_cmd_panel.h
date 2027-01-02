@@ -5,7 +5,7 @@
  *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
  *
- * tiku_shell_cmd_panel.h - "panel" command: drive the parallel RGB display.
+ * tiku_shell_cmd_panel.h - "panel" command: paint the board's display.
  *
  * SPDX-License-Identifier: Apache-2.0
  */

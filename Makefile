@@ -2789,6 +2789,11 @@ TIKU_DISPLAY_ENABLE ?= $(if $(filter esp32c3_lcdkit,$(BOARD)),1,0)
 ifeq ($(TIKU_DISPLAY_ENABLE),1)
 SRCS += arch/esp32c3/tiku_display_arch.c
 SRCS += interfaces/display/tiku_display.c
+# The shell's panel command paints it.
+ifeq ($(TIKU_SHELL_ENABLE),1)
+SRCS += shell/commands/tiku_shell_cmd_panel.c
+CFLAGS += -DTIKU_SHELL_CMD_PANEL=1
+endif
 endif
 # The LCDkit's knob: its clicks and its push button, read at /dev/knob.
 ifneq ($(filter esp32c3_lcdkit,$(BOARD)),)
