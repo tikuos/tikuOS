@@ -48,7 +48,7 @@ enum {
 #define HCI_Q_SLOT  268u
 #define RPC_Q_DEPTH 4u
 #define RPC_Q_SLOT  TIKU_P4_HOSTED_RPC_MAX
-#define STA_Q_DEPTH 8u      /* more than a TCP window of full segments */
+#define STA_Q_DEPTH TIKU_P4_HOSTED_STA_QUEUE
 #define STA_Q_SLOT  1524u
 
 typedef struct {

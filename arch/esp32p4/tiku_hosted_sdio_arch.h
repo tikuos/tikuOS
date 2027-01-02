@@ -41,6 +41,13 @@ typedef enum {
 #define TIKU_P4_HOSTED_EP_NAME_MAX  24u
 #define TIKU_P4_HOSTED_RPC_MAX      2048u
 
+/** Station frames queued for Wi-Fi, up to 255.  A Bluetooth call that waits
+ *  for its reply reads them without emptying the queue, so a build has room
+ *  here for a TCP receive window of full segments. */
+#ifndef TIKU_P4_HOSTED_STA_QUEUE
+#define TIKU_P4_HOSTED_STA_QUEUE    8u
+#endif
+
 /** V1 header flag bit indicating another Serial RPC fragment follows. */
 #define TIKU_P4_HOSTED_FLAG_MORE_FRAGMENT (1u << 0)
 
