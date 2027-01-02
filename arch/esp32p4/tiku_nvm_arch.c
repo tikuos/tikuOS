@@ -48,6 +48,9 @@ static const uint32_t *header(unsigned slot)
     return tiku_p4x_boot_read(offsets[slot], mirror[slot], sizeof mirror[slot]) ? NULL
                                                                                 : mirror[slot];
 }
+/** @brief Mirror @p slot as it was last read, without a read of the flash,
+ *         which takes milliseconds. */
+static const uint32_t *last_read(unsigned slot) { return mirror[slot]; }
 
 #define erase tiku_p4x_boot_erase
 #define program tiku_p4x_boot_program
@@ -64,6 +67,8 @@ static const uint32_t *header(unsigned slot)
 {
     return (const uint32_t *)(uintptr_t)(TIKU_P4_FLASH_VIRTUAL + offsets[slot]);
 }
+/** @brief Mirror @p slot, as header() returns it. */
+static const uint32_t *last_read(unsigned slot) { return header(slot); }
 
 #endif
 
@@ -74,6 +79,19 @@ static const uint8_t *slot_image(unsigned slot, size_t *n)
     const uint32_t *h = header(slot);
     *n = 0;
     return h ? tiku_nvm_mirror_image(h, MIRROR_BYTES, n) : NULL;
+}
+
+/** @brief Whether the last reading of the selected mirror holds the @p size
+ *         bytes in snapshot. */
+static int unchanged(size_t size)
+{
+    size_t n, i;
+    const uint8_t *old = selected < 0 ? NULL
+        : tiku_nvm_mirror_image(last_read((unsigned)selected), MIRROR_BYTES, &n);
+
+    if (!old || n != size) return 0;
+    for (i = 0; i < size; i++) if (snapshot[i] != old[i]) return 0;
+    return 1;
 }
 
 /** @brief Check the complete reservation, including an uncommitted payload. */
@@ -172,7 +190,7 @@ int tiku_mem_arch_nvm_flush_status(void)
     uint32_t state, at, part, h[4];
     unsigned target;
     const uint8_t *old;
-    int result = -1, same;
+    int result = -1;
     if (tiku_p4_in_isr() || !active || !source_ready() || size > PAYLOAD_BYTES)
         return -1;
     state = TIKU_P4_IRQ_SAVE();
@@ -180,12 +198,11 @@ int tiku_mem_arch_nvm_flush_status(void)
     flushing = 1;
     for (i = 0; i < size; i++) snapshot[i] = __uninit_start[i];
     TIKU_P4_IRQ_RESTORE(state);
-    old = tiku_mem_arch_durable(&n);
-    same = old && n == size;
-    for (i = 0; same && i < size; i++) if (snapshot[i] != old[i]) same = 0;
-    if (same) { result = 0; goto done; }
-    /* Do not erase the alternate slot after losing the selected valid image. */
-    if (selected >= 0 && !old) goto done;
+    if (unchanged(size)) { result = 0; goto done; }
+    /* The alternate slot is erased only while the selected one reads back
+     * valid; a reading that failed before is made good here. */
+    if (selected >= 0 && !tiku_mem_arch_durable(&n)) goto done;
+    if (unchanged(size)) { result = 0; goto done; }
     target = selected == 0 ? 1 : 0;
     h[0] = TIKU_NVM_MIRROR_MAGIC_V2;
     h[1] = tiku_nvm_crc32(snapshot, size);
