@@ -33,10 +33,22 @@
  * @brief Boot bring-up: stop the watchdogs, unroute interrupts, set the core
  *        voltage and rate.
  *
+ * A start that finds the PLL forced off, as a deep sleep leaves it, powers
+ * it up first.
+ *
  * @note Call once, before anything attaches an interrupt line: a second call
  *       detaches them all.
  */
 void tiku_cpu_boot_esp32c3_init(void);
+
+/**
+ * @brief Power the PLL up at 480 MHz from the 40 MHz crystal and have it
+ *        calibrate itself.
+ *
+ * @note The core must be on the crystal: the call rewrites the settings of
+ *       a PLL that may be the core's clock otherwise.
+ */
+void tiku_cpu_esp32c3_pll_on(void);
 
 /** @brief Idle until an interrupt: the scheduler's idle hook. */
 void tiku_cpu_boot_esp32c3_power_wfi_enter(void);

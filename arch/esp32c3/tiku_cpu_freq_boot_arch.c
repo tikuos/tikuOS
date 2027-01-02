@@ -14,6 +14,7 @@
 
 #include <stdint.h>
 #include "tiku_cpu_freq_boot_arch.h"
+#include "tiku_cpu_common.h"
 #include "tiku_esp32c3_regs.h"
 #include "tiku_irq_arch.h"
 #include "tiku_start_arch.h"
@@ -167,12 +168,41 @@ static void core_voltage_set(void) {
                           4U, 0U, (uint8_t)dig);
 }
 
+/** @brief Write one register of the PLL. */
+static void pll_reg(uint8_t reg, uint8_t v) {
+    ESP32C3_ROM_ANA_WRITE(ESP32C3_ANA_PLL, 0U, reg, 7U, 0U, v);
+}
+
+void tiku_cpu_esp32c3_pll_on(void) {
+    TIKU_REG32(ESP32C3_RTC_OPTIONS0) &= ~ESP32C3_RTC_PLL_FORCE_OFF;
+    TIKU_REG32(ESP32C3_CPU_PER_CONF) |= ESP32C3_PLL_FREQ_480;
+    TIKU_REG32(ESP32C3_ANA_PLL_CAL) =
+        (TIKU_REG32(ESP32C3_ANA_PLL_CAL) & ~ESP32C3_ANA_PLL_CAL_STOP) |
+        ESP32C3_ANA_PLL_CAL_RUN;
+    pll_reg(4U, 0x6BU);                 /* the 480 MHz range */
+    pll_reg(2U, 0x50U);                 /* charge pump 5, no reference divider */
+    pll_reg(3U, 8U);                    /* the feedback divider */
+    ESP32C3_ROM_ANA_WRITE(ESP32C3_ANA_PLL, 0U, 5U, 2U, 0U, 0U);
+    ESP32C3_ROM_ANA_WRITE(ESP32C3_ANA_PLL, 0U, 5U, 6U, 4U, 0U);
+    pll_reg(6U, (1U << 6) | (2U << 4) | 3U);    /* loop currents */
+    ESP32C3_ROM_ANA_WRITE(ESP32C3_ANA_PLL, 0U, 9U, 1U, 0U, 2U);
+    tiku_cpu_esp32c3_delay_us(100U);
+}
+
 void tiku_cpu_boot_esp32c3_init(void) {
     mwdt_off(ESP32C3_TIMG0_BASE, TIKU_ESP32C3_WDT_MWDT0);
     mwdt_off(ESP32C3_TIMG1_BASE, TIKU_ESP32C3_WDT_MWDT1);
     rtc_wdt_off();
     tiku_esp32c3_irq_init();
     core_voltage_set();
+    /* A deep sleep forces the PLL off and takes the clock of the analog
+     * bias down, and both settings outlast the wake, which resets the
+     * digital part alone.  The USB port takes its clock from the PLL. */
+    if ((TIKU_REG32(ESP32C3_RTC_OPTIONS0) & ESP32C3_RTC_PLL_FORCE_OFF) !=
+        0UL) {
+        ESP32C3_ROM_ANA_WRITE(ESP32C3_ANA_BIAS, 0U, 0U, 2U, 2U, 1U);
+        tiku_cpu_esp32c3_pll_on();
+    }
     (void)tiku_cpu_freq_esp32c3_set(TIKU_ESP32C3_CPU_HZ / 1000000UL);
 }
 

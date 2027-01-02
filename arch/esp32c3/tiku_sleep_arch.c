@@ -28,8 +28,8 @@
 
 #define RTC(offset)         TIKU_REG32(ESP32C3_RTC_BASE + (offset))
 #define OPTIONS0            0x00U
-#define   PLL_FORCE_OFF     ((1UL << 10) | (1UL << 8) | (1UL << 6))
-#define   PLL_FORCE_ON      ((1UL << 11) | (1UL << 9) | (1UL << 7))
+#define   PLL_FORCE_OFF     ESP32C3_RTC_PLL_FORCE_OFF
+#define   PLL_FORCE_ON      ESP32C3_RTC_PLL_FORCE_ON
 #define   XTAL_FORCE_ON     (1UL << 13)
 #define ALARM_LO            0x04U
 #define ALARM_HI            0x08U
@@ -82,8 +82,7 @@
 #define WAKE_CAUSE          0xF8U
 
 /* The analog blocks the sleep settings live in, beside the regulators. */
-#define ANA_BIAS            0x61U       /* register 0, bit 2: its clock */
-#define ANA_PLL             0x66U
+#define ANA_BIAS            ESP32C3_ANA_BIAS
 #define ANA_RTC_SLEEP_LEVEL 5U
 #define ANA_DIG_SLEEP_LEVEL 7U
 
@@ -161,29 +160,6 @@ static void pll_off(void) {
     TIKU_REG32(ESP32C3_SYSCLK_CONF) &=
         ~(ESP32C3_SYSCLK_SEL_MSK | ESP32C3_SYSCLK_DIV_MSK);
     rtc_field(OPTIONS0, PLL_FORCE_ON, PLL_FORCE_OFF);
-}
-
-/** @brief Write one register of the PLL. */
-static void pll_reg(uint8_t reg, uint8_t v) {
-    ESP32C3_ROM_ANA_WRITE(ANA_PLL, 0U, reg, 7U, 0U, v);
-}
-
-/** @brief Power the PLL up at 480 MHz from the 40 MHz crystal and have it
- *         calibrate itself. */
-static void pll_on(void) {
-    rtc_field(OPTIONS0, PLL_FORCE_OFF, 0UL);
-    TIKU_REG32(ESP32C3_CPU_PER_CONF) |= ESP32C3_PLL_FREQ_480;
-    TIKU_REG32(ESP32C3_ANA_PLL_CAL) =
-        (TIKU_REG32(ESP32C3_ANA_PLL_CAL) & ~ESP32C3_ANA_PLL_CAL_STOP) |
-        ESP32C3_ANA_PLL_CAL_RUN;
-    pll_reg(4U, 0x6BU);                 /* the 480 MHz range */
-    pll_reg(2U, 0x50U);                 /* charge pump 5, no reference divider */
-    pll_reg(3U, 8U);                    /* the feedback divider */
-    ESP32C3_ROM_ANA_WRITE(ANA_PLL, 0U, 5U, 2U, 0U, 0U);
-    ESP32C3_ROM_ANA_WRITE(ANA_PLL, 0U, 5U, 6U, 4U, 0U);
-    pll_reg(6U, (1U << 6) | (2U << 4) | 3U);    /* loop currents */
-    ESP32C3_ROM_ANA_WRITE(ANA_PLL, 0U, 9U, 1U, 0U, 2U);
-    tiku_cpu_esp32c3_delay_us(100U);
 }
 
 /** @brief Move SYSTIMER on by @p counts: it stood still while asleep. */
@@ -287,13 +263,18 @@ static void sleep_enter(uint32_t wakes, uint32_t refuse) {
 
 uint32_t tiku_esp32c3_light_sleep(uint64_t us, unsigned flags) {
     uint32_t s, cause = 0UL, pin = 0UL, pad, wakes = TIKU_ESP32C3_WAKE_TIMER;
+    uint32_t frame;
     unsigned int mhz;
     tiku_esp32c3_clock_t tree;
     uint64_t lp0;
+    int host;
 
     us = (us < SLEEP_MIN_US) ? SLEEP_MIN_US : us;
     tiku_cpu_esp32c3_console_drain();
+    /* A host sends a frame each millisecond, and the measurement takes two. */
+    frame = TIKU_REG32(ESP32C3_USB_FRAM_NUM);
     lp_measure();
+    host = TIKU_REG32(ESP32C3_USB_FRAM_NUM) != frame;
     tiku_cpu_esp32c3_clock_probe(&tree);
     mhz = (unsigned int)(tree.cpu_hz / 1000000UL);
     s = tiku_esp32c3_mie_off();
@@ -326,12 +307,17 @@ uint32_t tiku_esp32c3_light_sleep(uint64_t us, unsigned flags) {
                       ESP32C3_SYSTIMER_HZ) / lp_rate);
     RTC(ALARM_HI) &= ~ALARM_ON;
     safety_net(0ULL);
-    pll_on();
+    tiku_cpu_esp32c3_pll_on();
     (void)tiku_cpu_freq_esp32c3_set(mhz);
     if ((flags & TIKU_ESP32C3_NAP_PIN) != 0U) {
         TIKU_REG32(ESP32C3_GPIO_PIN(9U)) = pin;
     }
     TIKU_REG32(ESP32C3_USB_CONF0) = pad;
+    /* About every second time the first packet sent after the pad was off
+     * does not reach the program reading the port: an empty one goes first. */
+    if (host) {
+        tiku_cpu_esp32c3_console_drain();
+    }
     tiku_esp32c3_mie_restore(s);
     return cause;
 }

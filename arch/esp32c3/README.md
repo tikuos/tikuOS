@@ -76,6 +76,11 @@ console with it, so the chip enters them on request only: `power nap <ms>
 by a reset (`tiku_sleep_arch.c`).  A wake that does not come is followed by a
 reset of the whole chip, 2 s late.
 
+A deep sleep forces the PLL off, and the setting outlasts the wake: the start
+code powers the PLL up again before the core moves to it
+(`tiku_cpu_freq_boot_arch.c`).  After a light sleep the chip sends the host an
+empty packet before the console's next bytes.
+
 ## Not in this port
 
 ADC, I2C and 1-Wire have stubs that return an error.  There is no driver for

@@ -86,6 +86,8 @@ typedef void (*esp32c3_rom_ana_write_t)(uint8_t block, uint8_t host,
 #define ESP32C3_ANA_REGULATOR       0x6DU
 #define ESP32C3_ANA_RTC_LEVEL       4U
 #define ESP32C3_ANA_DIG_LEVEL       6U
+#define ESP32C3_ANA_BIAS            0x61U       /* register 0, bit 2: its clock */
+#define ESP32C3_ANA_PLL             0x66U
 
 /* SPI flash, through the ROM's own routines: 0 is success, 1 an error,
  * 2 a timeout.  Write and read take 4-byte aligned addresses and lengths. */
@@ -355,6 +357,11 @@ typedef int (*esp32c3_rom_mmu_set_t)(uint32_t invalid, uint32_t vaddr,
 #define ESP32C3_TIMG_WDT_DIVCNT_RST (1UL << 0)
 
 #define ESP32C3_RTC_BASE            0x60008000UL
+/* The PLL's power.  The RTC block keeps its registers through a deep sleep,
+ * so a PLL forced off for one is still forced off at the start after it. */
+#define ESP32C3_RTC_OPTIONS0        (ESP32C3_RTC_BASE + 0x00UL)
+#define ESP32C3_RTC_PLL_FORCE_OFF   ((1UL << 10) | (1UL << 8) | (1UL << 6))
+#define ESP32C3_RTC_PLL_FORCE_ON    ((1UL << 11) | (1UL << 9) | (1UL << 7))
 #define ESP32C3_RWDT_CONFIG0        (ESP32C3_RTC_BASE + 0x90UL)
 #define ESP32C3_RWDT_CONFIG1        (ESP32C3_RTC_BASE + 0x94UL)     /* stage 0 hold */
 #define ESP32C3_RWDT_FEED           (ESP32C3_RTC_BASE + 0xA4UL)
