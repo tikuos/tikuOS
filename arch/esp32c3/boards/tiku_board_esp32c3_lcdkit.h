@@ -43,7 +43,10 @@
 
 /* The knob's push button: GPIO9 (port 2 pin 1), low when pressed; held at
  * reset it enters the ROM's download mode.  Its two turn contacts are GPIO10
- * and GPIO6. */
+ * and GPIO6; interfaces/knob counts their clicks.  The knob rests with both
+ * contacts open at one click and both closed at the next: 2 edges a click. */
+#define TIKU_BOARD_KNOB             1
+#define TIKU_BOARD_KNOB_CLICK_EDGES 2
 #define TIKU_BOARD_BOOT_BUTTON_GPIO 9U
 #define TIKU_BOARD_KNOB_A_GPIO      10U
 #define TIKU_BOARD_KNOB_B_GPIO      6U

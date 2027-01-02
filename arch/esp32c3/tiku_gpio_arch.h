@@ -42,6 +42,18 @@ void tiku_esp32c3_rgb_set(uint8_t pin, uint8_t r, uint8_t g, uint8_t b);
  */
 void tiku_esp32c3_led_set(uint8_t pin, uint8_t channel, int on);
 
+/**
+ * @brief Call @p fn in the pin interrupt after either edge of a pin in
+ *        @p pins, a bit per GPIO, in place of the TIKU_EVENT_GPIO broadcast.
+ *
+ * Each pin becomes an input.  One set of pins has a function at a time: a
+ * later call replaces both, and tiku_gpio_irq_arch_enable() on one of the
+ * pins gives it the broadcast back.
+ *
+ * @return 0, or -1 for no function, no pin, or a pin that is not a free GPIO
+ */
+int tiku_esp32c3_gpio_irq_direct(uint32_t pins, void (*fn)(void));
+
 /* Kernel-facing GPIO contract: 1-based ports of eight pins over the one
  * bank.  Each call returns -1 for a pin the part lacks and for the flash's and
  * the USB port's, GPIO12 to GPIO19. */

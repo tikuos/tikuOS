@@ -2790,6 +2790,11 @@ ifeq ($(TIKU_DISPLAY_ENABLE),1)
 SRCS += arch/esp32c3/tiku_display_arch.c
 SRCS += interfaces/display/tiku_display.c
 endif
+# The LCDkit's knob: its clicks and its push button, read at /dev/knob.
+ifneq ($(filter esp32c3_lcdkit,$(BOARD)),)
+SRCS += arch/esp32c3/tiku_knob_arch.c
+SRCS += interfaces/knob/tiku_knob.c
+endif
 # TIKU_ESP32C3_XIP_CODE=1 runs the code and constants of BASIC, the shell
 # commands, crypto, TLS, the IPv4, HTTP and MQTT kits and tinymcp from flash
 # (xip_code.ld), which leaves their SRAM to the tier.

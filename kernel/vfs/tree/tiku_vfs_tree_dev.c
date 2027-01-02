@@ -7,9 +7,9 @@
  *
  * tiku_vfs_tree_dev.c - /dev subtree (files and assembly).
  *
- * The static /dev nodes: board LEDs and buttons, console, null, zero, and the
- * small subtrees for the console port, adc, i2c and spi.  LED nodes keep an
- * SRAM shadow because an output pin cannot be read back uniformly.
+ * The static /dev nodes: board LEDs, buttons and knob, console, null, zero,
+ * and the small subtrees for the console port, adc, i2c and spi.  LED nodes
+ * keep an SRAM shadow because an output pin cannot be read back uniformly.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -27,6 +27,13 @@
 #include <kernel/vfs/tiku_vfs_text.h>
 #include <interfaces/led/tiku_led.h>
 #include <interfaces/button/tiku_button.h>
+#ifndef TIKU_BOARD_KNOB
+/** @brief 1 in the header of a board with a rotary knob. */
+#define TIKU_BOARD_KNOB 0
+#endif
+#if TIKU_BOARD_KNOB
+#include <interfaces/knob/tiku_knob.h>
+#endif
 #include <interfaces/adc/tiku_adc.h>
 #include <interfaces/bus/tiku_i2c_bus.h>
 #include <interfaces/bus/tiku_spi_bus.h>
@@ -122,6 +129,32 @@ BTN_VFS_READ(2)
 BTN_VFS_READ(3)
 #endif
 #endif /* TIKU_BOARD_BTN_COUNT > 0 */
+
+/*---------------------------------------------------------------------------*/
+/* KNOB                                                                      */
+/*---------------------------------------------------------------------------*/
+
+#if TIKU_BOARD_KNOB
+
+static const tiku_vfs_node_t *knob_node;
+
+/** @brief /dev/knob: the clicks turned since boot, then 1 while the knob is
+ *         pushed or 0, as "<clicks> <pushed>\n". */
+static int
+knob_read(char *buf, size_t max)
+{
+    return snprintf(buf, max, "%ld %u\n", (long)tiku_knob_position(),
+                    (unsigned)tiku_knob_pressed());
+}
+
+/** @brief The knob's call, in the pin interrupt, after a click or a change
+ *         of its button: tells the watchers of /dev/knob. */
+static void
+knob_changed(void)
+{
+    tiku_vfs_notify(knob_node);
+}
+#endif /* TIKU_BOARD_KNOB */
 
 /*---------------------------------------------------------------------------*/
 /* CONSOLE PORT                                                              */
@@ -550,6 +583,9 @@ static const tiku_vfs_node_t dev_children[] = {
 #if TIKU_BOARD_BTN_COUNT >= 4
     { "btn3",     TIKU_VFS_FILE, btn3_read, NULL, NULL, 0, &desc_btn },
 #endif
+#if TIKU_BOARD_KNOB
+    { "knob",     TIKU_VFS_FILE, knob_read, NULL, NULL, 0 },
+#endif
     { "console",  TIKU_VFS_FILE, console_read, console_write, NULL, 0,
       &desc_console },
     { "null",     TIKU_VFS_FILE, devnull_read, devnull_write, NULL, 0 },
@@ -606,6 +642,18 @@ tiku_vfs_tree_dev_init(void)
     tiku_led_init_all();
 #if TIKU_BOARD_BTN_COUNT > 0
     tiku_button_init_all();
+#endif
+#if TIKU_BOARD_KNOB
+    {
+        uint8_t i;
+
+        for (i = 0; i < sizeof(dev_children) / sizeof(dev_children[0]); i++) {
+            if (dev_children[i].read == knob_read) {
+                knob_node = &dev_children[i];
+            }
+        }
+        (void)tiku_knob_init(knob_changed);
+    }
 #endif
 
 #if TIKU_BOARD_LED_COUNT > 0

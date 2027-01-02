@@ -81,8 +81,23 @@ code powers the PLL up again before the core moves to it
 (`tiku_cpu_freq_boot_arch.c`).  After a light sleep the chip sends the host an
 empty packet before the console's next bytes.
 
+## The LCDkit's knob, LED and display
+
+`interfaces/knob` counts the knob's clicks from pin interrupts on its two turn
+contacts (GPIO10, GPIO6) and its push button (GPIO9).  `/dev/knob` reads
+`<clicks> <pushed>`, a clockwise click counts up, and the node takes a watch.
+This knob rests with both contacts open at one click and both closed at the
+next, which the board header states as `TIKU_BOARD_KNOB_CLICK_EDGES 2`.
+
+`/dev/led0`, `/dev/led1` and `/dev/led2` are the red, green and blue channels
+of the RGB LED on GPIO8.
+
+The round panel (GC9A01, 240 by 240, on SPI2) is the backend of
+`interfaces/display`.
+
 ## Not in this port
 
-ADC, I2C and 1-Wire have stubs that return an error.  There is no driver for
-the knob or the LED, and no radio.  The sleeps, the SPI master and the display
-backend have been run against models on the host and not on the board.
+ADC, I2C and 1-Wire have stubs that return an error.  There is no radio.
+The knob's push as the wake source of `power nap <ms> pin` has been run
+against a model on the host; on the board the sleep has been seen refused with
+the pin already low, and not ended by a push.
