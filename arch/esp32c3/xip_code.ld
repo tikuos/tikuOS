@@ -8,16 +8,18 @@
  * xip_code.ld - ESP32-C3 kernel code that runs from flash.
  *
  * With TIKU_ESP32C3_XIP_CODE=1: code and constants of BASIC, the shell
- * commands, the crypto, IPv4, HTTP, MQTT and TLS kits, tinymcp and its
- * binding, and the /sys and /sys/boot VFS nodes; data stays in SRAM.
+ * commands, the crypto, IPv4, HTTP, MQTT and TLS kits, tinymcp, the /sys and
+ * /sys/boot VFS nodes, and what a driver's fragments name; data is in SRAM.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
 
-/* None of this code runs in an interrupt or while a flash write has the
- * cache suspended, and the flash driver copies a write's source from here
- * to SRAM before programming it.  The SLIP kit stays in SRAM: its bytes may
- * come from the console.
+/* None of the kernel's code here runs in an interrupt or while a flash write
+ * has the cache suspended, and the flash driver copies a write's source from
+ * here to SRAM before programming it.  A driver whose code here runs in an
+ * interrupt marks the line (tiku_esp32c3_irq_mark_flash()), which a flash
+ * write then holds.  The SLIP kit stays in SRAM: its bytes may come from the
+ * console.
  *
  * Code is fetched at 0x42000000 and constants are read at 0x3C000000, each
  * plus the flash offset, so the constants follow past a gap of the code's
@@ -38,6 +40,7 @@
     *shell/tiku_shell_vfs.o(.text .text.*)
     *kernel/vfs/tree/tiku_vfs_tree_sys.o(.text .text.*)
     *kernel/vfs/tree/tiku_vfs_tree_boot.o(.text .text.*)
+    INCLUDE tiku_xip_code_more.ld
     . = ALIGN(16);
     __tiku_xip_code_end = .;
 } > XIPCODE
@@ -62,6 +65,7 @@
                                          .srodata .srodata.*)
     *kernel/vfs/tree/tiku_vfs_tree_boot.o(.rodata .rodata.*
                                           .srodata .srodata.*)
+    INCLUDE tiku_xip_const_more.ld
     . = ALIGN(16);
     __tiku_xip_const_end = .;
 } > XIPDATA

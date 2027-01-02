@@ -8,8 +8,8 @@
  * tiku_trng_arch.c - ESP32-C3 random words from the RNG.
  *
  * The data register is a generator that changes on every read.  Noise enters
- * it from the SAR ADC, converting its internal reference, and from the
- * RC_FAST clock; the ADC runs while words are read and is off otherwise.
+ * it from RC_FAST and from the SAR ADC on its internal reference, which runs
+ * while words are read; with the radio's PHY on, from its receiver instead.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -25,6 +25,7 @@
 #define TRNG_GAP_US     4U
 
 static uint8_t trng_ready;
+static volatile uint8_t trng_radio;     /* the PHY feeds the generator */
 
 /** @brief Start the SAR ADC converting on its internal reference. */
 static void noise_on(void) {
@@ -71,15 +72,24 @@ void tiku_trng_arch_init(void) {
     trng_ready = 1U;
 }
 
+void tiku_trng_arch_radio(int on) {
+    trng_radio = (uint8_t)(on != 0);
+}
+
 int tiku_trng_arch_read_bytes(uint8_t *buf, size_t len) {
+    int adc;
+
     if (buf == NULL) {
         return TIKU_TRNG_ERR_INVALID;
     }
     if (!trng_ready) {
         tiku_trng_arch_init();
     }
-    noise_on();
-    tiku_cpu_esp32c3_delay_us(TRNG_START_US);
+    adc = !trng_radio;
+    if (adc) {
+        noise_on();
+        tiku_cpu_esp32c3_delay_us(TRNG_START_US);
+    }
     while (len > 0U) {
         uint32_t word;
 
@@ -92,7 +102,9 @@ int tiku_trng_arch_read_bytes(uint8_t *buf, size_t len) {
             len--;
         }
     }
-    noise_off();
+    if (adc) {
+        noise_off();
+    }
     return TIKU_TRNG_OK;
 }
 

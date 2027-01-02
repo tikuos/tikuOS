@@ -527,9 +527,16 @@ void tiku_shell_cmd_power(uint8_t argc, const char *argv[])
         uint32_t ms = tiku_cmd_parse_u32(argv[2]);
         unsigned flags = (argc >= 4 && tiku_cmd_streq(argv[3], "pin")) ?
                          TIKU_ESP32C3_NAP_PIN : 0U;
-        uint64_t t0 = tiku_cpu_esp32c3_systimer();
-        uint32_t w = tiku_esp32c3_light_sleep((uint64_t)ms * 1000ULL, flags);
-        uint64_t dt = tiku_cpu_esp32c3_systimer() - t0;
+        uint64_t t0, dt;
+        uint32_t w;
+
+        if (tiku_esp32c3_sleep_held()) {
+            SHELL_PRINTF("nap: refused: the radio is on\n");
+            return;
+        }
+        t0 = tiku_cpu_esp32c3_systimer();
+        w = tiku_esp32c3_light_sleep((uint64_t)ms * 1000ULL, flags);
+        dt = tiku_cpu_esp32c3_systimer() - t0;
 
         SHELL_PRINTF("nap: %lu us,%s%s%s\n", (unsigned long)(dt / 16ULL),
                      w ? " woke by" : " refused: a wake was waiting",
@@ -551,6 +558,10 @@ void tiku_shell_cmd_power(uint8_t argc, const char *argv[])
         tiku_cmd_parse_u32(argv[2]) != 0u) {
         uint32_t ms = tiku_cmd_parse_u32(argv[2]);
 
+        if (tiku_esp32c3_sleep_held()) {
+            SHELL_PRINTF("off: refused: the radio is on\n");
+            return;
+        }
         SHELL_PRINTF("deep sleep for %lu ms -- the wake is a reset\n",
                      (unsigned long)ms);
         tiku_nvm_sync(TIKU_NVM_SYNC_SLEEP);     /* the wake is a reset */

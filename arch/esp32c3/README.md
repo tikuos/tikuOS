@@ -82,6 +82,18 @@ code powers the PLL up again before the core moves to it
 (`tiku_cpu_freq_boot_arch.c`).  After a light sleep the chip sends the host an
 empty packet before the console's next bytes.
 
+Both sleeps take the radio's power away.  While the radio is on its driver
+holds the chip awake (`tiku_esp32c3_sleep_hold()`), and `power nap` and
+`power off` answer `refused: the radio is on`.
+
+## Wi-Fi
+
+`TIKU_DRV_WIFI_ESP_ENABLE=1` with `TIKU_THREADS_ENABLE=1` and
+`TIKU_ESP32C3_XIP_CODE=1` builds the chip's Wi-Fi over Espressif's libraries,
+which `sh drivers/wifi/esp/c3/fetch.sh` downloads; `wifi on` and `wifi scan`
+have been run on the LCDkit.  `drivers/wifi/esp/c3/README.md` has the build,
+the memory it takes and what has not been run.
+
 ## The LCDkit's knob, LED and display
 
 `interfaces/knob` counts the knob's clicks from pin interrupts on its two turn
@@ -99,7 +111,8 @@ The round panel (GC9A01, 240 by 240, on SPI2) is the backend of
 
 ## Not in this port
 
-ADC, I2C and 1-Wire have stubs that return an error.  There is no radio.
+ADC, I2C and 1-Wire have stubs that return an error.  There is no Bluetooth,
+and no IP over the radio: the network kit has no port to this chip.
 The knob's push as the wake source of `power nap <ms> pin` has been run
 against a model on the host; on the board the sleep has been seen refused with
 the pin already low, and not ended by a push.

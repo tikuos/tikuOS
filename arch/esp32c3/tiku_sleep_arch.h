@@ -42,7 +42,8 @@ uint32_t tiku_esp32c3_lp_hz(void);
  * SYSTIMER, which stops, is then moved on by the time that passed.
  *
  * @param us  Microseconds, 1000 or more
- * @return The wake cause, or 0 when a wake was already waiting
+ * @return The wake cause, or 0 when a wake was already waiting or a hold is
+ *         taken
  * @note A wake that never comes ends in a reset 2 s late.
  */
 uint32_t tiku_esp32c3_light_sleep(uint64_t us, unsigned flags);
@@ -54,6 +55,17 @@ uint32_t tiku_esp32c3_light_sleep(uint64_t us, unsigned flags);
  * @note The caller makes durable state safe first.
  */
 void tiku_esp32c3_deep_sleep(uint64_t us) __attribute__((noreturn));
+
+/**
+ * @brief Take (@p on non-zero) or give back a hold that refuses the sleeps;
+ *        holds are counted.
+ *
+ * The radio driver holds it while the modem needs the PLL and its power.
+ */
+void tiku_esp32c3_sleep_hold(int on);
+
+/** @brief Non-zero while a hold is taken. */
+int tiku_esp32c3_sleep_held(void);
 
 /** @brief Record why this boot began.  @note Call once, early in a boot. */
 void tiku_esp32c3_sleep_boot(void);

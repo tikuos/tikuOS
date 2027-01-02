@@ -4858,6 +4858,28 @@ $(shell mkdir -p $(BUILD_DIR) && \
 TIKU_LDSCRIPTS += $(TIKU_XIP_LD) $(TIKU_XIP_LDS) $(TIKU_PSRAM_LDS)
 endif
 
+ifeq ($(TIKU_PLATFORM),esp32c3)
+# The C3 fetches code and reads constants through two windows, so its
+# xip_code.ld has one section for each; a driver adds input patterns to
+# them with TIKU_XIP_CODE_LDS and TIKU_XIP_CONST_LDS.  The two files the
+# script INCLUDEs are written like tiku_xip.ld, empty with no fragment.
+TIKU_XIP_CODE_MORE := $(BUILD_DIR)/tiku_xip_code_more.ld
+TIKU_XIP_CONST_MORE := $(BUILD_DIR)/tiku_xip_const_more.ld
+$(shell mkdir -p $(BUILD_DIR) && \
+    printf '%s\n' '/* generated: input patterns for .xip.code */' \
+        $(foreach f,$(TIKU_XIP_CODE_LDS),'INCLUDE $(f)') \
+        > $(TIKU_XIP_CODE_MORE).new && \
+    { cmp -s $(TIKU_XIP_CODE_MORE).new $(TIKU_XIP_CODE_MORE) || \
+      mv $(TIKU_XIP_CODE_MORE).new $(TIKU_XIP_CODE_MORE); } && \
+    printf '%s\n' '/* generated: input patterns for .xip.const */' \
+        $(foreach f,$(TIKU_XIP_CONST_LDS),'INCLUDE $(f)') \
+        > $(TIKU_XIP_CONST_MORE).new && \
+    { cmp -s $(TIKU_XIP_CONST_MORE).new $(TIKU_XIP_CONST_MORE) || \
+      mv $(TIKU_XIP_CONST_MORE).new $(TIKU_XIP_CONST_MORE); })
+TIKU_LDSCRIPTS += $(TIKU_XIP_CODE_MORE) $(TIKU_XIP_CONST_MORE) \
+                  $(TIKU_XIP_CODE_LDS) $(TIKU_XIP_CONST_LDS)
+endif
+
 ifeq ($(TIKU_PLATFORM),esp32s31)
 # The S31's ROM address maps are downloads, not tracked files.  Every object
 # waits for them, so a tree without them stops here before it compiles; the

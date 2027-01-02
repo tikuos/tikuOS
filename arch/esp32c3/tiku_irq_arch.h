@@ -25,6 +25,10 @@
 #define TIKU_ESP32C3_LINE_HTIMER   11U
 #define TIKU_ESP32C3_LINE_GPIO     12U
 #define TIKU_ESP32C3_LINE_SWITCH   14U     /* worker threads' context switch */
+/* The radio's LINES_RADIO lines from LINE_RADIO: the first for its timer,
+ * the rest for what its libraries ask for. */
+#define TIKU_ESP32C3_LINE_RADIO    16U
+#define TIKU_ESP32C3_LINES_RADIO   4U
 
 /* Priorities run 1..15: the timers take the highest and the context switch the
  * lowest, so a switch waits for every other pending handler. */

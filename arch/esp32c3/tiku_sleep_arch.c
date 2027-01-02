@@ -96,6 +96,7 @@ static uint32_t lp_rate;
 static uint32_t wake_cause;
 static uint64_t boot_lp;
 static uint8_t  domains_ready;
+static volatile uint8_t sleep_holds;    /* takers that need the PLL on */
 
 /** @brief Replace the bits of @p msk at @p offset with @p v. */
 static void rtc_field(unsigned offset, uint32_t msk, uint32_t v) {
@@ -269,6 +270,9 @@ uint32_t tiku_esp32c3_light_sleep(uint64_t us, unsigned flags) {
     uint64_t lp0;
     int host;
 
+    if (sleep_holds != 0U) {
+        return 0UL;
+    }
     us = (us < SLEEP_MIN_US) ? SLEEP_MIN_US : us;
     tiku_cpu_esp32c3_console_drain();
     /* A host sends a frame each millisecond, and the measurement takes two. */
@@ -320,6 +324,21 @@ uint32_t tiku_esp32c3_light_sleep(uint64_t us, unsigned flags) {
     }
     tiku_esp32c3_mie_restore(s);
     return cause;
+}
+
+void tiku_esp32c3_sleep_hold(int on) {
+    uint32_t m = tiku_esp32c3_mie_off();
+
+    if (on) {
+        sleep_holds++;
+    } else if (sleep_holds != 0U) {
+        sleep_holds--;
+    }
+    tiku_esp32c3_mie_restore(m);
+}
+
+int tiku_esp32c3_sleep_held(void) {
+    return sleep_holds != 0U;
 }
 
 void tiku_esp32c3_deep_sleep(uint64_t us) {

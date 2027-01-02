@@ -25,14 +25,23 @@
 void tiku_trng_arch_init(void);
 
 /**
- * @brief Read one word, with the ADC's noise mixed in.
+ * @brief Read one word, with the ADC's or the radio's noise mixed in.
  *
  * @return TIKU_TRNG_OK, or TIKU_TRNG_ERR_INVALID for a NULL @p out
  */
 int tiku_trng_arch_read_u32(uint32_t *out);
 
-/** @brief Fill @p buf with random bytes: 100 us, then 4 us a word.
+/** @brief Fill @p buf with random bytes: 100 us to start the ADC, then 4 us
+ *  a word.
  *  @return TIKU_TRNG_OK or TIKU_TRNG_ERR_INVALID */
 int tiku_trng_arch_read_bytes(uint8_t *buf, size_t len);
+
+/**
+ * @brief Tell the generator the radio's PHY is on (@p on non-zero) or off.
+ *
+ * With the PHY on its receiver feeds the generator and uses the ADC, so the
+ * reads leave the ADC alone.
+ */
+void tiku_trng_arch_radio(int on);
 
 #endif /* TIKU_ESP32C3_TRNG_ARCH_H_ */
