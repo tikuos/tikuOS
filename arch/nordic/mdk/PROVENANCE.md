@@ -46,7 +46,7 @@ from the `TIKU_DEVICE_NRF54*` macro.
 
 ## Source
 
-- Repository: [NordicSemiconductor/nrfx](https://github.com/NordicSemiconductor/nrfx)
+- Repository: [NordicSemiconductor/nrfx](https://github.com/nordicsemi/nrfx)
 - nRF54L15, nRF54LM20A and nRF54LM20B: path `bsp/stable/mdk/nrf54l/<device>/`
   (+ `mdk/common/compiler_abstraction.h`); the nrfx revision is not recorded.
 - nRF54LV10A: release tag `v4.3.2` (commit `bdfd422e354b`), path
